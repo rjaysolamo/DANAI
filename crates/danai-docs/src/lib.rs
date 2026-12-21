@@ -249,9 +249,11 @@ mod tests {
             "\x60\x60\x60markdown\n# Not a heading\n\x60\x60\x60\n\n# Real heading\nText.\n";
         let index = index_markdown("README.md", markdown, 1024, 10).expect("valid Markdown");
 
-        assert_eq!(index.sections.len(), 1);
-        assert_eq!(index.sections[0].title, "Real heading");
-        assert_eq!(index.sections[0].line_start, 5);
+        assert_eq!(index.sections.len(), 2);
+        assert_eq!(index.sections[0].title, "Preamble");
+        assert!(index.sections[0].content.contains("# Not a heading"));
+        assert_eq!(index.sections[1].title, "Real heading");
+        assert_eq!(index.sections[1].line_start, 5);
     }
 
     #[test]
