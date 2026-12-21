@@ -20,3 +20,6 @@ danai-language = { path = "../danai-language" }
 danai-docs = { path = "../danai-docs" }
 danai-planner = { path = "../danai-planner" }
 serde_json.workspace = true
+danai-model = { path = "../danai-model" }
+danai-runtime = { path = "../danai-runtime" }
+danai-provider-openai = { path = "../danai-provider-openai" }
