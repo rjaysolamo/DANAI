@@ -94,7 +94,10 @@ pub struct PolicyError {
 
 impl PolicyError {
     fn new(kind: PolicyErrorKind, message: impl Into<String>) -> Self {
-        Self { kind, message: message.into() }
+        Self {
+            kind,
+            message: message.into(),
+        }
     }
 }
 
@@ -131,7 +134,10 @@ impl PolicySession {
             normalize_repository_path(denied_path)?;
         }
 
-        Ok(Self { policy, actions_by_step: BTreeMap::new() })
+        Ok(Self {
+            policy,
+            actions_by_step: BTreeMap::new(),
+        })
     }
 
     /// Authorizes one proposed action and consumes one per-step action slot.
@@ -142,7 +148,11 @@ impl PolicySession {
         step: &PlanStep,
         request: &AuthorizationRequest,
     ) -> Result<AuthorizationDecision, PolicyError> {
-        let used = self.actions_by_step.get(&step.id).copied().unwrap_or_default();
+        let used = self
+            .actions_by_step
+            .get(&step.id)
+            .copied()
+            .unwrap_or_default();
         if used >= self.policy.max_actions_per_step {
             return Err(PolicyError::new(
                 PolicyErrorKind::ActionLimitReached,
@@ -231,7 +241,10 @@ impl PolicySession {
             _ => {}
         }
 
-        if matches!(request.action, ActionKind::ProposePatch | ActionKind::ApplyPatch) {
+        if matches!(
+            request.action,
+            ActionKind::ProposePatch | ActionKind::ApplyPatch
+        ) {
             if request.patch_bytes == 0 || request.patch_bytes > self.policy.max_patch_bytes {
                 return Err(PolicyError::new(
                     PolicyErrorKind::PatchTooLarge,
@@ -254,7 +267,10 @@ impl PolicySession {
     }
 
     pub fn actions_used(&self, step_id: &str) -> usize {
-        self.actions_by_step.get(step_id).copied().unwrap_or_default()
+        self.actions_by_step
+            .get(step_id)
+            .copied()
+            .unwrap_or_default()
     }
 
     fn ensure_not_denied(&self, target: &str) -> Result<(), PolicyError> {
@@ -274,9 +290,8 @@ impl PolicySession {
 
     fn ensure_in_scope(&self, step: &PlanStep, target: &str) -> Result<(), PolicyError> {
         if step.path_scopes.iter().any(|scope| {
-            normalize_repository_path(&scope.path).is_ok_and(|prefix| {
-                path_matches(&prefix, target, scope.include_descendants)
-            })
+            normalize_repository_path(&scope.path)
+                .is_ok_and(|prefix| path_matches(&prefix, target, scope.include_descendants))
         }) {
             return Ok(());
         }
@@ -292,7 +307,9 @@ fn normalize_repository_path(value: &str) -> Result<String, PolicyError> {
     let path = Path::new(value);
     if value.trim().is_empty()
         || value.len() > MAX_REPOSITORY_PATH_BYTES
-        || value.chars().any(|character| matches!(character, '*' | '?' | '[' | ']'))
+        || value
+            .chars()
+            .any(|character| matches!(character, '*' | '?' | '[' | ']'))
         || value.contains('\\')
         || value.contains(':')
         || value.contains('\0')
@@ -329,7 +346,10 @@ fn path_matches(scope: &str, target: &str, descendants: bool) -> bool {
     if scope == target {
         return true;
     }
-    descendants && target.strip_prefix(scope).is_some_and(|suffix| suffix.starts_with('/'))
+    descendants
+        && target
+            .strip_prefix(scope)
+            .is_some_and(|suffix| suffix.starts_with('/'))
 }
 
 fn is_intrinsically_denied(path: &str) -> bool {
