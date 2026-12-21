@@ -101,6 +101,15 @@ mod tests {
     }
 
     #[test]
+    fn maximum_parallel_tasks_is_accepted() {
+        let config = DanaiConfig {
+            max_parallel_tasks: MAX_PARALLEL_TASKS,
+            ..DanaiConfig::default()
+        };
+        assert!(config.validate().is_ok());
+    }
+
+    #[test]
     fn excessive_parallel_tasks_are_rejected() {
         let config = DanaiConfig {
             max_parallel_tasks: MAX_PARALLEL_TASKS + 1,
