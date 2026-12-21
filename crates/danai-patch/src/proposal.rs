@@ -224,11 +224,8 @@ pub fn propose_patch_from_repository_audited(
     policy: &mut PolicySession,
     audit: &AuditLog,
 ) -> Result<PatchProposal, PatchProposalError> {
-    let serialized_context = assemble_repository_context(
-        repository_root,
-        context_options,
-        request.repository_context,
-    )?;
+    let serialized_context =
+        assemble_repository_context(repository_root, context_options, request.repository_context)?;
     propose_patch_audited(
         client,
         PatchProposalRequest {
