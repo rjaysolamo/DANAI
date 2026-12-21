@@ -525,12 +525,14 @@ fn wait_bounded(child: &mut Child, timeout: Duration) -> Result<(ExitStatus, boo
             Ok(Some(status)) => return Ok((status, false)),
             Ok(None) if started.elapsed() < timeout => thread::sleep(Duration::from_millis(25)),
             Ok(None) => {
-                let status = terminate_and_reap(child, child.kill(), "timed-out child")?;
+                let kill_result = child.kill();
+                let status = terminate_and_reap(child, kill_result, "timed-out child")?;
                 return Ok((status, true));
             }
             Err(error) => {
                 let message = error.to_string();
-                terminate_and_reap(child, child.kill(), "child after wait failure")?;
+                let kill_result = child.kill();
+                terminate_and_reap(child, kill_result, "child after wait failure")?;
                 return Err(WorkerError::new(WorkerErrorKind::WaitFailed, message));
             }
         }
