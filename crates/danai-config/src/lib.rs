@@ -6,11 +6,11 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+pub const MAX_PARALLEL_TASKS: usize = 32;
+
 /// Runtime configuration. Values are safe to print after validation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub const MAX_PARALLEL_TASKS: usize = 32;
-
 pub struct DanaiConfig {
     pub app_name: String,
     pub log_level: String,
