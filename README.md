@@ -148,6 +148,12 @@ All first-party Rust crates forbid unsafe Rust, and CI verifies the workspace ag
 
 See [M013 Production hardening](docs/engineering/M013_PRODUCTION_HARDENING.md).
 
+### Dependency advisory gate
+
+CI runs RustSec checks against the committed dependency graph using `cargo audit`.
+
+See [M014 Dependency advisory gate](docs/engineering/M014_DEPENDENCY_ADVISORY_GATE.md).
+
 ## Security
 
 Do not run untrusted repository code with ambient host permissions. Review [SECURITY.md](SECURITY.md) and the [security model](docs/security/SECURITY_MODEL.md).
