@@ -9,3 +9,6 @@ danai-planner = { path = "../danai-planner" }
 danai-policy = { path = "../danai-policy" }
 danai-model = { path = "../danai-model" }
 danai-audit = { path = "../danai-audit" }
+
+[dev-dependencies]
+uuid.workspace = true
