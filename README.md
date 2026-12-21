@@ -85,6 +85,12 @@ The `danai-model` crate defines provider-neutral requests, responses, capabiliti
 
 See [M005 Model provider contracts](docs/engineering/M005_MODEL_PROVIDER_CONTRACTS.md).
 
+### Engineering plan validation
+
+The `danai-planner` crate validates bounded task plans, dependency graphs, repository-relative path scopes, and typed Cargo verification checks. It computes deterministic execution order but does not execute steps or grant permissions.
+
+See [M006 Engineering plan validation](docs/engineering/M006_ENGINEERING_PLAN_VALIDATION.md).
+
 ## Security
 
 Do not run untrusted repository code with ambient host permissions. Review [SECURITY.md](SECURITY.md) and the [security model](docs/security/SECURITY_MODEL.md).
