@@ -91,9 +91,9 @@ See [M004 Markdown documentation intelligence](docs/engineering/M004_MARKDOWN_DO
 
 ### Model provider boundary
 
-The `danai-model` crate defines provider-neutral requests, responses, capabilities, typed errors, and a `ModelProvider` interface. A deterministic local stub is available for tests. No real provider SDK, network transport, or credential handling is included yet.
+The `danai-model` crate defines provider-neutral requests, responses, capabilities, typed errors, and a `ModelProvider` interface. A deterministic local stub is available for tests. OpenAI Chat Completions and Responses adapters are available through the `danai-provider-openai` crate, with a bounded reqwest/rustls HTTPS transport. Credentials are read from `DANAI_OPENAI_API_KEY` and are never persisted by the provider crate.
 
-See [M005 Model provider contracts](docs/engineering/M005_MODEL_PROVIDER_CONTRACTS.md).
+See [M005 Model provider contracts](docs/engineering/M005_MODEL_PROVIDER_CONTRACTS.md) and [M018 OpenAI HTTPS transport](docs/engineering/M018_OPENAI_HTTPS_TRANSPORT.md).
 
 ### Engineering plan validation
 
@@ -116,6 +116,25 @@ The command reads at most 1 MiB by default, rejects unknown JSON fields through 
 The `danai-runtime` crate makes one bounded model call, parses JSON into an engineering plan, and validates the result before returning it. It exposes no repository tools, shell execution, file writes, or network access.
 
 See [M007 Bounded planning runtime](docs/engineering/M007_BOUNDED_PLANNING_RUNTIME.md).
+
+### OpenAI plan proposal CLI
+
+DANAI can request one plan from the OpenAI Responses API. This command sends only the goal supplied on standard input; it does not automatically collect repository files or execute proposed steps. External transmission requires the explicit `--allow-external-provider` flag, and the API key must be supplied through `DANAI_OPENAI_API_KEY`.
+
+```bash
+export DANAI_OPENAI_API_KEY="..."
+printf '%s' "Review the authentication module and propose a bounded test plan." \
+  | cargo run --locked -p danai -- plan propose \
+      --allow-external-provider \
+      --model "$DANAI_OPENAI_MODEL" \
+      --context-window-tokens "$DANAI_MODEL_CONTEXT_TOKENS" \
+      --model-max-output-tokens "$DANAI_MODEL_MAX_OUTPUT_TOKENS" \
+      --audit-log .danai/plan-audit.jsonl
+```
+
+The command validates token limits, bounds goal input, records typed audit metadata without storing the goal text, validates the returned JSON plan, and prints the plan as JSON. It does not execute plan steps, modify files, or grant tool permissions. The audit log's parent directory must already exist. Use model limits documented by the selected model; DANAI does not guess them.
+
+See [M019 OpenAI plan proposal CLI](docs/engineering/M019_OPENAI_PLAN_PROPOSAL_CLI.md).
 
 ### Task lifecycle and audit contracts
 
