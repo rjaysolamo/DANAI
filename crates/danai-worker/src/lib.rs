@@ -532,7 +532,8 @@ fn wait_bounded(child: &mut Child, timeout: Duration) -> Result<(ExitStatus, boo
             Err(error) => {
                 let message = error.to_string();
                 let kill_result = child.kill();
-                terminate_and_reap(child, kill_result, "child after wait failure")?;
+                let cleanup_context = format!("wait failed: {message}; child after wait failure");
+                terminate_and_reap(child, kill_result, &cleanup_context)?;
                 return Err(WorkerError::new(WorkerErrorKind::WaitFailed, message));
             }
         }
