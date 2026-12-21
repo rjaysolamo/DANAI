@@ -79,6 +79,12 @@ It records headings, source line and byte ranges, original content, and truncati
 
 See [M004 Markdown documentation intelligence](docs/engineering/M004_MARKDOWN_DOCUMENTATION_INTELLIGENCE.md).
 
+### Model provider boundary
+
+The `danai-model` crate defines provider-neutral requests, responses, capabilities, typed errors, and a `ModelProvider` interface. A deterministic local stub is available for tests. No real provider SDK, network transport, or credential handling is included yet.
+
+See [M005 Model provider contracts](docs/engineering/M005_MODEL_PROVIDER_CONTRACTS.md).
+
 ## Security
 
 Do not run untrusted repository code with ambient host permissions. Review [SECURITY.md](SECURITY.md) and the [security model](docs/security/SECURITY_MODEL.md).
