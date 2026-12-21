@@ -118,6 +118,24 @@ The `danai-policy` crate evaluates typed worker actions against step path scopes
 
 See [M008 Policy authorization](docs/engineering/M008_POLICY_AUTHORIZATION.md).
 
+### Sandboxed verification worker
+
+The `danai-worker` crate maps policy-authorized typed Cargo checks to fixed commands inside a Linux bubblewrap sandbox. It disables networking, mounts the repository and toolchain read-only, bounds resources and output, and refuses unsandboxed fallback. The host must configure trusted bubblewrap, prlimit, Rust toolchain, and offline cache paths.
+
+See [M009 Sandboxed verification worker](docs/engineering/M009_SANDBOXED_VERIFICATION_WORKER.md).
+
+### Unified diff review
+
+The `danai-patch` crate validates bounded text-only Git diffs, checks hunk counts, authorizes each changed path through the policy layer, and returns a change summary. It does not read or modify repository files or apply patches.
+
+See [M010 Unified diff review](docs/engineering/M010_UNIFIED_DIFF_REVIEW.md).
+
+### Model-assisted patch proposals
+
+The `danai-patch` proposal API asks the configured model for a unified diff, then validates its structure and authorizes every changed path. It accepts caller-supplied context only; it exposes no tools and does not apply patches.
+
+See [M011 Model patch proposals](docs/engineering/M011_MODEL_PATCH_PROPOSALS.md).
+
 ## Security
 
 Do not run untrusted repository code with ambient host permissions. Review [SECURITY.md](SECURITY.md) and the [security model](docs/security/SECURITY_MODEL.md).

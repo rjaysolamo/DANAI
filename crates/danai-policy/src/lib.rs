@@ -65,11 +65,30 @@ pub struct AuthorizationRequest {
     pub verification: Option<VerificationCheck>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct AuthorizationDecision {
-    pub step_id: String,
-    pub action: ActionKind,
-    pub target_path: Option<String>,
+    step_id: String,
+    action: ActionKind,
+    target_path: Option<String>,
+    verification: Option<VerificationCheck>,
+}
+
+impl AuthorizationDecision {
+    pub fn step_id(&self) -> &str {
+        &self.step_id
+    }
+
+    pub fn action(&self) -> ActionKind {
+        self.action
+    }
+
+    pub fn target_path(&self) -> Option<&str> {
+        self.target_path.as_deref()
+    }
+
+    pub fn verification(&self) -> Option<VerificationCheck> {
+        self.verification
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -158,6 +177,34 @@ impl PolicySession {
                 PolicyErrorKind::ActionLimitReached,
                 "step action budget has been exhausted",
             ));
+        }
+
+        match request.action {
+            ActionKind::ReadFile if !self.policy.allow_repository_reads => {
+                return Err(PolicyError::new(
+                    PolicyErrorKind::ActionDisabled,
+                    "repository reads are disabled by policy",
+                ));
+            }
+            ActionKind::ProposePatch if !self.policy.allow_patch_proposals => {
+                return Err(PolicyError::new(
+                    PolicyErrorKind::ActionDisabled,
+                    "patch proposals are disabled by policy",
+                ));
+            }
+            ActionKind::ApplyPatch if !self.policy.allow_patch_application => {
+                return Err(PolicyError::new(
+                    PolicyErrorKind::ActionDisabled,
+                    "patch application is disabled by policy",
+                ));
+            }
+            ActionKind::RunVerification if !self.policy.allow_verification => {
+                return Err(PolicyError::new(
+                    PolicyErrorKind::ActionDisabled,
+                    "verification is disabled by policy",
+                ));
+            }
+            _ => {}
         }
 
         if self.policy.require_high_risk_approval
@@ -263,6 +310,7 @@ impl PolicySession {
             step_id: step.id.clone(),
             action: request.action,
             target_path,
+            verification: request.verification,
         })
     }
 
