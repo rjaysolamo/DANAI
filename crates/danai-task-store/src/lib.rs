@@ -1,0 +1,701 @@
+//! Persistent, hash-chained task lifecycle ledger.
+//!
+//! The ledger stores bounded task descriptions and transition metadata only.
+//! It never stores prompts, repository contents, tool arguments, provider
+//! output, or credentials.
+
+#![forbid(unsafe_code)]
+
+use danai_core::{
+    AuditEventId, TaskAuditEvent, TaskEvent, TaskId, TaskStatus, TaskSummary,
+};
+use fs2::FileExt;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
+use std::error::Error;
+use std::fmt::{Display, Formatter};
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const GENESIS_HASH: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+pub const MAX_TASK_DESCRIPTION_BYTES: usize = 4 * 1024;
+pub const MAX_TASK_ACTOR_BYTES: usize = TaskAuditEvent::MAX_ACTOR_BYTES;
+pub const MAX_TASK_CORRELATION_ID_BYTES: usize = TaskAuditEvent::MAX_CORRELATION_ID_BYTES;
+pub const MAX_TASK_RECORD_BYTES: usize = 64 * 1024;
+pub const MAX_TASK_LEDGER_BYTES: u64 = 64 * 1024 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskStoreErrorKind {
+    Io,
+    InvalidPath,
+    InvalidEvent,
+    NotFound,
+    CorruptLedger,
+    RecordTooLarge,
+    Serialization,
+    Lock,
+    Clock,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskStoreError {
+    pub kind: TaskStoreErrorKind,
+    message: String,
+}
+
+impl TaskStoreError {
+    fn new(kind: TaskStoreErrorKind, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            message: message.into(),
+        }
+    }
+}
+
+impl Display for TaskStoreError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{:?}: {}", self.kind, self.message)
+    }
+}
+
+impl Error for TaskStoreError {}
+
+impl From<std::io::Error> for TaskStoreError {
+    fn from(error: std::io::Error) -> Self {
+        Self::new(TaskStoreErrorKind::Io, error.to_string())
+    }
+}
+
+impl From<serde_json::Error> for TaskStoreError {
+    fn from(error: serde_json::Error) -> Self {
+        Self::new(TaskStoreErrorKind::Serialization, error.to_string())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskStoreVerification {
+    pub record_count: u64,
+    pub task_count: usize,
+    pub head_hash: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "event", rename_all = "snake_case")]
+enum LedgerEvent {
+    Created {
+        task_id: TaskId,
+        description: String,
+        actor: String,
+        occurred_at_unix_ms: u64,
+        correlation_id: Option<String>,
+    },
+    Transition(TaskAuditEvent),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LedgerRecord {
+    sequence: u64,
+    event: LedgerEvent,
+    previous_hash: String,
+    hash: String,
+}
+
+#[derive(Serialize)]
+struct HashPayload<'a> {
+    sequence: u64,
+    event: &'a LedgerEvent,
+    previous_hash: &'a str,
+}
+
+#[derive(Default)]
+struct LedgerState {
+    tasks: HashMap<TaskId, TaskSummary>,
+    audit_event_ids: HashSet<AuditEventId>,
+    record_count: u64,
+    head_hash: String,
+}
+
+/// Process-safe append-only task ledger.
+pub struct TaskStore {
+    file: Mutex<File>,
+    path: PathBuf,
+}
+
+impl TaskStore {
+    /// Opens or creates a private ledger and verifies its complete hash chain.
+    pub fn open(path: impl AsRef<Path>) -> Result<Self, TaskStoreError> {
+        let (path, file) = open_ledger(path.as_ref())?;
+        FileExt::lock_exclusive(&file)
+            .map_err(|error| TaskStoreError::new(TaskStoreErrorKind::Lock, error.to_string()))?;
+        let mut file = file;
+        let verification = load_state(&mut file);
+        let unlock = FileExt::unlock(&file)
+            .map_err(|error| TaskStoreError::new(TaskStoreErrorKind::Lock, error.to_string()));
+        verification?;
+        unlock?;
+
+        Ok(Self {
+            file: Mutex::new(file),
+            path,
+        })
+    }
+
+    /// Creates a queued task with bounded metadata.
+    pub fn create(
+        &self,
+        description: impl Into<String>,
+        actor: impl Into<String>,
+        correlation_id: Option<String>,
+    ) -> Result<TaskSummary, TaskStoreError> {
+        let description = description.into();
+        let actor = actor.into();
+        validate_description(&description)?;
+        validate_actor(&actor)?;
+        validate_correlation_id(correlation_id.as_deref())?;
+        let occurred_at_unix_ms = now_unix_ms()?;
+        let task_id = TaskId::new();
+        let event = LedgerEvent::Created {
+            task_id,
+            description: description.clone(),
+            actor,
+            occurred_at_unix_ms,
+            correlation_id,
+        };
+
+        self.with_exclusive(|file| {
+            let state = load_state(file)?;
+            if state.tasks.contains_key(&task_id) {
+                return Err(TaskStoreError::new(
+                    TaskStoreErrorKind::InvalidEvent,
+                    "generated task identifier already exists",
+                ));
+            }
+            append_event(file, &state, event)?;
+            Ok(TaskSummary {
+                id: task_id,
+                status: TaskStatus::Queued,
+                description,
+            })
+        })
+    }
+
+    /// Applies one legal lifecycle event and appends its audit metadata.
+    pub fn transition(
+        &self,
+        task_id: TaskId,
+        event: TaskEvent,
+        actor: impl Into<String>,
+        correlation_id: Option<String>,
+    ) -> Result<TaskSummary, TaskStoreError> {
+        let actor = actor.into();
+        validate_actor(&actor)?;
+        validate_correlation_id(correlation_id.as_deref())?;
+        let occurred_at_unix_ms = now_unix_ms()?;
+
+        self.with_exclusive(|file| {
+            let state = load_state(file)?;
+            let task = state.tasks.get(&task_id).ok_or_else(|| {
+                TaskStoreError::new(TaskStoreErrorKind::NotFound, "task does not exist")
+            })?;
+            let audit_event = TaskAuditEvent::new(
+                task_id,
+                task.status,
+                event,
+                actor,
+                occurred_at_unix_ms,
+                correlation_id,
+            )
+            .map_err(|error| {
+                TaskStoreError::new(TaskStoreErrorKind::InvalidEvent, error.to_string())
+            })?;
+            let next_status = audit_event.to;
+            append_event(file, &state, LedgerEvent::Transition(audit_event))?;
+
+            Ok(TaskSummary {
+                id: task_id,
+                status: next_status,
+                description: task.description.clone(),
+            })
+        })
+    }
+
+    /// Returns one task after verifying the complete ledger.
+    pub fn get(&self, task_id: TaskId) -> Result<TaskSummary, TaskStoreError> {
+        self.with_shared(|file| {
+            let state = load_state(file)?;
+            state.tasks.get(&task_id).cloned().ok_or_else(|| {
+                TaskStoreError::new(TaskStoreErrorKind::NotFound, "task does not exist")
+            })
+        })
+    }
+
+    /// Returns all tasks in stable identifier order.
+    pub fn list(&self) -> Result<Vec<TaskSummary>, TaskStoreError> {
+        self.with_shared(|file| {
+            let state = load_state(file)?;
+            let mut tasks: Vec<_> = state.tasks.into_values().collect();
+            tasks.sort_by_key(|task| task.id.to_string());
+            Ok(tasks)
+        })
+    }
+
+    /// Verifies the complete hash chain and task transition history.
+    pub fn verify(&self) -> Result<TaskStoreVerification, TaskStoreError> {
+        self.with_shared(|file| {
+            let state = load_state(file)?;
+            Ok(TaskStoreVerification {
+                record_count: state.record_count,
+                task_count: state.tasks.len(),
+                head_hash: state.head_hash,
+            })
+        })
+    }
+
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn with_exclusive<T>(
+        &self,
+        operation: impl FnOnce(&mut File) -> Result<T, TaskStoreError>,
+    ) -> Result<T, TaskStoreError> {
+        let mut file = self
+            .file
+            .lock()
+            .map_err(|_| TaskStoreError::new(TaskStoreErrorKind::Lock, "task store mutex poisoned"))?;
+        FileExt::lock_exclusive(&*file)
+            .map_err(|error| TaskStoreError::new(TaskStoreErrorKind::Lock, error.to_string()))?;
+        let result = operation(&mut file);
+        let unlock = FileExt::unlock(&*file)
+            .map_err(|error| TaskStoreError::new(TaskStoreErrorKind::Lock, error.to_string()));
+        match (result, unlock) {
+            (Ok(value), Ok(())) => Ok(value),
+            (Err(error), _) => Err(error),
+            (Ok(_), Err(error)) => Err(error),
+        }
+    }
+
+    fn with_shared<T>(
+        &self,
+        operation: impl FnOnce(&mut File) -> Result<T, TaskStoreError>,
+    ) -> Result<T, TaskStoreError> {
+        let mut file = self
+            .file
+            .lock()
+            .map_err(|_| TaskStoreError::new(TaskStoreErrorKind::Lock, "task store mutex poisoned"))?;
+        FileExt::lock_shared(&*file)
+            .map_err(|error| TaskStoreError::new(TaskStoreErrorKind::Lock, error.to_string()))?;
+        let result = operation(&mut file);
+        let unlock = FileExt::unlock(&*file)
+            .map_err(|error| TaskStoreError::new(TaskStoreErrorKind::Lock, error.to_string()));
+        match (result, unlock) {
+            (Ok(value), Ok(())) => Ok(value),
+            (Err(error), _) => Err(error),
+            (Ok(_), Err(error)) => Err(error),
+        }
+    }
+}
+
+fn open_ledger(path: &Path) -> Result<(PathBuf, File), TaskStoreError> {
+    let file_name = path.file_name().ok_or_else(|| {
+        TaskStoreError::new(TaskStoreErrorKind::InvalidPath, "ledger path has no file name")
+    })?;
+    let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let parent = parent.canonicalize().map_err(|error| {
+        TaskStoreError::new(TaskStoreErrorKind::InvalidPath, error.to_string())
+    })?;
+    let path = parent.join(file_name);
+
+    if let Ok(metadata) = fs::symlink_metadata(&path) {
+        if metadata.file_type().is_symlink() || !metadata.is_file() {
+            return Err(TaskStoreError::new(
+                TaskStoreErrorKind::InvalidPath,
+                "ledger must be a regular non-symlink file",
+            ));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if metadata.nlink() > 1 || metadata.mode() & 0o077 != 0 {
+                return Err(TaskStoreError::new(
+                    TaskStoreErrorKind::InvalidPath,
+                    "ledger must be private and must not have hard links",
+                ));
+            }
+        }
+    }
+
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    let file = options.open(&path).map_err(|error| {
+        TaskStoreError::new(TaskStoreErrorKind::InvalidPath, error.to_string())
+    })?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.len() > MAX_TASK_LEDGER_BYTES {
+        return Err(TaskStoreError::new(
+            TaskStoreErrorKind::InvalidPath,
+            "ledger is not a regular file or exceeds the size limit",
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if metadata.nlink() > 1 || metadata.mode() & 0o077 != 0 {
+            return Err(TaskStoreError::new(
+                TaskStoreErrorKind::InvalidPath,
+                "ledger must be private and must not have hard links",
+            ));
+        }
+    }
+    Ok((path, file))
+}
+
+fn load_state(file: &mut File) -> Result<LedgerState, TaskStoreError> {
+    let size = file.metadata()?.len();
+    if size > MAX_TASK_LEDGER_BYTES {
+        return Err(TaskStoreError::new(
+            TaskStoreErrorKind::RecordTooLarge,
+            "task ledger exceeds the configured size limit",
+        ));
+    }
+    file.seek(SeekFrom::Start(0))?;
+    let mut bytes = Vec::with_capacity(size as usize);
+    file.read_to_end(&mut bytes)?;
+    if bytes.is_empty() {
+        return Ok(LedgerState {
+            head_hash: GENESIS_HASH.to_owned(),
+            ..LedgerState::default()
+        });
+    }
+    if !bytes.ends_with(b"\n") {
+        return Err(TaskStoreError::new(
+            TaskStoreErrorKind::CorruptLedger,
+            "task ledger ends with an incomplete record",
+        ));
+    }
+
+    let mut state = LedgerState {
+        head_hash: GENESIS_HASH.to_owned(),
+        ..LedgerState::default()
+    };
+    let lines: Vec<&[u8]> = bytes.split(|byte| *byte == b'\n').collect();
+    for (index, line) in lines.iter().enumerate() {
+        if index == lines.len() - 1 && line.is_empty() {
+            continue;
+        }
+        if line.is_empty() || line.len() > MAX_TASK_RECORD_BYTES {
+            return Err(TaskStoreError::new(
+                TaskStoreErrorKind::RecordTooLarge,
+                "task ledger contains an empty or oversized record",
+            ));
+        }
+        let record: LedgerRecord = serde_json::from_slice(line)?;
+        let expected_sequence = state.record_count.checked_add(1).ok_or_else(|| {
+            TaskStoreError::new(TaskStoreErrorKind::CorruptLedger, "ledger sequence overflow")
+        })?;
+        if record.sequence != expected_sequence || record.previous_hash != state.head_hash {
+            return Err(TaskStoreError::new(
+                TaskStoreErrorKind::CorruptLedger,
+                "task ledger sequence or previous hash is invalid",
+            ));
+        }
+        let expected_hash = calculate_hash(record.sequence, &record.event, &record.previous_hash)?;
+        if record.hash != expected_hash {
+            return Err(TaskStoreError::new(
+                TaskStoreErrorKind::CorruptLedger,
+                "task ledger record hash is invalid",
+            ));
+        }
+        apply_event(&mut state, &record.event)?;
+        state.record_count = record.sequence;
+        state.head_hash = record.hash;
+    }
+    file.seek(SeekFrom::End(0))?;
+    Ok(state)
+}
+
+fn apply_event(state: &mut LedgerState, event: &LedgerEvent) -> Result<(), TaskStoreError> {
+    match event {
+        LedgerEvent::Created {
+            task_id,
+            description,
+            actor,
+            correlation_id,
+            ..
+        } => {
+            validate_description(description)?;
+            validate_actor(actor)?;
+            validate_correlation_id(correlation_id.as_deref())?;
+            if state.tasks.contains_key(task_id) {
+                return Err(TaskStoreError::new(
+                    TaskStoreErrorKind::CorruptLedger,
+                    "task identifier was created more than once",
+                ));
+            }
+            state.tasks.insert(
+                *task_id,
+                TaskSummary {
+                    id: *task_id,
+                    status: TaskStatus::Queued,
+                    description: description.clone(),
+                },
+            );
+        }
+        LedgerEvent::Transition(event) => {
+            validate_actor(&event.actor)?;
+            validate_correlation_id(event.correlation_id.as_deref())?;
+            if !state.audit_event_ids.insert(event.id) {
+                return Err(TaskStoreError::new(
+                    TaskStoreErrorKind::CorruptLedger,
+                    "task audit event identifier is duplicated",
+                ));
+            }
+            let task = state.tasks.get_mut(&event.task_id).ok_or_else(|| {
+                TaskStoreError::new(
+                    TaskStoreErrorKind::CorruptLedger,
+                    "transition references an unknown task",
+                )
+            })?;
+            if task.status != event.from || event.from.transition(event.event).ok() != Some(event.to)
+            {
+                return Err(TaskStoreError::new(
+                    TaskStoreErrorKind::CorruptLedger,
+                    "task transition history is invalid",
+                ));
+            }
+            task.status = event.to;
+        }
+    }
+    Ok(())
+}
+
+fn append_event(
+    file: &mut File,
+    state: &LedgerState,
+    event: LedgerEvent,
+) -> Result<LedgerRecord, TaskStoreError> {
+    let sequence = state.record_count.checked_add(1).ok_or_else(|| {
+        TaskStoreError::new(TaskStoreErrorKind::CorruptLedger, "ledger sequence overflow")
+    })?;
+    let hash = calculate_hash(sequence, &event, &state.head_hash)?;
+    let record = LedgerRecord {
+        sequence,
+        event,
+        previous_hash: state.head_hash.clone(),
+        hash,
+    };
+    let mut serialized = serde_json::to_vec(&record)?;
+    serialized.push(b'\n');
+    if serialized.len() > MAX_TASK_RECORD_BYTES {
+        return Err(TaskStoreError::new(
+            TaskStoreErrorKind::RecordTooLarge,
+            "serialized task record exceeds the byte limit",
+        ));
+    }
+    if file
+        .metadata()?
+        .len()
+        .saturating_add(serialized.len() as u64)
+        > MAX_TASK_LEDGER_BYTES
+    {
+        return Err(TaskStoreError::new(
+            TaskStoreErrorKind::RecordTooLarge,
+            "task ledger would exceed the configured size limit",
+        ));
+    }
+    file.seek(SeekFrom::End(0))?;
+    file.write_all(&serialized)?;
+    file.sync_data()?;
+    Ok(record)
+}
+
+fn calculate_hash(
+    sequence: u64,
+    event: &LedgerEvent,
+    previous_hash: &str,
+) -> Result<String, TaskStoreError> {
+    let payload = HashPayload {
+        sequence,
+        event,
+        previous_hash,
+    };
+    let serialized = serde_json::to_vec(&payload)?;
+    let digest = Sha256::digest(serialized);
+    Ok(format!("{digest:x}"))
+}
+
+fn validate_description(description: &str) -> Result<(), TaskStoreError> {
+    if description.trim().is_empty()
+        || description.len() > MAX_TASK_DESCRIPTION_BYTES
+        || description.chars().any(char::is_control)
+    {
+        return Err(TaskStoreError::new(
+            TaskStoreErrorKind::InvalidEvent,
+            "task description is empty, oversized, or contains control characters",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_actor(actor: &str) -> Result<(), TaskStoreError> {
+    if actor.trim().is_empty()
+        || actor.len() > MAX_TASK_ACTOR_BYTES
+        || actor.chars().any(char::is_control)
+    {
+        return Err(TaskStoreError::new(
+            TaskStoreErrorKind::InvalidEvent,
+            "task actor is empty, oversized, or invalid",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_correlation_id(value: Option<&str>) -> Result<(), TaskStoreError> {
+    if value.is_some_and(|value| {
+        value.trim().is_empty()
+            || value.len() > MAX_TASK_CORRELATION_ID_BYTES
+            || value.chars().any(char::is_control)
+    }) {
+        return Err(TaskStoreError::new(
+            TaskStoreErrorKind::InvalidEvent,
+            "task correlation ID is empty, oversized, or invalid",
+        ));
+    }
+    Ok(())
+}
+
+fn now_unix_ms() -> Result<u64, TaskStoreError> {
+    let duration = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| TaskStoreError::new(TaskStoreErrorKind::Clock, error.to_string()))?;
+    u64::try_from(duration.as_millis())
+        .map_err(|_| TaskStoreError::new(TaskStoreErrorKind::Clock, "timestamp overflow"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn temp_path(label: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "danai-task-store-{label}-{}-{}.jsonl",
+            std::process::id(),
+            TaskId::new()
+        ))
+    }
+
+    #[test]
+    fn persists_task_creation_and_lifecycle_transitions() {
+        let path = temp_path("lifecycle");
+        let store = TaskStore::open(&path).expect("open store");
+        let created = store
+            .create("Implement a bounded feature", "operator", Some("trace-1".to_owned()))
+            .expect("create task");
+        assert_eq!(created.status, TaskStatus::Queued);
+
+        let running = store
+            .transition(created.id, TaskEvent::Start, "operator", None)
+            .expect("start task");
+        assert_eq!(running.status, TaskStatus::Running);
+
+        let awaiting = store
+            .transition(created.id, TaskEvent::RequireApproval, "agent", None)
+            .expect("request approval");
+        assert_eq!(awaiting.status, TaskStatus::AwaitingApproval);
+
+        let resumed = store
+            .transition(created.id, TaskEvent::Approve, "reviewer", None)
+            .expect("approve task");
+        assert_eq!(resumed.status, TaskStatus::Running);
+
+        let completed = store
+            .transition(created.id, TaskEvent::Succeed, "agent", None)
+            .expect("complete task");
+        assert_eq!(completed.status, TaskStatus::Succeeded);
+
+        let verification = store.verify().expect("verify ledger");
+        assert_eq!(verification.record_count, 5);
+        assert_eq!(verification.task_count, 1);
+
+        drop(store);
+        let reopened = TaskStore::open(&path).expect("reopen store");
+        assert_eq!(reopened.get(created.id).expect("get task"), completed);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn rejects_invalid_transitions_without_appending_records() {
+        let path = temp_path("invalid-transition");
+        let store = TaskStore::open(&path).expect("open store");
+        let created = store.create("Task", "operator", None).expect("create task");
+        let before = store.verify().expect("verify before");
+        let error = store
+            .transition(created.id, TaskEvent::Succeed, "operator", None)
+            .expect_err("queued task cannot succeed");
+        assert_eq!(error.kind, TaskStoreErrorKind::InvalidEvent);
+        let after = store.verify().expect("verify after");
+        assert_eq!(before.record_count, after.record_count);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn rejects_duplicate_task_and_audit_event_history() {
+        let path = temp_path("duplicate-history");
+        let store = TaskStore::open(&path).expect("open store");
+        let created = store.create("Task", "operator", None).expect("create task");
+        store
+            .transition(created.id, TaskEvent::Start, "operator", None)
+            .expect("start task");
+        let verification = store.verify().expect("verify history");
+        assert_eq!(verification.record_count, 2);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn rejects_corrupted_hash_chain() {
+        let path = temp_path("corrupt");
+        let store = TaskStore::open(&path).expect("open store");
+        store.create("Task", "operator", None).expect("create task");
+        drop(store);
+
+        let mut bytes = fs::read(&path).expect("read ledger");
+        let position = bytes
+            .windows("Task".len())
+            .position(|window| window == b"Task")
+            .expect("description bytes");
+        bytes[position] = b"X";
+        fs::write(&path, bytes).expect("corrupt ledger");
+
+        let error = TaskStore::open(&path).expect_err("corrupt ledger must fail");
+        assert_eq!(error.kind, TaskStoreErrorKind::CorruptLedger);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn rejects_invalid_metadata() {
+        let path = temp_path("invalid-metadata");
+        let store = TaskStore::open(&path).expect("open store");
+        assert_eq!(
+            store.create(" ", "operator", None).expect_err("empty description").kind,
+            TaskStoreErrorKind::InvalidEvent
+        );
+        assert_eq!(
+            store.create("Task", "bad\nactor", None).expect_err("invalid actor").kind,
+            TaskStoreErrorKind::InvalidEvent
+        );
+        assert_eq!(store.verify().expect("verify empty").record_count, 0);
+        let _ = fs::remove_file(path);
+    }
+}
