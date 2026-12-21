@@ -392,9 +392,7 @@ fn validate_event(event: &AuditEvent) -> Result<(), AuditError> {
 }
 
 fn open_file(path: &Path, read: bool, create: bool) -> Result<File, AuditError> {
-    if fs::symlink_metadata(path)
-        .is_ok_and(|metadata| metadata.file_type().is_symlink())
-    {
+    if fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
         return Err(AuditError::new(
             AuditErrorKind::InvalidPath,
             "audit log path cannot be a symlink",
