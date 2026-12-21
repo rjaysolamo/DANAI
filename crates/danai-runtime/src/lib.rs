@@ -12,6 +12,7 @@ use std::fmt::{Display, Formatter};
 
 pub const DEFAULT_MAX_GOAL_BYTES: usize = 4_096;
 pub const DEFAULT_MAX_OUTPUT_TOKENS: u32 = 2_048;
+pub const MAX_MODEL_OUTPUT_BYTES: usize = 256 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RuntimeLimits {
@@ -40,6 +41,7 @@ pub struct PlanProposal {
 pub enum RuntimeError {
     InvalidConfiguration(String),
     InvalidGoal,
+    InvalidModelResponse(String),
     Model(ModelError),
     InvalidJson(String),
     InvalidPlan(PlanError),
@@ -52,6 +54,9 @@ impl Display for RuntimeError {
                 write!(formatter, "invalid runtime configuration: {message}")
             }
             Self::InvalidGoal => write!(formatter, "goal is empty or exceeds the configured limit"),
+            Self::InvalidModelResponse(message) => {
+                write!(formatter, "invalid model response: {message}")
+            }
             Self::Model(error) => write!(formatter, "model request failed: {error}"),
             Self::InvalidJson(message) => {
                 write!(formatter, "model output is not valid plan JSON: {message}")
@@ -142,7 +147,17 @@ impl AgentRuntime {
                     "tool calls are not enabled in the planning runtime".to_owned(),
                 ));
             }
-            FinishReason::Stop | FinishReason::Unknown => {}
+            FinishReason::Stop => {}
+            FinishReason::Unknown => {
+                return Err(RuntimeError::InvalidModelResponse(
+                    "provider did not report a successful stop condition".to_owned(),
+                ));
+            }
+        }
+        if response.output.len() > MAX_MODEL_OUTPUT_BYTES {
+            return Err(RuntimeError::InvalidModelResponse(
+                "model output exceeded the configured byte limit".to_owned(),
+            ));
         }
 
         let plan: EngineeringPlan = serde_json::from_str(&response.output)
@@ -186,6 +201,7 @@ mod tests {
     struct FixedProvider {
         output: String,
         finish_reason: FinishReason,
+        calls: Arc<std::sync::atomic::AtomicUsize>,
     }
 
     impl ModelProvider for FixedProvider {
@@ -208,6 +224,7 @@ mod tests {
         }
 
         fn complete(&self, _request: &ModelRequest) -> Result<ModelResponse, ModelError> {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             Ok(ModelResponse {
                 provider: self.provider_id().to_owned(),
                 model: "test-model".to_owned(),
@@ -237,24 +254,39 @@ mod tests {
         }
     }
 
-    fn runtime(output: String, finish_reason: FinishReason) -> AgentRuntime {
+    fn runtime_with_calls(
+        output: String,
+        finish_reason: FinishReason,
+    ) -> (AgentRuntime, Arc<std::sync::atomic::AtomicUsize>) {
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let client = ModelClient::new(Arc::new(FixedProvider {
             output,
             finish_reason,
+            calls: calls.clone(),
         }));
-        AgentRuntime::new(client, "test-model", RuntimeLimits::default()).expect("valid runtime")
+        (
+            AgentRuntime::new(client, "test-model", RuntimeLimits::default())
+                .expect("valid runtime"),
+            calls,
+        )
+    }
+
+    fn runtime(output: String, finish_reason: FinishReason) -> AgentRuntime {
+        runtime_with_calls(output, finish_reason).0
     }
 
     #[test]
-    fn returns_only_a_validated_plan() {
+    fn returns_only_a_validated_plan_after_exactly_one_model_call() {
         let output = serde_json::to_string(&valid_plan()).expect("serialize plan");
-        let proposal = runtime(output, FinishReason::Stop)
+        let (runtime, calls) = runtime_with_calls(output, FinishReason::Stop);
+        let proposal = runtime
             .propose_plan("Add a small feature")
             .expect("valid proposal");
 
         assert_eq!(proposal.plan, valid_plan());
         assert_eq!(proposal.provider, "test-provider");
         assert_eq!(proposal.model, "test-model");
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     #[test]
@@ -306,6 +338,7 @@ mod tests {
             ModelClient::new(Arc::new(FixedProvider {
                 output: String::new(),
                 finish_reason: FinishReason::Stop,
+                calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             })),
             "test-model",
             RuntimeLimits {
@@ -323,10 +356,69 @@ mod tests {
     }
 
     #[test]
+    fn accepts_only_explicit_success_finish_reason() {
+        let output = serde_json::to_string(&valid_plan()).expect("serialize plan");
+        let error = runtime(output, FinishReason::Unknown)
+            .propose_plan("Add a feature")
+            .expect_err("unknown finish reason");
+        assert!(matches!(error, RuntimeError::InvalidModelResponse(_)));
+    }
+
+    struct OversizedOutputProvider;
+
+    impl ModelProvider for OversizedOutputProvider {
+        fn provider_id(&self) -> &str {
+            "test-provider"
+        }
+
+        fn descriptor(&self) -> ModelDescriptor {
+            ModelDescriptor {
+                id: "test-model".to_owned(),
+                context_window_tokens: 8_192,
+                max_output_tokens: 4_096,
+                capabilities: ModelCapabilities {
+                    streaming: false,
+                    tool_calling: false,
+                    vision: false,
+                    json_mode: false,
+                },
+            }
+        }
+
+        fn complete(&self, _request: &ModelRequest) -> Result<ModelResponse, ModelError> {
+            Ok(ModelResponse {
+                provider: self.provider_id().to_owned(),
+                model: "test-model".to_owned(),
+                output: "x".repeat(MAX_MODEL_OUTPUT_BYTES + 1),
+                usage: TokenUsage::default(),
+                finish_reason: FinishReason::Stop,
+            })
+        }
+    }
+
+    #[test]
+    fn rejects_model_output_over_runtime_byte_limit() {
+        let client = ModelClient::new(Arc::new(OversizedOutputProvider));
+        let runtime = AgentRuntime::new(client, "test-model", RuntimeLimits::default())
+            .expect("valid runtime");
+        let error = runtime
+            .propose_plan("Add a feature")
+            .expect_err("oversized response");
+        assert!(matches!(
+            error,
+            RuntimeError::Model(ModelError {
+                kind: danai_model::ModelErrorKind::MalformedResponse,
+                ..
+            })
+        ));
+    }
+
+    #[test]
     fn rejects_invalid_runtime_limits() {
         let client = ModelClient::new(Arc::new(FixedProvider {
             output: String::new(),
             finish_reason: FinishReason::Stop,
+            calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         }));
         let result = AgentRuntime::new(
             client,
