@@ -849,7 +849,13 @@ mod tests {
         let reopened = TaskStore::open_existing(&path).expect("reopen concurrent ledger");
         let tasks = reopened.list().expect("list concurrent tasks");
         assert_eq!(tasks.len(), 4);
-        assert_eq!(reopened.verify().expect("verify concurrent ledger").record_count, 4);
+        assert_eq!(
+            reopened
+                .verify()
+                .expect("verify concurrent ledger")
+                .record_count,
+            4
+        );
         let _ = fs::remove_file(path);
     }
 
@@ -863,7 +869,10 @@ mod tests {
             .create(description, "operator", None)
             .expect_err("oversized description must fail");
         assert_eq!(error.kind, TaskStoreErrorKind::InvalidEvent);
-        assert_eq!(store.verify().expect("verify after").record_count, before.record_count);
+        assert_eq!(
+            store.verify().expect("verify after").record_count,
+            before.record_count
+        );
         let _ = fs::remove_file(path);
     }
 
