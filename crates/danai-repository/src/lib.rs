@@ -3,6 +3,8 @@
 //! The scanner never opens file contents and never follows symbolic links.
 //! Git ignore rules are honored to avoid indexing generated and excluded files.
 
+#![forbid(unsafe_code)]
+
 use anyhow::{Context, Result, bail};
 use ignore::{DirEntry, WalkBuilder};
 use serde::{Deserialize, Serialize};
