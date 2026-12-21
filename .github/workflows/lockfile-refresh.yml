@@ -6,18 +6,26 @@ on:
       - feat/m018-openai-http-transport
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   resolve:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: true
       - uses: dtolnay/rust-toolchain@stable
       - name: Generate lockfile using the workspace Rust version constraints
         run: cargo generate-lockfile
-      - uses: actions/upload-artifact@v4
-        with:
-          name: danai-cargo-lockfile
-          path: Cargo.lock
-          retention-days: 1
+      - name: Commit the generated lockfile when it changes
+        run: |
+          if git diff --quiet -- Cargo.lock; then
+            echo "Cargo.lock is already current."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Cargo.lock
+          git commit -m "build(m018): resolve reqwest dependency lockfile"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
