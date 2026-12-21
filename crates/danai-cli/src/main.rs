@@ -614,8 +614,8 @@ fn main() -> Result<()> {
                 println!(
                     "{}",
                     serde_json::to_string_pretty(&serde_json::json!({
-                        "step_id": step.id,
-                        "repository": repository,
+                        "step_id": &step.id,
+                        "repository": repository.display().to_string(),
                         "sandboxed": true,
                         "network_enabled": false,
                         "repository_writable": false,
