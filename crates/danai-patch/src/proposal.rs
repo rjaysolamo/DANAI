@@ -12,7 +12,9 @@ use std::error::Error;
 use std::fmt::{Display, Formatter};
 
 pub const MAX_PATCH_GOAL_BYTES: usize = 4 * 1024;
-pub const MAX_PATCH_CONTEXT_BYTES: usize = 64 * 1024;
+pub const MAX_PATCH_CONTEXT_BYTES: usize = 32 * 1024;
+pub const MAX_STEP_PATH_SCOPES: usize = 16;
+pub const MAX_STEP_PATH_BYTES: usize = 1024;
 pub const MAX_PATCH_OUTPUT_TOKENS: u32 = 8_192;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,6 +102,23 @@ pub fn propose_patch(
     if max_output_tokens == 0 || max_output_tokens > MAX_PATCH_OUTPUT_TOKENS {
         return Err(PatchProposalError::InvalidInput(
             "output token limit is outside the supported range".to_owned(),
+        ));
+    }
+    if step.id.trim().is_empty()
+        || step.id.len() > 64
+        || step.title.trim().is_empty()
+        || step.title.len() > 160
+        || step.description.trim().is_empty()
+        || step.description.len() > 4_096
+        || step.path_scopes.is_empty()
+        || step.path_scopes.len() > MAX_STEP_PATH_SCOPES
+        || step.path_scopes.iter().any(|scope| {
+            scope.path.trim().is_empty() || scope.path.len() > MAX_STEP_PATH_BYTES
+        })
+        || step.verification.is_empty()
+    {
+        return Err(PatchProposalError::InvalidInput(
+            "plan step metadata or path scopes are invalid or exceed their limits".to_owned(),
         ));
     }
 
@@ -351,6 +370,21 @@ mod tests {
             &mut policy,
         )
         .expect_err("oversized context");
+        assert!(matches!(error, PatchProposalError::InvalidInput(_)));
+    }
+
+    #[test]
+    fn rejects_steps_without_bounded_path_scopes() {
+        let client = client(&patch(), FinishReason::Stop, usage(20));
+        let mut invalid_step = step(RiskLevel::Low);
+        invalid_step.path_scopes.clear();
+        let mut policy = PolicySession::new(Policy::default()).expect("policy");
+        let error = propose_patch(
+            &client,
+            proposal_request(&invalid_step, "Add helper", "source", false),
+            &mut policy,
+        )
+        .expect_err("missing path scopes");
         assert!(matches!(error, PatchProposalError::InvalidInput(_)));
     }
 
