@@ -354,7 +354,11 @@ fn apply_file_patch(
             return Err(PatchApplicationError::HunkMismatch(target_path.to_owned()));
         }
         output.extend(source_lines[source_cursor..].iter().map(|line| (*line).to_owned()));
-        return Ok(format!("{}\n", output.join("\n")));
+        return Ok(if output.is_empty() {
+            String::new()
+        } else {
+            format!("{}\n", output.join("\n"))
+        });
     }
 
     Err(PatchApplicationError::HunkMismatch(target_path.to_owned()))
@@ -481,10 +485,13 @@ mod tests {
             "crates/danai-core/src/lib.rs".to_owned(),
             "pub fn different() {}\npub fn tail() {}\n".to_owned(),
         )]);
+        let wrong_approval =
+            confirm_patch_application(patch(), &binding(), &step(), &wrong_source)
+                .expect("approval bound to changed snapshot");
         let (mut review, mut apply) = policies();
         assert!(matches!(
             apply_reviewed_patch_to_snapshot(
-                patch(), &step(), &mut review, &mut apply, false, &binding(), &approval, &wrong_source,
+                patch(), &step(), &mut review, &mut apply, false, &binding(), &wrong_approval, &wrong_source,
             ),
             Err(PatchApplicationError::HunkMismatch(_))
         ));
