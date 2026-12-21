@@ -15,6 +15,8 @@ use std::fmt::{Debug, Formatter};
 use std::io::Read;
 use std::sync::Arc;
 
+pub mod responses;
+
 pub const OPENAI_CHAT_COMPLETIONS_URL: &str = "https://api.openai.com/v1/chat/completions";
 pub const MAX_REQUEST_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
