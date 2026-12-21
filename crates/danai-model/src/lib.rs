@@ -341,22 +341,22 @@ mod tests {
 
     #[test]
     fn validates_message_count_and_size() {
-        let mut request = request();
-        request.messages = (0..=MAX_REQUEST_MESSAGES)
+        let mut too_many = request();
+        too_many.messages = (0..=MAX_REQUEST_MESSAGES)
             .map(|_| ModelMessage {
                 role: ModelRole::User,
                 content: "x".to_owned(),
             })
             .collect();
         assert_eq!(
-            client().complete(&request).expect_err("too many messages").kind,
+            client().complete(&too_many).expect_err("too many messages").kind,
             ModelErrorKind::InvalidRequest
         );
 
-        let mut request = request();
-        request.messages[0].content = "x".repeat(MAX_MESSAGE_BYTES + 1);
+        let mut too_large = request();
+        too_large.messages[0].content = "x".repeat(MAX_MESSAGE_BYTES + 1);
         assert_eq!(
-            client().complete(&request).expect_err("message too large").kind,
+            client().complete(&too_large).expect_err("message too large").kind,
             ModelErrorKind::InvalidRequest
         );
     }
