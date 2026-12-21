@@ -1,8 +1,8 @@
 //! OpenAI Chat Completions adapter for DANAI's provider-neutral model API.
 //!
-//! The HTTP transport is injected by the host. Implementations must use HTTPS,
-//! validate TLS certificates, enforce finite connect/total timeouts, disable
-//! redirects, and never log authorization headers or request/response bodies.
+//! The crate includes a bounded reqwest/rustls HTTPS transport and retains an
+//! injectable transport trait for deterministic tests and host integrations.
+//! Transports must never log authorization headers or request/response bodies.
 
 #![forbid(unsafe_code)]
 
