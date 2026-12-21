@@ -55,19 +55,32 @@ impl From<PatchError> for PatchProposalError {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct PatchProposalRequest<'a> {
+    pub model: &'a str,
+    pub goal: &'a str,
+    pub repository_context: &'a str,
+    pub step: &'a PlanStep,
+    pub high_risk_approved: bool,
+    pub max_output_tokens: u32,
+}
+
 /// Requests one unified diff from the model, then parses it and authorizes
 /// every changed path. No tools, repository access, or patch application
 /// are exposed to the provider.
 pub fn propose_patch(
     client: &ModelClient,
-    model: &str,
-    goal: &str,
-    repository_context: &str,
-    step: &PlanStep,
+    request: PatchProposalRequest<'_>,
     policy: &mut PolicySession,
-    high_risk_approved: bool,
-    max_output_tokens: u32,
 ) -> Result<PatchProposal, PatchProposalError> {
+    let PatchProposalRequest {
+        model,
+        goal,
+        repository_context,
+        step,
+        high_risk_approved,
+        max_output_tokens,
+    } = request;
     if model.trim().is_empty() {
         return Err(PatchProposalError::InvalidInput(
             "model identifier must be non-empty".to_owned(),
@@ -249,19 +262,31 @@ mod tests {
         }
     }
 
+    fn proposal_request<'a>(
+        step: &'a PlanStep,
+        goal: &'a str,
+        repository_context: &'a str,
+        high_risk_approved: bool,
+    ) -> PatchProposalRequest<'a> {
+        PatchProposalRequest {
+            model: "test-model",
+            goal,
+            repository_context,
+            step,
+            high_risk_approved,
+            max_output_tokens: 128,
+        }
+    }
+
     #[test]
     fn returns_only_a_policy_reviewed_patch() {
         let client = client(&patch(), FinishReason::Stop, usage(50));
         let mut policy = PolicySession::new(Policy::default()).expect("policy");
+        let plan_step = step(RiskLevel::Low);
         let proposal = propose_patch(
             &client,
-            "test-model",
-            "Add a small helper",
-            "pub fn old() {}",
-            &step(RiskLevel::Low),
+            proposal_request(&plan_step, "Add a small helper", "pub fn old() {}", false),
             &mut policy,
-            false,
-            128,
         )
         .expect("valid proposal");
 
@@ -282,13 +307,8 @@ mod tests {
         assert!(matches!(
             propose_patch(
                 &truncated,
-                "test-model",
-                "Add helper",
-                "",
-                &step(RiskLevel::Low),
+                proposal_request(&step(RiskLevel::Low), "Add helper", "", false),
                 &mut policy,
-                false,
-                128
             ),
             Err(PatchProposalError::InvalidResponse(_))
         ));
@@ -298,13 +318,8 @@ mod tests {
         assert!(matches!(
             propose_patch(
                 &over_budget,
-                "test-model",
-                "Add helper",
-                "",
-                &step(RiskLevel::Low),
+                proposal_request(&step(RiskLevel::Low), "Add helper", "", false),
                 &mut policy,
-                false,
-                128
             ),
             Err(PatchProposalError::InvalidResponse(_))
         ));
@@ -317,13 +332,8 @@ mod tests {
         let large_goal = "x".repeat(MAX_PATCH_GOAL_BYTES + 1);
         let error = propose_patch(
             &client,
-            "test-model",
-            &large_goal,
-            "",
-            &step(RiskLevel::Low),
+            proposal_request(&step(RiskLevel::Low), &large_goal, "", false),
             &mut policy,
-            false,
-            128,
         )
         .expect_err("oversized goal");
         assert!(matches!(error, PatchProposalError::InvalidInput(_)));
@@ -332,13 +342,8 @@ mod tests {
         let large_context = "x".repeat(MAX_PATCH_CONTEXT_BYTES + 1);
         let error = propose_patch(
             &client,
-            "test-model",
-            "Add helper",
-            &large_context,
-            &step(RiskLevel::Low),
+            proposal_request(&step(RiskLevel::Low), "Add helper", &large_context, false),
             &mut policy,
-            false,
-            128,
         )
         .expect_err("oversized context");
         assert!(matches!(error, PatchProposalError::InvalidInput(_)));
@@ -350,13 +355,8 @@ mod tests {
         let mut policy = PolicySession::new(Policy::default()).expect("policy");
         let error = propose_patch(
             &client,
-            "test-model",
-            "Add helper",
-            "source",
-            &step(RiskLevel::Low),
+            proposal_request(&step(RiskLevel::Low), "Add helper", "source", false),
             &mut policy,
-            false,
-            128,
         )
         .expect_err("invalid diff");
         assert!(matches!(error, PatchProposalError::Review(_)));
@@ -368,13 +368,8 @@ mod tests {
         let mut policy = PolicySession::new(Policy::default()).expect("policy");
         let error = propose_patch(
             &client,
-            "test-model",
-            "Change critical code",
-            "source",
-            &step(RiskLevel::High),
+            proposal_request(&step(RiskLevel::High), "Change critical code", "source", false),
             &mut policy,
-            false,
-            128,
         )
         .expect_err("approval required");
         assert!(matches!(error, PatchProposalError::Review(_)));
