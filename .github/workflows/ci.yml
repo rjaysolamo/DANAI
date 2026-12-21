@@ -80,6 +80,12 @@ jobs:
           else
             echo "plan propose correctly rejected external provider use without explicit consent"
           fi
+      - name: Smoke test policy-reviewed patch proposal CLI help
+        run: cargo run --locked -p danai -- patch propose --help
+      - name: Verify patch proposal requires explicit external-data consent
+        run: |
+          output=$(cargo run --locked -p danai -- patch propose --plan "$RUNNER_TEMP/missing-plan.json" --step smoke --repository "$RUNNER_TEMP/missing-repository" --model smoke-model --context-window-tokens 8192 --model-max-output-tokens 1024 --audit-log "$RUNNER_TEMP/danai-patch-consent.jsonl" 2>&1 || true)
+          echo "$output" | grep -q "external provider use is disabled"
       - name: Smoke test audit log verification CLI
         run: |
           audit_file="$RUNNER_TEMP/danai-audit-smoke.jsonl"

@@ -33,3 +33,8 @@ This milestone does not retrieve repository context, generate multi-stage plans,
 ## Verification
 
 Mock-provider tests cover successful scoped proposals, truncated output, output-token overrun, invalid diffs, oversized inputs, and high-risk approval requirements.
+
+
+## M020 CLI integration
+
+M020 adds `danai patch propose`, which selects a step from a validated plan, builds a bounded redacted repository snapshot, requests one OpenAI Responses API diff, and runs the existing strict parser and policy checks. The CLI requires explicit external-provider consent and records only typed audit metadata. It still does not apply patches or execute verification.

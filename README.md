@@ -162,9 +162,9 @@ See [M010 Unified diff review](docs/engineering/M010_UNIFIED_DIFF_REVIEW.md).
 
 ### Model-assisted patch proposals
 
-The `danai-patch` proposal API asks the configured model for a unified diff, then validates its structure and authorizes every changed path. It accepts caller-supplied context only; it exposes no tools and does not apply patches.
+The `danai-patch` proposal API asks the configured model for a unified diff, then validates its structure and authorizes every changed path. The `danai patch propose` CLI can assemble a bounded, redacted local repository snapshot from a validated plan step, request one patch, and return the reviewed diff. It requires explicit external-provider consent and never applies the patch.
 
-See [M011 Model patch proposals](docs/engineering/M011_MODEL_PATCH_PROPOSALS.md).
+See [M011 Model patch proposals](docs/engineering/M011_MODEL_PATCH_PROPOSALS.md) and [M020 Policy-reviewed patch CLI](docs/engineering/M020_POLICY_REVIEWED_PATCH_CLI.md).
 
 ### Tamper-evident audit log
 
