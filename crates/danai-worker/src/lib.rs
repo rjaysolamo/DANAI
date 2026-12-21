@@ -636,6 +636,81 @@ mod tests {
     }
 
     #[test]
+    fn integration_executes_cargo_check_inside_linux_sandbox() {
+        if std::env::var("DANAI_SANDBOX_INTEGRATION").as_deref() != Ok("1") {
+            return;
+        }
+
+        let sysroot = Command::new("rustc")
+            .args(["--print", "sysroot"])
+            .output()
+            .expect("rustc is available");
+        assert!(sysroot.status.success(), "rustc --print sysroot failed");
+        let toolchain_root = PathBuf::from(
+            String::from_utf8(sysroot.stdout)
+                .expect("sysroot is UTF-8")
+                .trim(),
+        );
+
+        let home = PathBuf::from(std::env::var_os("HOME").expect("HOME is set"));
+        let cargo_home = std::env::var_os("CARGO_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".cargo"));
+        let registry = cargo_home.join("registry");
+        let git = cargo_home.join("git");
+
+        let config = SandboxConfig {
+            bubblewrap_path: PathBuf::from("/usr/bin/bwrap"),
+            prlimit_path: PathBuf::from("/usr/bin/prlimit"),
+            toolchain_root,
+            cargo_registry: registry.is_dir().then_some(registry),
+            cargo_git: git.is_dir().then_some(git),
+            timeout: DEFAULT_TIMEOUT,
+            max_output_bytes: DEFAULT_MAX_OUTPUT_BYTES,
+        };
+        let worker = VerificationWorker::new(config).expect("valid sandbox configuration");
+
+        let step = danai_planner::PlanStep {
+            id: "verify-workspace".to_owned(),
+            title: "Verify workspace".to_owned(),
+            description: "Run a sandboxed Cargo check.".to_owned(),
+            dependencies: Vec::new(),
+            path_scopes: Vec::new(),
+            verification: vec![VerificationCheck::CargoCheck],
+            risk: danai_planner::RiskLevel::Low,
+        };
+        let mut policy = danai_policy::PolicySession::new(danai_policy::Policy::default())
+            .expect("default policy");
+        let authorization = policy
+            .authorize(
+                &step,
+                &danai_policy::AuthorizationRequest {
+                    action: ActionKind::RunVerification,
+                    target_path: None,
+                    patch_bytes: 0,
+                    high_risk_approved: false,
+                    patch_application_approved: false,
+                    verification: Some(VerificationCheck::CargoCheck),
+                },
+            )
+            .expect("policy authorizes declared Cargo check");
+
+        let repository_root = std::env::current_dir().expect("workspace directory");
+        let result = worker
+            .run_verification(repository_root, authorization)
+            .expect("sandbox worker starts");
+
+        assert!(
+            result.success,
+            "sandboxed Cargo check failed (timed_out={} exit_code={:?})\nstdout:\n{}\nstderr:\n{}",
+            result.timed_out,
+            result.exit_code,
+            result.stdout,
+            result.stderr
+        );
+    }
+
+    #[test]
     fn command_builder_never_accepts_arbitrary_commands() {
         for check in [
             VerificationCheck::CargoFmt,
