@@ -388,7 +388,21 @@ fn load_state(file: &mut File) -> Result<LedgerState, TaskStoreError> {
     }
     file.seek(SeekFrom::Start(0))?;
     let mut bytes = Vec::with_capacity(size as usize);
-    file.read_to_end(&mut bytes)?;
+    (&mut *file)
+        .take(MAX_TASK_LEDGER_BYTES.saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_TASK_LEDGER_BYTES {
+        return Err(TaskStoreError::new(
+            TaskStoreErrorKind::RecordTooLarge,
+            "task ledger grew beyond the configured size limit while being read",
+        ));
+    }
+    if bytes.len() as u64 != size {
+        return Err(TaskStoreError::new(
+            TaskStoreErrorKind::CorruptLedger,
+            "task ledger size changed while being read",
+        ));
+    }
     if bytes.is_empty() {
         return Ok(LedgerState {
             head_hash: GENESIS_HASH.to_owned(),
@@ -719,6 +733,22 @@ mod tests {
     }
 
     #[test]
+    fn rejects_incomplete_trailing_records() {
+        let path = temp_path("truncated");
+        let store = TaskStore::open(&path).expect("open store");
+        store.create("Task", "operator", None).expect("create task");
+        drop(store);
+
+        let mut bytes = fs::read(&path).expect("read ledger");
+        bytes.pop();
+        fs::write(&path, bytes).expect("truncate final newline");
+
+        let error = TaskStore::open(&path).expect_err("incomplete record must fail");
+        assert_eq!(error.kind, TaskStoreErrorKind::CorruptLedger);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
     fn rejects_non_canonical_ledger_records() {
         let path = temp_path("non-canonical");
         let store = TaskStore::open(&path).expect("open store");
@@ -786,6 +816,63 @@ mod tests {
 
         let error = TaskStore::open(&path).expect_err("non-private ledger must be rejected");
         assert_eq!(error.kind, TaskStoreErrorKind::InvalidPath);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn serializes_concurrent_writes_across_independent_store_handles() {
+        use std::sync::{Arc, Barrier};
+        use std::thread;
+
+        let path = temp_path("concurrent");
+        let handles = (0..4)
+            .map(|_| TaskStore::open(&path).expect("open independent store handle"))
+            .collect::<Vec<_>>();
+        let barrier = Arc::new(Barrier::new(handles.len()));
+        let workers = handles
+            .into_iter()
+            .enumerate()
+            .map(|(index, store)| {
+                let barrier = Arc::clone(&barrier);
+                thread::spawn(move || {
+                    barrier.wait();
+                    store
+                        .create(format!("Concurrent task {index}"), "worker", None)
+                        .expect("append task")
+                })
+            })
+            .collect::<Vec<_>>();
+        for worker in workers {
+            worker.join().expect("worker thread");
+        }
+
+        let reopened = TaskStore::open_existing(&path).expect("reopen concurrent ledger");
+        let tasks = reopened.list().expect("list concurrent tasks");
+        assert_eq!(tasks.len(), 4);
+        assert_eq!(
+            reopened
+                .verify()
+                .expect("verify concurrent ledger")
+                .record_count,
+            4
+        );
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn rejects_oversized_task_descriptions_without_mutating_ledger() {
+        let path = temp_path("oversized-description");
+        let store = TaskStore::open(&path).expect("open store");
+        let before = store.verify().expect("verify before");
+        let description = "x".repeat(MAX_TASK_DESCRIPTION_BYTES + 1);
+        let error = store
+            .create(description, "operator", None)
+            .expect_err("oversized description must fail");
+        assert_eq!(error.kind, TaskStoreErrorKind::InvalidEvent);
+        assert_eq!(
+            store.verify().expect("verify after").record_count,
+            before.record_count
+        );
         let _ = fs::remove_file(path);
     }
 
