@@ -1,0 +1,482 @@
+//! Read-only repository discovery and deterministic inventory generation.
+//!
+//! The scanner never opens file contents and never follows symbolic links.
+//! Git ignore rules are honored to avoid indexing generated and excluded files.
+
+use anyhow::{Context, Result, bail};
+use ignore::{DirEntry, WalkBuilder};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+
+/// Bounds applied to a repository scan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScanOptions {
+    /// Maximum number of regular files to include.
+    pub max_files: usize,
+    /// Maximum directory depth relative to the repository root.
+    pub max_depth: usize,
+}
+
+impl Default for ScanOptions {
+    fn default() -> Self {
+        Self {
+            max_files: 100_000,
+            max_depth: 64,
+        }
+    }
+}
+
+/// A language inferred from a filename or well-known project manifest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Language {
+    Rust,
+    TypeScript,
+    JavaScript,
+    Python,
+    Go,
+    Java,
+    Kotlin,
+    Swift,
+    C,
+    Cpp,
+    CSharp,
+    Ruby,
+    Php,
+    Dart,
+    Solidity,
+    Html,
+    Css,
+    Shell,
+    Json,
+    Toml,
+    Yaml,
+    Markdown,
+    Unknown,
+}
+
+/// One regular file discovered beneath the repository root.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileRecord {
+    /// Slash-separated path relative to the scanned root.
+    pub path: String,
+    pub size_bytes: u64,
+    pub language: Language,
+    pub is_manifest: bool,
+}
+
+/// Aggregate output from a repository scan.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepositoryInventory {
+    pub root: PathBuf,
+    pub files: Vec<FileRecord>,
+    pub languages: Vec<Language>,
+    pub manifest_files: Vec<String>,
+    pub total_files: usize,
+    pub total_bytes: u64,
+    pub truncated: bool,
+}
+
+/// Read-only scanner with bounded traversal.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RepositoryScanner;
+
+impl RepositoryScanner {
+    /// Scans a directory without reading file contents or following symlinks.
+    pub fn scan(root: impl AsRef<Path>, options: ScanOptions) -> Result<RepositoryInventory> {
+        if options.max_files == 0 {
+            bail!("max_files must be greater than zero");
+        }
+        if options.max_depth == 0 {
+            bail!("max_depth must be greater than zero");
+        }
+
+        let requested_root = root.as_ref();
+        let canonical_root = fs::canonicalize(requested_root).with_context(|| {
+            format!(
+                "failed to resolve repository root {}",
+                requested_root.display()
+            )
+        })?;
+        let root_metadata = fs::metadata(&canonical_root).with_context(|| {
+            format!(
+                "failed to inspect repository root {}",
+                canonical_root.display()
+            )
+        })?;
+        if !root_metadata.is_dir() {
+            bail!(
+                "repository root is not a directory: {}",
+                canonical_root.display()
+            );
+        }
+
+        let mut files = BTreeMap::new();
+        let mut truncated = false;
+        let filter_root = canonical_root.clone();
+        let max_depth = options.max_depth;
+
+        let walker = WalkBuilder::new(&canonical_root)
+            .hidden(false)
+            .git_ignore(true)
+            .git_exclude(true)
+            .require_git(false)
+            .parents(false)
+            .follow_links(false)
+            .filter_entry(move |entry| {
+                if entry.path() == filter_root.as_path() {
+                    return true;
+                }
+                let Ok(relative) = entry.path().strip_prefix(&filter_root) else {
+                    return false;
+                };
+                relative.components().count() <= max_depth
+                    && !is_sensitive_path(relative)
+                    && !is_excluded_directory(entry)
+            })
+            .build();
+
+        for result in walker {
+            let entry = result.context("failed while traversing repository")?;
+            let path = entry.path();
+
+            if path == canonical_root.as_path() {
+                continue;
+            }
+
+            let relative = path
+                .strip_prefix(&canonical_root)
+                .context("walker returned a path outside the repository root")?;
+
+            if is_sensitive_path(relative)
+                || is_scanner_control_file(relative)
+                || is_symlink(&entry)
+            {
+                continue;
+            }
+
+            if !entry.file_type().is_some_and(|kind| kind.is_file()) {
+                continue;
+            }
+
+            let metadata = entry.metadata().context("failed to read file metadata")?;
+            let path_text = path_to_slash_string(relative);
+            let language = detect_language(relative);
+            let is_manifest = is_manifest_name(relative.file_name().unwrap_or_default());
+            let record = FileRecord {
+                path: path_text.clone(),
+                size_bytes: metadata.len(),
+                language,
+                is_manifest,
+            };
+
+            if files.len() < options.max_files {
+                files.insert(path_text, record);
+            } else {
+                truncated = true;
+                if let Some(last_path) = files.keys().next_back().cloned() {
+                    if path_text < last_path {
+                        files.remove(&last_path);
+                        files.insert(path_text, record);
+                    }
+                }
+            }
+        }
+
+        let files: Vec<FileRecord> = files.into_values().collect();
+
+        let languages: BTreeSet<Language> = files.iter().map(|file| file.language).collect();
+        let mut languages: Vec<Language> = languages.into_iter().collect();
+        languages.retain(|language| *language != Language::Unknown);
+
+        let manifest_files = files
+            .iter()
+            .filter(|file| file.is_manifest)
+            .map(|file| file.path.clone())
+            .collect();
+
+        let total_files = files.len();
+        let total_bytes = files.iter().map(|file| file.size_bytes).sum();
+
+        Ok(RepositoryInventory {
+            root: canonical_root,
+            files,
+            languages,
+            manifest_files,
+            total_files,
+            total_bytes,
+            truncated,
+        })
+    }
+}
+
+fn is_excluded_directory(entry: &DirEntry) -> bool {
+    if !entry.file_type().is_some_and(|kind| kind.is_dir()) {
+        return false;
+    }
+
+    let name = entry.file_name();
+    matches!(
+        name.to_str(),
+        Some(
+            ".git"
+                | "target"
+                | "node_modules"
+                | "vendor"
+                | "dist"
+                | "build"
+                | ".next"
+                | ".venv"
+                | "venv"
+                | "__pycache__"
+        )
+    )
+}
+
+fn is_symlink(entry: &DirEntry) -> bool {
+    entry.file_type().is_some_and(|kind| kind.is_symlink())
+}
+
+fn is_scanner_control_file(path: &Path) -> bool {
+    matches!(
+        path.file_name().and_then(OsStr::to_str),
+        Some(".gitignore" | ".ignore" | ".gitattributes" | ".gitmodules")
+    )
+}
+
+fn is_sensitive_path(path: &Path) -> bool {
+    path.components().any(|component| {
+        let Component::Normal(name) = component else {
+            return true;
+        };
+        is_sensitive_name(name)
+    })
+}
+
+fn is_sensitive_name(name: &OsStr) -> bool {
+    let Some(name) = name.to_str() else {
+        return true;
+    };
+    let lower = name.to_ascii_lowercase();
+
+    lower == ".env"
+        || lower.starts_with(".env.")
+        || lower == ".npmrc"
+        || lower == ".pypirc"
+        || lower == "credentials"
+        || lower == "secrets"
+        || lower.ends_with(".pem")
+        || lower.ends_with(".key")
+        || lower.ends_with(".p12")
+        || lower.ends_with(".pfx")
+        || lower == "id_rsa"
+        || lower == "id_ed25519"
+}
+
+fn is_manifest_name(name: &OsStr) -> bool {
+    matches!(
+        name.to_str(),
+        Some(
+            "Cargo.toml"
+                | "Cargo.lock"
+                | "package.json"
+                | "pnpm-lock.yaml"
+                | "yarn.lock"
+                | "package-lock.json"
+                | "pyproject.toml"
+                | "requirements.txt"
+                | "Pipfile"
+                | "go.mod"
+                | "go.sum"
+                | "pom.xml"
+                | "build.gradle"
+                | "build.gradle.kts"
+                | "Package.swift"
+                | "pubspec.yaml"
+                | "composer.json"
+                | "Gemfile"
+                | "mix.exs"
+                | "foundry.toml"
+                | "hardhat.config.js"
+                | "hardhat.config.ts"
+                | "Makefile"
+                | "CMakeLists.txt"
+        )
+    )
+}
+
+fn detect_language(path: &Path) -> Language {
+    let name = path.file_name().and_then(OsStr::to_str).unwrap_or_default();
+    match name {
+        "Cargo.toml" | "Cargo.lock" => return Language::Rust,
+        "go.mod" | "go.sum" => return Language::Go,
+        "pyproject.toml" | "requirements.txt" | "Pipfile" => return Language::Python,
+        "package.json" | "pnpm-lock.yaml" | "yarn.lock" | "package-lock.json" => {
+            return Language::JavaScript;
+        }
+        "foundry.toml" | "hardhat.config.js" | "hardhat.config.ts" => {
+            return Language::Solidity;
+        }
+        _ => {}
+    }
+
+    match path
+        .extension()
+        .and_then(OsStr::to_str)
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "rs" => Language::Rust,
+        "ts" | "tsx" | "mts" | "cts" => Language::TypeScript,
+        "js" | "jsx" | "mjs" | "cjs" => Language::JavaScript,
+        "py" | "pyi" => Language::Python,
+        "go" => Language::Go,
+        "java" => Language::Java,
+        "kt" | "kts" => Language::Kotlin,
+        "swift" => Language::Swift,
+        "c" | "h" => Language::C,
+        "cc" | "cpp" | "cxx" | "hpp" | "hh" => Language::Cpp,
+        "cs" => Language::CSharp,
+        "rb" => Language::Ruby,
+        "php" => Language::Php,
+        "dart" => Language::Dart,
+        "sol" => Language::Solidity,
+        "html" | "htm" => Language::Html,
+        "css" | "scss" => Language::Css,
+        "sh" | "bash" | "zsh" => Language::Shell,
+        "json" => Language::Json,
+        "toml" => Language::Toml,
+        "yaml" | "yml" => Language::Yaml,
+        "md" | "mdx" => Language::Markdown,
+        _ => Language::Unknown,
+    }
+}
+
+fn path_to_slash_string(path: &Path) -> String {
+    path.components()
+        .filter_map(|component| match component {
+            Component::Normal(value) => Some(value.to_string_lossy().into_owned()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    #[cfg(unix)]
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn scans_files_and_detects_languages_and_manifests() {
+        let root = tempfile::tempdir().expect("temporary directory");
+        fs::write(root.path().join("Cargo.toml"), "[package]").expect("manifest");
+        fs::create_dir(root.path().join("src")).expect("source directory");
+        fs::write(root.path().join("src/lib.rs"), "pub fn example() {}").expect("source");
+        fs::write(root.path().join("README.md"), "# Example").expect("readme");
+
+        let inventory = RepositoryScanner::scan(root.path(), ScanOptions::default())
+            .expect("repository scan succeeds");
+
+        assert_eq!(inventory.total_files, 3);
+        assert!(inventory.languages.contains(&Language::Rust));
+        assert!(inventory.languages.contains(&Language::Markdown));
+        assert_eq!(inventory.manifest_files, vec!["Cargo.toml"]);
+        assert!(
+            inventory
+                .files
+                .windows(2)
+                .all(|pair| pair[0].path <= pair[1].path)
+        );
+    }
+
+    #[test]
+    fn respects_gitignore_and_excludes_generated_and_secret_paths() {
+        let root = tempfile::tempdir().expect("temporary directory");
+        fs::write(root.path().join(".gitignore"), "ignored.txt\n").expect("gitignore");
+        fs::write(root.path().join("ignored.txt"), "ignored").expect("ignored file");
+        fs::write(root.path().join(".env"), "SECRET=value").expect("secret file");
+        fs::write(root.path().join("server.pem"), "private key").expect("key file");
+        fs::create_dir(root.path().join("target")).expect("target directory");
+        fs::write(root.path().join("target/output.rs"), "generated").expect("generated file");
+        fs::write(root.path().join("main.rs"), "fn main() {}").expect("source file");
+
+        let inventory = RepositoryScanner::scan(root.path(), ScanOptions::default())
+            .expect("repository scan succeeds");
+
+        assert_eq!(inventory.total_files, 1);
+        assert_eq!(inventory.files[0].path, "main.rs");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn does_not_follow_symbolic_links() {
+        let root = tempfile::tempdir().expect("temporary directory");
+        let outside = tempfile::tempdir().expect("outside directory");
+        fs::write(outside.path().join("secret.rs"), "private").expect("outside file");
+        symlink(outside.path(), root.path().join("linked")).expect("symlink");
+
+        let inventory = RepositoryScanner::scan(root.path(), ScanOptions::default())
+            .expect("repository scan succeeds");
+
+        assert_eq!(inventory.total_files, 0);
+    }
+
+    #[test]
+    fn applies_file_limit_and_marks_inventory_truncated() {
+        let root = tempfile::tempdir().expect("temporary directory");
+        for name in ["a.rs", "b.rs", "c.rs"] {
+            fs::write(root.path().join(name), "content").expect("source file");
+        }
+
+        let inventory = RepositoryScanner::scan(
+            root.path(),
+            ScanOptions {
+                max_files: 2,
+                max_depth: 8,
+            },
+        )
+        .expect("repository scan succeeds");
+
+        assert_eq!(inventory.total_files, 2);
+        assert_eq!(inventory.files[0].path, "a.rs");
+        assert_eq!(inventory.files[1].path, "b.rs");
+        assert!(inventory.truncated);
+    }
+
+    #[test]
+    fn does_not_descend_beyond_maximum_depth() {
+        let root = tempfile::tempdir().expect("temporary directory");
+        fs::create_dir(root.path().join("one")).expect("first directory");
+        fs::create_dir(root.path().join("one/two")).expect("second directory");
+        fs::write(root.path().join("one/visible.rs"), "visible").expect("visible file");
+        fs::write(root.path().join("one/two/hidden.rs"), "too deep").expect("deep file");
+
+        let inventory = RepositoryScanner::scan(
+            root.path(),
+            ScanOptions {
+                max_files: 10,
+                max_depth: 2,
+            },
+        )
+        .expect("repository scan succeeds");
+
+        assert_eq!(inventory.total_files, 1);
+        assert_eq!(inventory.files[0].path, "one/visible.rs");
+    }
+
+    #[test]
+    fn rejects_non_directory_roots() {
+        let root = tempfile::tempdir().expect("temporary directory");
+        let file = root.path().join("file.txt");
+        fs::write(&file, "not a directory").expect("file");
+
+        assert!(RepositoryScanner::scan(file, ScanOptions::default()).is_err());
+    }
+}

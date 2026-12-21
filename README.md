@@ -6,7 +6,7 @@ It combines repository intelligence, official documentation retrieval, model-pro
 
 ## Project status
 
-Architecture and project foundation. This repository is being established. The production architecture is documented before implementation; capabilities must not be described as available until implemented and tested.
+Early implementation. The Rust workspace, configuration layer, application shell, CLI, and read-only local repository inventory are implemented. AI planning, source-content indexing, model integrations, code execution, and patch generation are not implemented yet.
 
 ## Design principles
 
@@ -42,7 +42,18 @@ These are product goals, not claims that features are already implemented.
 
 ## Development
 
-The implementation language, workspace boundaries, dependency policy, and runtime interfaces will be established in implementation milestones. Read [AGENTS.md](AGENTS.md) and follow [CONTRIBUTING.md](CONTRIBUTING.md).
+DANAI uses a Rust 2024 workspace. Read [AGENTS.md](AGENTS.md) and follow [CONTRIBUTING.md](CONTRIBUTING.md).
+
+### Repository inspection
+
+The current read-only inventory command discovers local files, detects common languages and manifests, respects Git ignore rules, skips common generated and credential paths, and does not follow symbolic links or read source contents.
+
+```bash
+cargo run -p danai -- repository inspect /path/to/repository
+cargo run -p danai -- repository inspect /path/to/repository --list-files
+```
+
+Use `--max-files` and `--max-depth` to control the inventory size and traversal depth. The scanner is heuristic: file extensions and manifest names are not a complete semantic understanding of a codebase.
 
 ## Security
 

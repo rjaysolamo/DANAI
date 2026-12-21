@@ -2,6 +2,7 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 use danai_application::Application;
 use danai_config::DanaiConfig;
+use danai_repository::{RepositoryScanner, ScanOptions};
 use std::path::PathBuf;
 
 #[derive(Debug, Parser)]
@@ -20,12 +21,36 @@ enum Command {
     Status,
     /// Validate configuration and report startup readiness.
     Doctor,
+    /// Read-only repository intelligence commands.
+    Repository {
+        #[command(subcommand)]
+        command: RepositoryCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum RepositoryCommand {
+    /// Inventory a local repository without reading source contents or following symlinks.
+    Inspect {
+        /// Repository directory to inspect.
+        path: PathBuf,
+        /// Maximum number of files to include in the inventory.
+        #[arg(long, default_value_t = 100_000)]
+        max_files: usize,
+        /// Maximum path depth relative to the repository root.
+        #[arg(long, default_value_t = 64)]
+        max_depth: usize,
+        /// Print every discovered file path.
+        #[arg(long)]
+        list_files: bool,
+    },
 }
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
     let config = DanaiConfig::load(cli.config.as_deref())?;
     let app = Application::new(config)?;
+
     match cli.command {
         Command::Status => {
             let status = app.status();
@@ -39,6 +64,55 @@ fn main() -> Result<()> {
             println!("Application: {}", status.name);
             println!("Workspace: {}", status.workspace_root);
         }
+        Command::Repository { command } => match command {
+            RepositoryCommand::Inspect {
+                path,
+                max_files,
+                max_depth,
+                list_files,
+            } => {
+                let inventory = RepositoryScanner::scan(
+                    &path,
+                    ScanOptions {
+                        max_files,
+                        max_depth,
+                    },
+                )?;
+
+                println!("Repository: {}", inventory.root.display());
+                println!("Files indexed: {}", inventory.total_files);
+                println!("Total size: {} bytes", inventory.total_bytes);
+                println!("Truncated: {}", inventory.truncated);
+                println!(
+                    "Languages: {}",
+                    if inventory.languages.is_empty() {
+                        "none detected".to_owned()
+                    } else {
+                        inventory
+                            .languages
+                            .iter()
+                            .map(|language| format!("{language:?}"))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    }
+                );
+
+                if !inventory.manifest_files.is_empty() {
+                    println!("Manifests:");
+                    for manifest in &inventory.manifest_files {
+                        println!("  {manifest}");
+                    }
+                }
+
+                if list_files {
+                    println!("Files:");
+                    for file in &inventory.files {
+                        println!("  {} ({} bytes)", file.path, file.size_bytes);
+                    }
+                }
+            }
+        },
     }
+
     Ok(())
 }
