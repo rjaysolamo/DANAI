@@ -501,13 +501,13 @@ fn terminate_and_reap(
     kill_result: std::io::Result<()>,
     context: &str,
 ) -> Result<ExitStatus, WorkerError> {
-    if let Err(error) = kill_result
-        && error.kind() != std::io::ErrorKind::InvalidInput
-    {
-        return Err(WorkerError::new(
-            WorkerErrorKind::WaitFailed,
-            format!("{context} could not be terminated; refusing an unbounded wait: {error}"),
-        ));
+    if let Err(error) = kill_result {
+        if error.kind() != std::io::ErrorKind::InvalidInput {
+            return Err(WorkerError::new(
+                WorkerErrorKind::WaitFailed,
+                format!("{context} could not be terminated; refusing an unbounded wait: {error}"),
+            ));
+        }
     }
 
     child.wait().map_err(|error| {
