@@ -136,12 +136,13 @@ impl EngineeringPlan {
                     "every step must declare at least one verification check",
                 ));
             }
-            let unique_checks: BTreeSet<_> = step.verification.iter().collect();
-            if unique_checks.len() != step.verification.len() {
-                return Err(PlanError::new(
-                    PlanErrorKind::InvalidPlan,
-                    "verification checks must not be duplicated",
-                ));
+            for (index, check) in step.verification.iter().enumerate() {
+                if step.verification[..index].contains(check) {
+                    return Err(PlanError::new(
+                        PlanErrorKind::InvalidPlan,
+                        "verification checks must not be duplicated",
+                    ));
+                }
             }
             let mut unique_scopes = BTreeSet::new();
             for scope in &step.path_scopes {
