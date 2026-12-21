@@ -16,7 +16,7 @@ DANAI is an early-stage engineering agent foundation. The current Rust workspace
 - Bounded unified-diff review and model-assisted patch proposals; proposals are not applied automatically.
 - Tamper-evident audit logging, locked dependency verification, and a RustSec advisory gate.
 
-The full autonomous workflow is not yet complete. Production model-provider integrations and credential handling, persistent task orchestration, general language workers, controlled patch application, and end-to-end agent scheduling remain future work. The verification worker is limited to typed Cargo checks and is not a general-purpose code execution service.
+The first OpenAI provider path and consent-gated plan proposal CLI are implemented, but the full autonomous workflow is not complete. Persistent task orchestration, general language workers, policy-gated patch application, tool gateway integration, and end-to-end agent scheduling remain future work. The verification worker is limited to typed Cargo checks and is not a general-purpose code execution service.
 
 ## Design principles
 
@@ -123,6 +123,7 @@ DANAI can request one plan from the OpenAI Responses API. This command sends onl
 
 ```bash
 export DANAI_OPENAI_API_KEY="..."
+mkdir -p .danai
 printf '%s' "Review the authentication module and propose a bounded test plan." \
   | cargo run --locked -p danai -- plan propose \
       --allow-external-provider \
