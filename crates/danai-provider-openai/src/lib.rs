@@ -58,7 +58,6 @@ impl OpenAiProvider {
     ) -> Result<Self, ModelError> {
         let api_key = api_key.into();
         if api_key.trim().is_empty() || !api_key.bytes().all(|byte| (0x21..=0x7e).contains(&byte)) {
-        {
             return Err(ModelError::new(
                 ModelErrorKind::Authentication,
                 "OpenAI API key is missing or malformed",
@@ -432,7 +431,7 @@ mod tests {
 
     #[test]
     fn rejects_newline_in_key() {
-        let error = OpenAiProvider::new("bad\\nkey", descriptor(), transport(200, response()))
+        let error = OpenAiProvider::new("bad\nkey", descriptor(), transport(200, response()))
             .expect_err("invalid key");
         assert_eq!(error.kind, ModelErrorKind::Authentication);
     }
