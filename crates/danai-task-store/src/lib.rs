@@ -121,6 +121,7 @@ struct LedgerState {
 }
 
 /// Process-safe append-only task ledger.
+#[derive(Debug)]
 pub struct TaskStore {
     file: Mutex<File>,
     path: PathBuf,
@@ -651,7 +652,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_duplicate_task_and_audit_event_history() {
+    fn records_task_and_transition_events_in_order() {
         let path = temp_path("duplicate-history");
         let store = TaskStore::open(&path).expect("open store");
         let created = store.create("Task", "operator", None).expect("create task");
