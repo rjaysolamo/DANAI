@@ -27,3 +27,13 @@ jobs:
         run: echo '# Smoke test' | cargo run -p danai -- docs index-markdown --path README.md
       - name: Smoke test plan validation CLI
         run: printf '%s' '{"goal":"CI smoke plan","max_parallel_steps":1,"steps":[{"id":"verify","title":"Verify plan","description":"Run the CI plan validation smoke test.","dependencies":[],"path_scopes":[],"verification":["cargo_test"],"risk":"low"}]}' | cargo run -p danai -- plan validate
+      - name: Smoke test lifecycle transition contracts
+        run: |
+          cat > "$RUNNER_TEMP/lifecycle-test.rs" <<'EOF'
+          use danai_core::{TaskEvent, TaskStatus};
+          fn main() {
+              let next = TaskStatus::Queued.transition(TaskEvent::Start).expect("queued start");
+              assert_eq!(next, TaskStatus::Running);
+              assert!(TaskStatus::Succeeded.transition(TaskEvent::Start).is_err());
+          }
+          EOF
