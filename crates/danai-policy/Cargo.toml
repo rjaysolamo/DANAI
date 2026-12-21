@@ -1,0 +1,9 @@
+[package]
+name = "danai-policy"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+danai-planner = { path = "../danai-planner" }
+serde.workspace = true
