@@ -10,7 +10,7 @@ use anyhow::{Context, Result, bail};
 use danai_repository::{FileRecord, RepositoryScanner, ScanOptions};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
@@ -226,13 +226,12 @@ fn redact_sensitive_content(source: &str) -> String {
         }
 
         let lower = line.to_ascii_lowercase();
-        if let Some((prefix_end, value_start)) = credential_assignment(&lower, line) {
+        if let Some(prefix_end) = credential_assignment(&lower, line) {
             output.push_str(&line[..prefix_end]);
             output.push_str("[REDACTED]");
             if line.ends_with('\n') {
                 output.push('\n');
             }
-            let _ = value_start;
             continue;
         }
 
@@ -242,7 +241,7 @@ fn redact_sensitive_content(source: &str) -> String {
     output
 }
 
-fn credential_assignment(lower: &str, original: &str) -> Option<(usize, usize)> {
+fn credential_assignment(lower: &str, original: &str) -> Option<usize> {
     let markers = [
         "api_key",
         "api-key",
@@ -258,13 +257,10 @@ fn credential_assignment(lower: &str, original: &str) -> Option<(usize, usize)> 
         "authorization",
     ];
     let marker = markers.iter().find(|marker| lower.contains(**marker))?;
-    let marker_at = lower.find(marker)?;
+    let marker_at = lower.find(*marker)?;
     let after_marker = marker_at + marker.len();
-    let delimiter_offset = original[after_marker..]
-        .find(['=', ':'])?;
-    let delimiter = after_marker + delimiter_offset + 1;
-    let prefix_end = delimiter;
-    Some((prefix_end, delimiter))
+    let delimiter_offset = original[after_marker..].find(['=', ':'])?;
+    Some(after_marker + delimiter_offset + 1)
 }
 
 fn redact_known_tokens(line: &str) -> String {
