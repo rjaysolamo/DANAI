@@ -204,6 +204,11 @@ impl ModelClient {
             ));
         }
 
+        if response.output.len() > MAX_MESSAGE_BYTES {
+            return Err(ModelError::malformed_response(
+                "provider output exceeds the configured byte limit",
+            ));
+        }
         if response.usage.output_tokens > request.max_output_tokens {
             return Err(ModelError::malformed_response(
                 "provider exceeded the requested output token limit",
@@ -213,10 +218,13 @@ impl ModelClient {
         let reported_tokens = response
             .usage
             .input_tokens
-            .saturating_add(response.usage.output_tokens);
-        if response.usage.total_tokens < reported_tokens {
+            .checked_add(response.usage.output_tokens)
+            .ok_or_else(|| {
+                ModelError::malformed_response("provider token usage totals overflowed")
+            })?;
+        if response.usage.total_tokens != reported_tokens {
             return Err(ModelError::malformed_response(
-                "provider token usage totals are inconsistent",
+                "provider token usage total does not equal input plus output tokens",
             ));
         }
 
