@@ -107,6 +107,12 @@ The `danai-runtime` crate makes one bounded model call, parses JSON into an engi
 
 See [M007 Bounded planning runtime](docs/engineering/M007_BOUNDED_PLANNING_RUNTIME.md).
 
+### Policy authorization
+
+The `danai-policy` crate evaluates typed worker actions against step path scopes, risk approvals, denied paths, patch-size limits, and per-step action budgets. Patch application is disabled by default. Decisions do not execute actions or replace OS sandboxing.
+
+See [M008 Policy authorization](docs/engineering/M008_POLICY_AUTHORIZATION.md).
+
 ## Security
 
 Do not run untrusted repository code with ambient host permissions. Review [SECURITY.md](SECURITY.md) and the [security model](docs/security/SECURITY_MODEL.md).
