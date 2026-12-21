@@ -23,6 +23,7 @@ use danai_worker::{SandboxConfig, VerificationWorker};
 use std::fs::{self, OpenOptions};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -441,6 +442,16 @@ fn read_bounded_file(path: &Path, max_bytes: usize) -> Result<String> {
         bail!("plan input exceeds the configured byte limit or changed while reading");
     }
     String::from_utf8(bytes).map_err(|error| anyhow::anyhow!("plan input is not UTF-8: {error}"))
+}
+
+fn verification_approval_binding(plan_bytes: &[u8], step_id: &str) -> String {
+    let mut digest = Sha256::new();
+    digest.update(b"DANAI_HIGH_RISK_VERIFICATION_APPROVAL_V1\\0");
+    digest.update((plan_bytes.len() as u64).to_be_bytes());
+    digest.update(plan_bytes);
+    digest.update((step_id.len() as u64).to_be_bytes());
+    digest.update(step_id.as_bytes());
+    format!("{:x}", digest.finalize())
 }
 
 fn main() -> Result<()> {
