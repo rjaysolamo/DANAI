@@ -74,6 +74,26 @@ jobs:
         run: cargo run --locked -p danai -- plan propose --help
       - name: Smoke test sandboxed plan verification CLI help
         run: cargo run --locked -p danai -- plan verify --help
+      - name: Smoke test persistent task lifecycle CLI
+        run: |
+          task_store="$RUNNER_TEMP/danai-task-ledger.jsonl"
+          created="$(cargo run --locked -p danai -- task create --store "$task_store" --description "CI lifecycle smoke task" --actor ci)"
+          task_id="$(printf '%s' "$created" | jq -r '.id')"
+          cargo run --locked -p danai -- task get --store "$task_store" --task-id "$task_id"
+          cargo run --locked -p danai -- task transition --store "$task_store" --task-id "$task_id" --event start --actor ci
+          cargo run --locked -p danai -- task transition --store "$task_store" --task-id "$task_id" --event require-approval --actor ci
+          cargo run --locked -p danai -- task transition --store "$task_store" --task-id "$task_id" --event approve --actor reviewer
+          cargo run --locked -p danai -- task transition --store "$task_store" --task-id "$task_id" --event succeed --actor ci
+          cargo run --locked -p danai -- task list --store "$task_store"
+          cargo run --locked -p danai -- task verify --store "$task_store"
+      - name: Verify task read commands do not create missing ledgers
+        run: |
+          missing_store="$RUNNER_TEMP/danai-missing-task-ledger.jsonl"
+          if cargo run --locked -p danai -- task list --store "$missing_store"; then
+            echo "task list unexpectedly accepted a missing ledger"
+            exit 1
+          fi
+          test ! -e "$missing_store"
       - name: Verify OpenAI plan proposal requires explicit external-data consent
         run: |
           if printf '%s' 'consent-gate-smoke' | cargo run --locked -p danai -- plan propose --model smoke-model --context-window-tokens 8192 --model-max-output-tokens 1024 --audit-log "$RUNNER_TEMP/danai-consent-smoke.jsonl"; then

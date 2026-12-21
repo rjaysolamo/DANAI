@@ -1,11 +1,12 @@
 #![forbid(unsafe_code)]
 
 use anyhow::{Result, bail};
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use danai_application::Application;
 use danai_audit::AuditLog;
 use danai_config::DanaiConfig;
 use danai_context::{ContextOptions, build_repository_context};
+use danai_core::{TaskEvent, TaskId};
 use danai_docs::{DEFAULT_MAX_DOCUMENT_BYTES, DEFAULT_MAX_SECTIONS, index_markdown};
 use danai_language::{DEFAULT_MAX_SOURCE_BYTES, analyze_rust_source};
 use danai_model::{ModelCapabilities, ModelClient, ModelDescriptor};
@@ -17,6 +18,7 @@ use danai_policy::{ActionKind, AuthorizationRequest, Policy, PolicySession};
 use danai_provider_openai::{http::OpenAiHttpTransport, responses::OpenAiResponsesProvider};
 use danai_repository::{RepositoryScanner, ScanOptions};
 use danai_runtime::{AgentRuntime, DEFAULT_MAX_OUTPUT_TOKENS, RuntimeLimits};
+use danai_task_store::TaskStore;
 use danai_worker::{SandboxConfig, VerificationWorker};
 use std::fs::{self, OpenOptions};
 use std::io::Read;
@@ -74,6 +76,11 @@ enum Command {
     Patch {
         #[command(subcommand)]
         command: PatchCommand,
+    },
+    /// Create, inspect, and transition persistent engineering tasks.
+    Task {
+        #[command(subcommand)]
+        command: TaskCommand,
     },
 }
 
@@ -177,6 +184,90 @@ enum PlanCommand {
         /// Maximum captured bytes per output stream.
         #[arg(long, default_value_t = 256 * 1024)]
         max_output_bytes: usize,
+    },
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum TaskEventArg {
+    Start,
+    #[value(name = "require-approval")]
+    RequireApproval,
+    Approve,
+    Reject,
+    Succeed,
+    Fail,
+    Cancel,
+}
+
+impl From<TaskEventArg> for TaskEvent {
+    fn from(event: TaskEventArg) -> Self {
+        match event {
+            TaskEventArg::Start => Self::Start,
+            TaskEventArg::RequireApproval => Self::RequireApproval,
+            TaskEventArg::Approve => Self::Approve,
+            TaskEventArg::Reject => Self::Reject,
+            TaskEventArg::Succeed => Self::Succeed,
+            TaskEventArg::Fail => Self::Fail,
+            TaskEventArg::Cancel => Self::Cancel,
+        }
+    }
+}
+
+#[derive(Debug, Subcommand)]
+enum TaskCommand {
+    /// Create a new queued task.
+    Create {
+        /// Path to the persistent task ledger.
+        #[arg(long)]
+        store: PathBuf,
+        /// Short, non-sensitive task description.
+        #[arg(long)]
+        description: String,
+        /// Actor creating the task.
+        #[arg(long)]
+        actor: String,
+        /// Optional bounded correlation identifier.
+        #[arg(long)]
+        correlation_id: Option<String>,
+    },
+    /// List all tasks in the ledger.
+    List {
+        /// Path to the persistent task ledger.
+        #[arg(long)]
+        store: PathBuf,
+    },
+    /// Read one task by its UUID.
+    Get {
+        /// Path to the persistent task ledger.
+        #[arg(long)]
+        store: PathBuf,
+        /// Task UUID.
+        #[arg(long)]
+        task_id: String,
+    },
+    /// Apply one legal lifecycle event to a task.
+    Transition {
+        /// Path to the persistent task ledger.
+        #[arg(long)]
+        store: PathBuf,
+        /// Task UUID.
+        #[arg(long)]
+        task_id: String,
+        /// Lifecycle event.
+        #[arg(long, value_enum)]
+        event: TaskEventArg,
+        /// Actor requesting the transition.
+        #[arg(long)]
+        actor: String,
+        /// Optional bounded correlation identifier.
+        #[arg(long)]
+        correlation_id: Option<String>,
+    },
+    /// Verify the complete task ledger hash chain and lifecycle history.
+    Verify {
+        /// Path to the persistent task ledger.
+        #[arg(long)]
+        store: PathBuf,
     },
 }
 
@@ -436,6 +527,60 @@ fn main() -> Result<()> {
                 println!("Audit log: {}", path.display());
                 println!("Records verified: {}", verification.record_count);
                 println!("Head SHA-256: {}", verification.head_hash);
+            }
+        },
+        Command::Task { command } => match command {
+            TaskCommand::Create {
+                store: store_path,
+                description,
+                actor,
+                correlation_id,
+            } => {
+                let store = TaskStore::open(&store_path)?;
+                let task = store.create(description, actor, correlation_id)?;
+                println!("{}", serde_json::to_string_pretty(&task)?);
+            }
+            TaskCommand::List { store: store_path } => {
+                let store = TaskStore::open_existing(&store_path)?;
+                let tasks = store.list()?;
+                println!("{}", serde_json::to_string_pretty(&tasks)?);
+            }
+            TaskCommand::Get {
+                store: store_path,
+                task_id,
+            } => {
+                let task_id: TaskId = task_id
+                    .parse()
+                    .map_err(|_| anyhow::anyhow!("task_id must be a valid UUID"))?;
+                let store = TaskStore::open_existing(&store_path)?;
+                let task = store.get(task_id)?;
+                println!("{}", serde_json::to_string_pretty(&task)?);
+            }
+            TaskCommand::Transition {
+                store: store_path,
+                task_id,
+                event,
+                actor,
+                correlation_id,
+            } => {
+                let task_id: TaskId = task_id
+                    .parse()
+                    .map_err(|_| anyhow::anyhow!("task_id must be a valid UUID"))?;
+                let store = TaskStore::open_existing(&store_path)?;
+                let task = store.transition(task_id, event.into(), actor, correlation_id)?;
+                println!("{}", serde_json::to_string_pretty(&task)?);
+            }
+            TaskCommand::Verify { store: store_path } => {
+                let store = TaskStore::open_existing(&store_path)?;
+                let verification = store.verify()?;
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "record_count": verification.record_count,
+                        "task_count": verification.task_count,
+                        "head_hash": verification.head_hash,
+                    }))?
+                );
             }
         },
         Command::Plan { command } => match command {

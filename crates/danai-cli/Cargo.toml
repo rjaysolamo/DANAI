@@ -27,3 +27,5 @@ danai-patch = { path = "../danai-patch" }
 danai-policy = { path = "../danai-policy" }
 libc.workspace = true
 danai-worker = { path = "../danai-worker" }
+danai-task-store = { path = "../danai-task-store" }
+danai-core = { path = "../danai-core" }

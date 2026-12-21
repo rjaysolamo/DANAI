@@ -16,7 +16,7 @@ DANAI is an early-stage engineering agent foundation. The current Rust workspace
 - Bounded unified-diff review and model-assisted patch proposals; proposals are not applied automatically.
 - Tamper-evident audit logging, locked dependency verification, and a RustSec advisory gate.
 
-The first OpenAI provider path and consent-gated plan proposal CLI are implemented, but the full autonomous workflow is not complete. Persistent task orchestration, general language workers, policy-gated patch application, tool gateway integration, and end-to-end agent scheduling remain future work. The verification worker is limited to typed Cargo checks and is not a general-purpose code execution service.
+The first OpenAI provider path and consent-gated plan proposal CLI are implemented, but the full autonomous workflow is not complete. Persistent multi-agent orchestration, general language workers, policy-gated patch application, tool gateway integration, and end-to-end agent scheduling remain future work. The verification worker is limited to typed Cargo checks and is not a general-purpose code execution service.
 
 ## Design principles
 
@@ -156,11 +156,34 @@ Verification runs inside the Linux bubblewrap worker with the repository mounted
 
 See [M021 Policy-gated plan verification](docs/engineering/M021_POLICY_GATED_PLAN_VERIFICATION.md).
 
-### Task lifecycle and audit contracts
+### Persistent task lifecycle
 
-The `danai-core` crate validates task state transitions, including explicit approval checkpoints and terminal-state rules. It can create bounded audit metadata for valid transitions without recording prompts, source contents, tool arguments, provider output, or credentials.
+The `danai-task-store` crate persists task creation and legal state transitions in a private, append-only, hash-chained JSONL ledger. The `danai task` CLI supports create, list, get, transition, and verify operations. Task records contain only a short description and actor/correlation metadata; they do not store prompts, source contents, tool arguments, provider output, or credentials.
 
-See [M008 task lifecycle and audit](docs/engineering/M008_TASK_LIFECYCLE_AND_AUDIT.md).
+```bash
+mkdir -p .danai
+TASK_STORE=.danai/tasks.jsonl
+
+task_json=$(cargo run --locked -p danai -- task create \
+  --store "$TASK_STORE" \
+  --description "Implement bounded feature" \
+  --actor operator)
+TASK_ID=$(printf '%s' "$task_json" | jq -r '.id')
+
+cargo run --locked -p danai -- task transition \
+  --store "$TASK_STORE" --task-id "$TASK_ID" --event start --actor agent
+cargo run --locked -p danai -- task transition \
+  --store "$TASK_STORE" --task-id "$TASK_ID" --event require-approval --actor agent
+cargo run --locked -p danai -- task transition \
+  --store "$TASK_STORE" --task-id "$TASK_ID" --event approve --actor operator
+cargo run --locked -p danai -- task transition \
+  --store "$TASK_STORE" --task-id "$TASK_ID" --event succeed --actor agent
+cargo run --locked -p danai -- task verify --store "$TASK_STORE"
+```
+
+Transitions are validated against the domain state machine. The ledger uses exclusive file locks for writes, rejects symlinks and hard links, enforces private file permissions on Unix, and verifies sequence numbers, transition legality, and the SHA-256 hash chain when opened.
+
+See [M008 task lifecycle and audit](docs/engineering/M008_TASK_LIFECYCLE_AND_AUDIT.md) and [M022 Persistent task ledger](docs/engineering/M022_PERSISTENT_TASK_LEDGER.md).
 ### Policy authorization
 
 The `danai-policy` crate evaluates typed worker actions against step path scopes, risk approvals, denied paths, patch-size limits, and per-step action budgets. Patch application is disabled by default. Decisions do not execute actions or replace OS sandboxing.
