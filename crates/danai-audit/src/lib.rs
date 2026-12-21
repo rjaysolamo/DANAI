@@ -18,8 +18,7 @@ pub const MAX_AUDIT_RECORD_BYTES: usize = 64 * 1024;
 pub const MAX_AUDIT_PATH_BYTES: usize = 4 * 1024;
 pub const MAX_AUDIT_STEP_ID_BYTES: usize = 64;
 pub const MAX_AUDIT_FILE_BYTES: u64 = 1024 * 1024 * 1024;
-const GENESIS_HASH: &str =
-    "0000000000000000000000000000000000000000000000000000000000000000";
+const GENESIS_HASH: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -194,9 +193,10 @@ struct HashPayload<'a> {
 
 fn append_locked(file: &mut File, event: AuditEvent) -> Result<AuditRecord, AuditError> {
     let state = verify_file(file)?;
-    let sequence = state.record_count.checked_add(1).ok_or_else(|| {
-        AuditError::new(AuditErrorKind::CorruptChain, "audit sequence overflow")
-    })?;
+    let sequence = state
+        .record_count
+        .checked_add(1)
+        .ok_or_else(|| AuditError::new(AuditErrorKind::CorruptChain, "audit sequence overflow"))?;
     let timestamp_unix_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|error| AuditError::new(AuditErrorKind::Clock, error.to_string()))?
@@ -367,11 +367,13 @@ fn validate_event(event: &AuditEvent) -> Result<(), AuditError> {
             || resource_path.contains('\\')
             || resource_path.contains(':')
             || resource_path.contains('\0')
-            || resource_path.chars().any(|character| matches!(character, '*' | '?' | '[' | ']'))
+            || resource_path
+                .chars()
+                .any(|character| matches!(character, '*' | '?' | '[' | ']'))
             || path.is_absolute()
-            || path.components().any(|component| {
-                !matches!(component, Component::Normal(_))
-            })
+            || path
+                .components()
+                .any(|component| !matches!(component, Component::Normal(_)))
         {
             return Err(AuditError::new(
                 AuditErrorKind::InvalidEvent,
@@ -394,7 +396,11 @@ fn open_file(path: &Path, read: bool, create: bool) -> Result<File, AuditError> 
     }
 
     let mut options = OpenOptions::new();
-    options.read(read).write(create).append(create).create(create);
+    options
+        .read(read)
+        .write(create)
+        .append(create)
+        .create(create);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -430,7 +436,10 @@ mod tests {
         let path = path();
         let log = AuditLog::open(&path).expect("open audit log");
         let first = log
-            .append(event(AuditEventKind::PlanValidated, AuditOutcome::Succeeded))
+            .append(event(
+                AuditEventKind::PlanValidated,
+                AuditOutcome::Succeeded,
+            ))
             .expect("first record");
         let second = log
             .append(event(AuditEventKind::PatchReviewed, AuditOutcome::Allowed))
@@ -474,8 +483,11 @@ mod tests {
     fn rejects_incomplete_final_records() {
         let path = path();
         let log = AuditLog::open(&path).expect("open audit log");
-        log.append(event(AuditEventKind::PlanValidated, AuditOutcome::Succeeded))
-            .expect("append record");
+        log.append(event(
+            AuditEventKind::PlanValidated,
+            AuditOutcome::Succeeded,
+        ))
+        .expect("append record");
         drop(log);
 
         let mut contents = fs::read(&path).expect("read test log");
@@ -525,8 +537,11 @@ mod tests {
             let log = first.clone();
             thread::spawn(move || {
                 for _ in 0..5 {
-                    log.append(event(AuditEventKind::ActionAuthorized, AuditOutcome::Allowed))
-                        .expect("left append");
+                    log.append(event(
+                        AuditEventKind::ActionAuthorized,
+                        AuditOutcome::Allowed,
+                    ))
+                    .expect("left append");
                 }
             })
         };
