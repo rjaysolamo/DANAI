@@ -285,7 +285,7 @@ fn validate_path_scope(scope: &PathScope) -> Result<(), PlanError> {
     if scope.path.trim().is_empty()
         || scope.path.contains('\\')
         || scope.path.contains(':')
-        || scope.path.contains(['*', '?', '[', ']'])
+        || scope.path.chars().any(|character| matches!(character, '*' | '?' | '[' | ']'))
         || path.is_absolute()
         || path.components().any(|component| {
             matches!(
