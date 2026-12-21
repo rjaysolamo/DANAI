@@ -316,6 +316,7 @@ dependencies = [
  "danai-audit",
  "danai-config",
  "danai-context",
+ "danai-core",
  "danai-docs",
  "danai-language",
  "danai-model",
@@ -325,6 +326,7 @@ dependencies = [
  "danai-provider-openai",
  "danai-repository",
  "danai-runtime",
+ "danai-task-store",
  "danai-worker",
  "libc",
  "serde_json",
@@ -460,6 +462,18 @@ dependencies = [
  "danai-model",
  "danai-planner",
  "serde_json",
+]
+
+[[package]]
+name = "danai-task-store"
+version = "0.1.0"
+dependencies = [
+ "danai-core",
+ "fs2",
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]
