@@ -26,3 +26,4 @@ danai-provider-openai = { path = "../danai-provider-openai" }
 danai-patch = { path = "../danai-patch" }
 danai-policy = { path = "../danai-policy" }
 libc.workspace = true
+danai-worker = { path = "../danai-worker" }
