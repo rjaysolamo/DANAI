@@ -20,6 +20,16 @@ The `danai-language` crate parses caller-supplied Rust source text with `syn` an
 - External module files are not followed.
 - Syntax errors are returned as errors rather than silently producing partial analysis.
 
+## CLI usage
+
+The analyzer can consume source text from standard input without opening files itself:
+
+```bash
+cat src/lib.rs | cargo run -p danai -- source analyze-rust --path src/lib.rs
+```
+
+The CLI enforces a default 1 MiB input cap. Use `--max-source-bytes` to set a lower limit.
+
 ## Known limitations
 
 This is a Rust syntax index, not a complete semantic model. It does not resolve names, infer types, expand macros, evaluate conditional compilation, follow out-of-line modules, or identify generated declarations. Symbol visibility is syntactic and does not model re-exports or effective reachability.
