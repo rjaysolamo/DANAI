@@ -718,6 +718,54 @@ mod tests {
         assert!(!path.exists());
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn rejects_symlink_ledger_paths() {
+        use std::os::unix::fs::symlink;
+
+        let target = temp_path("symlink-target");
+        let link = temp_path("symlink");
+        let store = TaskStore::open(&target).expect("create target ledger");
+        drop(store);
+        symlink(&target, &link).expect("create symlink");
+
+        let error = TaskStore::open(&link).expect_err("symlink must be rejected");
+        assert_eq!(error.kind, TaskStoreErrorKind::InvalidPath);
+        let _ = fs::remove_file(link);
+        let _ = fs::remove_file(target);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_hard_link_ledger_paths() {
+        let target = temp_path("hardlink-target");
+        let link = temp_path("hardlink");
+        let store = TaskStore::open(&target).expect("create target ledger");
+        drop(store);
+        fs::hard_link(&target, &link).expect("create hard link");
+
+        let error = TaskStore::open(&link).expect_err("hard link must be rejected");
+        assert_eq!(error.kind, TaskStoreErrorKind::InvalidPath);
+        let _ = fs::remove_file(link);
+        let _ = fs::remove_file(target);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_group_or_world_accessible_ledger_files() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let path = temp_path("permissions");
+        let store = TaskStore::open(&path).expect("create private ledger");
+        drop(store);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644))
+            .expect("change ledger permissions");
+
+        let error = TaskStore::open(&path).expect_err("non-private ledger must be rejected");
+        assert_eq!(error.kind, TaskStoreErrorKind::InvalidPath);
+        let _ = fs::remove_file(path);
+    }
+
     #[test]
     fn rejects_invalid_metadata() {
         let path = temp_path("invalid-metadata");
