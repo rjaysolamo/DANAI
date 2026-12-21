@@ -67,6 +67,12 @@ Use `--max-source-bytes` to lower the default 1 MiB input limit. DANAI parses th
 
 See [M003 Rust source intelligence](docs/engineering/M003_RUST_SOURCE_INTELLIGENCE.md).
 
+### Markdown documentation indexing
+
+The `danai-docs` crate builds a bounded, provenance-preserving section index from caller-supplied Markdown. It records headings, source line and byte ranges, original content, and truncation status. It does not read files, fetch URLs, render HTML, or execute MDX.
+
+See [M004 Markdown documentation intelligence](docs/engineering/M004_MARKDOWN_DOCUMENTATION_INTELLIGENCE.md).
+
 ## Security
 
 Do not run untrusted repository code with ambient host permissions. Review [SECURITY.md](SECURITY.md) and the [security model](docs/security/SECURITY_MODEL.md).
