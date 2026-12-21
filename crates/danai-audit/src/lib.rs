@@ -3,6 +3,8 @@
 //! Records contain typed metadata only; raw prompts, patches, source contents,
 //! credentials, and arbitrary free-form strings are intentionally excluded.
 
+#![forbid(unsafe_code)]
+
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
