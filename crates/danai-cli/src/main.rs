@@ -1,7 +1,7 @@
 use anyhow::{Result, bail};
-use danai_audit::AuditLog;
 use clap::{Parser, Subcommand};
 use danai_application::Application;
+use danai_audit::AuditLog;
 use danai_config::DanaiConfig;
 use danai_docs::{DEFAULT_MAX_DOCUMENT_BYTES, DEFAULT_MAX_SECTIONS, index_markdown};
 use danai_language::{DEFAULT_MAX_SOURCE_BYTES, analyze_rust_source};
