@@ -7,8 +7,8 @@
 #![forbid(unsafe_code)]
 
 use danai_model::{
-    FinishReason, ModelDescriptor, ModelError, ModelErrorKind, ModelProvider,
-    ModelRequest, ModelResponse, ModelRole, TokenUsage,
+    FinishReason, ModelDescriptor, ModelError, ModelErrorKind, ModelProvider, ModelRequest,
+    ModelResponse, ModelRole, TokenUsage,
 };
 use serde_json::{Value, json};
 use std::fmt::{Debug, Formatter};
