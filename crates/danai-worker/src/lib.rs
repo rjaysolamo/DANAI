@@ -496,30 +496,65 @@ fn join_capture(handle: JoinHandle<CapturedOutput>) -> Result<CapturedOutput, Wo
     })
 }
 
+const CHILD_REAP_TIMEOUT: Duration = Duration::from_secs(5);
+
+fn wait_for_child_exit<F>(
+    mut try_wait: F,
+    child_id: u32,
+    timeout: Duration,
+    context: &str,
+) -> Result<ExitStatus, WorkerError>
+where
+    F: FnMut() -> std::io::Result<Option<ExitStatus>>,
+{
+    let started = Instant::now();
+    loop {
+        match try_wait() {
+            Ok(Some(status)) => return Ok(status),
+            Ok(None) if started.elapsed() < timeout => {
+                thread::sleep(Duration::from_millis(10));
+            }
+            Ok(None) => {
+                return Err(WorkerError::new(
+                    WorkerErrorKind::WaitFailed,
+                    format!(
+                        "{context} (pid {child_id}) did not exit within {timeout:?} after termination",
+                    ),
+                ));
+            }
+            Err(error) => {
+                return Err(WorkerError::new(
+                    WorkerErrorKind::WaitFailed,
+                    format!("{context} (pid {child_id}) could not be reaped: {error}"),
+                ));
+            }
+        }
+    }
+}
+
 fn terminate_and_reap(
     child: &mut Child,
     kill_result: std::io::Result<()>,
     context: &str,
 ) -> Result<ExitStatus, WorkerError> {
+    let child_id = child.id();
     if let Err(error) = kill_result {
         if error.kind() != std::io::ErrorKind::InvalidInput {
             return Err(WorkerError::new(
                 WorkerErrorKind::WaitFailed,
                 format!(
-                    "{context} (pid {}) could not be terminated; refusing an unbounded wait: {error}",
-                    child.id()
+                    "{context} (pid {child_id}) could not be terminated; refusing an unbounded wait: {error}",
                 ),
             ));
         }
     }
 
-    let child_id = child.id();
-    child.wait().map_err(|error| {
-        WorkerError::new(
-            WorkerErrorKind::WaitFailed,
-            format!("{context} (pid {child_id}) could not be reaped: {error}"),
-        )
-    })
+    wait_for_child_exit(
+        || child.try_wait(),
+        child_id,
+        CHILD_REAP_TIMEOUT,
+        context,
+    )
 }
 
 fn wait_bounded(child: &mut Child, timeout: Duration) -> Result<(ExitStatus, bool), WorkerError> {
@@ -725,6 +760,25 @@ mod tests {
             Some(status)
         );
         assert!(status.code().is_none() || status.signal().is_some());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reap_timeout_is_bounded_when_child_does_not_exit() {
+        let child_id = 42;
+        let started = Instant::now();
+        let error = wait_for_child_exit(
+            || Ok(None),
+            child_id,
+            Duration::from_millis(20),
+            "test child",
+        )
+        .expect_err("child that never exits must time out");
+
+        assert_eq!(error.kind, WorkerErrorKind::WaitFailed);
+        assert!(error.to_string().contains("did not exit"));
+        assert!(error.to_string().contains(&child_id.to_string()));
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 
     #[cfg(unix)]
