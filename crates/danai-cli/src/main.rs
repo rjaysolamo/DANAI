@@ -12,7 +12,7 @@ use danai_model::{ModelCapabilities, ModelClient, ModelDescriptor};
 use danai_patch::{
     PatchProposalRequest, proposal::MAX_PATCH_OUTPUT_TOKENS, propose_patch_from_repository_audited,
 };
-use danai_planner::{EngineeringPlan, VerificationCheck};
+use danai_planner::EngineeringPlan;
 use danai_policy::{ActionKind, AuthorizationRequest, Policy, PolicySession};
 use danai_provider_openai::{http::OpenAiHttpTransport, responses::OpenAiResponsesProvider};
 use danai_repository::{RepositoryScanner, ScanOptions};
