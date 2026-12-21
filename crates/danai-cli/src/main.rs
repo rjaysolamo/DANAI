@@ -444,13 +444,20 @@ fn read_bounded_file(path: &Path, max_bytes: usize) -> Result<String> {
     String::from_utf8(bytes).map_err(|error| anyhow::anyhow!("plan input is not UTF-8: {error}"))
 }
 
-fn verification_approval_binding(plan_bytes: &[u8], step_id: &str) -> String {
+fn verification_approval_binding(
+    plan_bytes: &[u8],
+    step_id: &str,
+    repository_root: &Path,
+) -> String {
     let mut digest = Sha256::new();
-    digest.update(b"DANAI_HIGH_RISK_VERIFICATION_APPROVAL_V1\0");
+    digest.update(b"DANAI_HIGH_RISK_VERIFICATION_APPROVAL_V1\\0");
     digest.update((plan_bytes.len() as u64).to_be_bytes());
     digest.update(plan_bytes);
     digest.update((step_id.len() as u64).to_be_bytes());
     digest.update(step_id.as_bytes());
+    let repository_bytes = repository_root.as_os_str().as_encoded_bytes();
+    digest.update((repository_bytes.len() as u64).to_be_bytes());
+    digest.update(repository_bytes);
     format!("{:x}", digest.finalize())
 }
 
@@ -655,6 +662,10 @@ fn main() -> Result<()> {
                     .map_err(|_| anyhow::anyhow!("task_id must be a valid UUID"))?;
                 let store = TaskStore::open_existing(&store_path)?;
                 let task = store.get(task_id)?;
+                let repository_root = repository.canonicalize()?;
+                if !repository_root.is_dir() {
+                    bail!("repository path must resolve to a directory");
+                }
 
                 let plan_input = read_bounded_file(&plan_path, MAX_PLAN_FILE_BYTES)?;
                 let plan: EngineeringPlan = serde_json::from_slice(&plan_input)?;
@@ -681,6 +692,7 @@ fn main() -> Result<()> {
                     Some(verification_approval_binding(
                         plan_input.as_bytes(),
                         &step.id,
+                        &repository_root,
                     ))
                 } else {
                     None
@@ -799,7 +811,7 @@ fn main() -> Result<()> {
 
                 for authorization in authorizations {
                     let result = match worker.run_verification_audited(
-                        &repository,
+                        &repository_root,
                         authorization,
                         &audit,
                     ) {
@@ -846,7 +858,7 @@ fn main() -> Result<()> {
                     serde_json::to_string_pretty(&serde_json::json!({
                         "task": completed_task,
                         "step_id": &step.id,
-                        "repository": repository.display().to_string(),
+                        "repository": repository_root.display().to_string(),
                         "sandboxed": true,
                         "network_enabled": false,
                         "repository_writable": false,
