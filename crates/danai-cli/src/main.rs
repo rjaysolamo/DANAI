@@ -656,18 +656,17 @@ fn main() -> Result<()> {
                         anyhow::anyhow!("step ID is not present in the validated plan")
                     })?;
 
-                let mut task = task;
                 if step.risk == RiskLevel::High {
                     match (task.status, approve_high_risk) {
                         (TaskStatus::Running, false) => {
-                            task = store.transition(
+                            let awaiting_approval = store.transition(
                                 task_id,
                                 TaskEvent::RequireApproval,
                                 actor,
                                 correlation_id,
                             )?;
                             println!("{}", serde_json::to_string_pretty(&serde_json::json!({
-                                "task": task,
+                                "task": awaiting_approval,
                                 "verification_started": false,
                                 "approval_required": true,
                             }))?);
@@ -682,7 +681,7 @@ fn main() -> Result<()> {
                             return Ok(());
                         }
                         (TaskStatus::AwaitingApproval, true) => {
-                            task = store.transition(
+                            store.transition(
                                 task_id,
                                 TaskEvent::Approve,
                                 actor.clone(),
