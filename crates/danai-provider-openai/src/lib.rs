@@ -15,6 +15,7 @@ use std::fmt::{Debug, Formatter};
 use std::io::Read;
 use std::sync::Arc;
 
+pub mod http;
 pub mod responses;
 
 pub const OPENAI_CHAT_COMPLETIONS_URL: &str = "https://api.openai.com/v1/chat/completions";
