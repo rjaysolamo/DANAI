@@ -46,4 +46,4 @@ The ledger stores task IDs, short task descriptions, status transitions, actor n
 
 ## Verification
 
-Unit tests cover lifecycle replay, legal and illegal transitions, reopen persistence, metadata bounds, and hash-chain corruption. CI runs a complete create/start/require-approval/approve/succeed flow, verifies list/get output and the chain, and confirms read-only commands do not create missing files.
+Unit tests cover lifecycle replay, legal and illegal transitions, reopen persistence, metadata bounds, hash-chain corruption, symlink and hard-link rejection, and Unix private-permission enforcement. CI runs a complete create/start/require-approval/approve/succeed flow, verifies list/get output and the chain, and confirms read-only commands do not create missing files.
