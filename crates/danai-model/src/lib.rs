@@ -212,11 +212,16 @@ impl ModelClient {
             ));
         }
 
-        let reported_tokens = response
+        let Some(reported_tokens) = response
             .usage
             .input_tokens
-            .saturating_add(response.usage.output_tokens);
-        if response.usage.total_tokens < reported_tokens {
+            .checked_add(response.usage.output_tokens)
+        else {
+            return Err(ModelError::malformed_response(
+                "provider token usage totals overflow",
+            ));
+        };
+        if response.usage.total_tokens != reported_tokens {
             return Err(ModelError::malformed_response(
                 "provider token usage totals are inconsistent",
             ));
@@ -432,6 +437,41 @@ mod tests {
                 finish_reason: FinishReason::Stop,
             })
         }
+    }
+
+    struct InconsistentUsageProvider;
+
+    impl ModelProvider for InconsistentUsageProvider {
+        fn provider_id(&self) -> &str {
+            "stub"
+        }
+
+        fn descriptor(&self) -> ModelDescriptor {
+            StubProvider::default().descriptor()
+        }
+
+        fn complete(&self, _request: &ModelRequest) -> Result<ModelResponse, ModelError> {
+            Ok(ModelResponse {
+                provider: "stub".to_owned(),
+                model: "stub-v1".to_owned(),
+                output: "response".to_owned(),
+                usage: TokenUsage {
+                    input_tokens: 1,
+                    output_tokens: 2,
+                    total_tokens: 4,
+                },
+                finish_reason: FinishReason::Stop,
+            })
+        }
+    }
+
+    #[test]
+    fn rejects_token_totals_that_do_not_equal_input_plus_output() {
+        let client = ModelClient::new(Arc::new(InconsistentUsageProvider));
+        let error = client
+            .complete(&request())
+            .expect_err("inconsistent token totals");
+        assert_eq!(error.kind, ModelErrorKind::MalformedResponse);
     }
 
     #[test]
