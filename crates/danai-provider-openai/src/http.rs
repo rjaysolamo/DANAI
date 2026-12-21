@@ -5,8 +5,8 @@
 //! Request and response payload limits are enforced by the provider adapters.
 
 use crate::{
-    HttpResponse, MAX_REQUEST_BYTES, OPENAI_CHAT_COMPLETIONS_URL, OPENAI_RESPONSES_URL,
-    OpenAiTransport,
+    HttpResponse, MAX_REQUEST_BYTES, OPENAI_CHAT_COMPLETIONS_URL, OpenAiTransport,
+    responses::OPENAI_RESPONSES_URL,
 };
 use danai_model::{ModelError, ModelErrorKind};
 use reqwest::blocking::{Client, Response};
