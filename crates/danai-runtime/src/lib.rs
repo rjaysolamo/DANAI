@@ -252,25 +252,39 @@ mod tests {
         }
     }
 
-    fn runtime(output: String, finish_reason: FinishReason) -> AgentRuntime {
+    fn runtime_with_calls(
+        output: String,
+        finish_reason: FinishReason,
+    ) -> (AgentRuntime, Arc<std::sync::atomic::AtomicUsize>) {
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let client = ModelClient::new(Arc::new(FixedProvider {
             output,
             finish_reason,
-            calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            calls: calls.clone(),
         }));
-        AgentRuntime::new(client, "test-model", RuntimeLimits::default()).expect("valid runtime")
+        (
+            AgentRuntime::new(client, "test-model", RuntimeLimits::default())
+                .expect("valid runtime"),
+            calls,
+        )
+    }
+
+    fn runtime(output: String, finish_reason: FinishReason) -> AgentRuntime {
+        runtime_with_calls(output, finish_reason).0
     }
 
     #[test]
-    fn returns_only_a_validated_plan() {
+    fn returns_only_a_validated_plan_after_exactly_one_model_call() {
         let output = serde_json::to_string(&valid_plan()).expect("serialize plan");
-        let proposal = runtime(output, FinishReason::Stop)
+        let (runtime, calls) = runtime_with_calls(output, FinishReason::Stop);
+        let proposal = runtime
             .propose_plan("Add a small feature")
             .expect("valid proposal");
 
         assert_eq!(proposal.plan, valid_plan());
         assert_eq!(proposal.provider, "test-provider");
         assert_eq!(proposal.model, "test-model");
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     #[test]
