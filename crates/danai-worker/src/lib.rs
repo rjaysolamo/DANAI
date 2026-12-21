@@ -185,13 +185,13 @@ impl VerificationWorker {
 fn authorized_check(
     authorization: &AuthorizationDecision,
 ) -> Result<VerificationCheck, WorkerError> {
-    if authorization.action != ActionKind::RunVerification || authorization.target_path.is_some() {
+    if authorization.action() != ActionKind::RunVerification || authorization.target_path().is_some() {
         return Err(WorkerError::new(
             WorkerErrorKind::Unauthorized,
             "worker requires a path-free RunVerification authorization",
         ));
     }
-    authorization.verification.ok_or_else(|| {
+    authorization.verification().ok_or_else(|| {
         WorkerError::new(
             WorkerErrorKind::Unauthorized,
             "authorization does not contain a typed verification check",
@@ -471,35 +471,52 @@ mod tests {
 
     #[test]
     fn requires_policy_authorization_for_a_typed_verification() {
-        let decision = AuthorizationDecision {
-            step_id: "verify".to_owned(),
-            action: ActionKind::RunVerification,
-            target_path: None,
-            verification: Some(VerificationCheck::CargoTest),
+        use danai_planner::{PlanStep, RiskLevel};
+        use danai_policy::{AuthorizationRequest, Policy, PolicySession};
+
+        let step = PlanStep {
+            id: "verify".to_owned(),
+            title: "Run verification".to_owned(),
+            description: "Run tests.".to_owned(),
+            dependencies: Vec::new(),
+            path_scopes: Vec::new(),
+            verification: vec![VerificationCheck::CargoTest],
+            risk: RiskLevel::Low,
         };
+        let mut session = PolicySession::new(Policy::default()).expect("policy");
+        let decision = session
+            .authorize(
+                &step,
+                &AuthorizationRequest {
+                    action: ActionKind::RunVerification,
+                    target_path: None,
+                    patch_bytes: 0,
+                    high_risk_approved: false,
+                    patch_application_approved: false,
+                    verification: Some(VerificationCheck::CargoTest),
+                },
+            )
+            .expect("authorized by policy");
         assert_eq!(
             authorized_check(&decision).expect("authorized"),
             VerificationCheck::CargoTest
         );
 
-        let missing = AuthorizationDecision {
-            verification: None,
-            ..decision.clone()
-        };
+        let wrong_action = session
+            .authorize(
+                &step,
+                &AuthorizationRequest {
+                    action: ActionKind::ReadFile,
+                    target_path: Some("src/lib.rs".to_owned()),
+                    patch_bytes: 0,
+                    high_risk_approved: false,
+                    patch_application_approved: false,
+                    verification: None,
+                },
+            )
+            .expect("read authorization");
         assert_eq!(
-            authorized_check(&missing).expect_err("missing check").kind,
-            WorkerErrorKind::Unauthorized
-        );
-
-        let wrong_action = AuthorizationDecision {
-            action: ActionKind::ReadFile,
-            target_path: Some("src/lib.rs".to_owned()),
-            ..decision
-        };
-        assert_eq!(
-            authorized_check(&wrong_action)
-                .expect_err("wrong action")
-                .kind,
+            authorized_check(&wrong_action).expect_err("wrong action").kind,
             WorkerErrorKind::Unauthorized
         );
     }
