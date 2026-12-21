@@ -668,7 +668,7 @@ fn main() -> Result<()> {
                 }
 
                 let plan_input = read_bounded_file(&plan_path, MAX_PLAN_FILE_BYTES)?;
-                let plan: EngineeringPlan = serde_json::from_slice(&plan_input)?;
+                let plan: EngineeringPlan = serde_json::from_str(&plan_input)?;
                 plan.validate()?;
                 let step = plan
                     .steps
