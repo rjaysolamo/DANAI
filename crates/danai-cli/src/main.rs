@@ -446,7 +446,7 @@ fn read_bounded_file(path: &Path, max_bytes: usize) -> Result<String> {
 
 fn verification_approval_binding(plan_bytes: &[u8], step_id: &str) -> String {
     let mut digest = Sha256::new();
-    digest.update(b"DANAI_HIGH_RISK_VERIFICATION_APPROVAL_V1\\0");
+    digest.update(b"DANAI_HIGH_RISK_VERIFICATION_APPROVAL_V1\0");
     digest.update((plan_bytes.len() as u64).to_be_bytes());
     digest.update(plan_bytes);
     digest.update((step_id.len() as u64).to_be_bytes());
