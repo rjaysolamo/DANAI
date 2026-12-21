@@ -214,12 +214,6 @@ The `danai-audit` crate appends typed execution metadata to a locked JSONL log w
 
 See [M012 Tamper-evident audit log](docs/engineering/M012_TAMPER_EVIDENT_AUDIT_LOG.md).
 
-### Persistent task lifecycle
-
-The `danai-task-store` crate persists task creation, lifecycle transitions, and explicit approval events in a private, append-only, hash-chained ledger. Use `danai task create/list/get/transition/verify` to manage task metadata. It does not dispatch workers or execute tasks automatically.
-
-See [M022 Persistent task lifecycle ledger](docs/engineering/M022_PERSISTENT_TASK_LEDGER.md).
-
 ### Production hardening baseline
 
 All first-party Rust crates forbid unsafe Rust, and CI verifies the workspace against the committed lockfile with locked Cargo commands.
