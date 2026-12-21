@@ -258,7 +258,7 @@ fn assemble_repository_context(
     let mut serialized_context = serde_json::to_string(&context)
         .map_err(|error| PatchProposalError::InvalidInput(error.to_string()))?;
     if !additional_context.is_empty() {
-        serialized_context.push_str("\\nAdditional caller context:\\n");
+        serialized_context.push_str("\nAdditional caller context:\n");
         serialized_context.push_str(additional_context);
     }
     if serialized_context.len() > MAX_PATCH_CONTEXT_BYTES {
@@ -528,7 +528,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("danai-patch-context-{}", Uuid::new_v4()));
         let source_dir = root.join("crates/danai-core/src");
         fs::create_dir_all(&source_dir).expect("create source directory");
-        fs::write(source_dir.join("lib.rs"), "pub fn old() {}\\n")
+        fs::write(source_dir.join("lib.rs"), "pub fn old() {}\n")
             .expect("write repository source");
 
         let client = client(&patch(), FinishReason::Stop, usage(50));
