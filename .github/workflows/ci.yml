@@ -110,6 +110,11 @@ jobs:
           fi
           cargo run --locked -p danai -- task get --store "$task_store" --task-id "$task_id" | jq -e '.status == "awaiting_approval"'
           mv "$original_plan" "$plan_file"
+          if cargo run --locked -p danai -- task run-verification --store "$task_store" --task-id "$task_id" --plan "$plan_file" --step verify-core --repository "$RUNNER_TEMP" --actor ci --audit-log "$audit_file" --approve-high-risk; then
+            echo "approval unexpectedly applied to a different repository root"
+            exit 1
+          fi
+          cargo run --locked -p danai -- task get --store "$task_store" --task-id "$task_id" | jq -e '.status == "awaiting_approval"'
           if cargo run --locked -p danai -- task run-verification --store "$task_store" --task-id "$task_id" --plan "$plan_file" --step verify-core --repository "$GITHUB_WORKSPACE" --actor ci --audit-log "$audit_file" --approve-high-risk --max-output-bytes 0; then
             echo "invalid worker configuration unexpectedly succeeded"
             exit 1
