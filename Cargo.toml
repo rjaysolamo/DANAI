@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/danai-core", "crates/danai-config", "crates/danai-application", "crates/danai-cli", "crates/danai-repository", "crates/danai-language"]
+members = ["crates/danai-core", "crates/danai-config", "crates/danai-application", "crates/danai-cli", "crates/danai-repository", "crates/danai-language", "crates/danai-docs"]
 resolver = "3"
 
 [workspace.package]
@@ -12,6 +12,7 @@ clap = { version = "4", features = ["derive"] }
 ignore = "0.4"
 serde = { version = "1", features = ["derive"] }
 proc-macro2 = { version = "1", features = ["span-locations"] }
+pulldown-cmark = "0.13"
 syn = { version = "2", features = ["full", "visit"] }
 toml = "0.8"
 uuid = { version = "1", features = ["serde", "v4"] }
