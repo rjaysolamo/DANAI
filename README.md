@@ -113,6 +113,12 @@ The `danai-policy` crate evaluates typed worker actions against step path scopes
 
 See [M008 Policy authorization](docs/engineering/M008_POLICY_AUTHORIZATION.md).
 
+### Sandboxed verification worker
+
+The `danai-worker` crate maps policy-authorized typed Cargo checks to fixed commands inside a Linux bubblewrap sandbox. It disables networking, mounts the repository and toolchain read-only, bounds resources and output, and refuses unsandboxed fallback. The host must configure trusted bubblewrap, prlimit, Rust toolchain, and offline cache paths.
+
+See [M009 Sandboxed verification worker](docs/engineering/M009_SANDBOXED_VERIFICATION_WORKER.md).
+
 ## Security
 
 Do not run untrusted repository code with ambient host permissions. Review [SECURITY.md](SECURITY.md) and the [security model](docs/security/SECURITY_MODEL.md).

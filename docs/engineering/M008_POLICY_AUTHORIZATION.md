@@ -19,6 +19,7 @@ The danai-policy crate authorizes typed actions against a plan step and policy:
 ## Safety boundaries
 
 - The policy crate makes authorization decisions only; it does not execute an action.
+- Authorization decisions are opaque, non-Clone values and workers consume them by value to reduce accidental replay.
 - It does not resolve symlinks or establish filesystem containment. A future isolated worker must enforce paths against the actual repository root.
 - A successful decision is not an OS capability and must not be treated as a substitute for sandboxing.
 - Patch application remains disabled by default.
