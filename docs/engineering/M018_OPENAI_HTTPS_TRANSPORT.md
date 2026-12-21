@@ -41,25 +41,27 @@ Construct one transport and share it between provider instances:
 ```rust
 use std::sync::Arc;
 
-use danai_model::{ModelCapabilities, ModelDescriptor};
+use danai_model::{ModelCapabilities, ModelDescriptor, ModelError};
 use danai_provider_openai::http::OpenAiHttpTransport;
 use danai_provider_openai::responses::OpenAiResponsesProvider;
 
-let descriptor = ModelDescriptor {
-    id: "gpt-6-luna".to_owned(),
-    context_window_tokens: 128_000,
-    max_output_tokens: 16_384,
-    capabilities: ModelCapabilities {
-        streaming: false,
-        tool_calling: false,
-        vision: false,
-        json_mode: false,
-    },
-};
+fn main() -> Result<(), ModelError> {
+    let descriptor = ModelDescriptor {
+        id: "gpt-6-luna".to_owned(),
+        context_window_tokens: 128_000,
+        max_output_tokens: 16_384,
+        capabilities: ModelCapabilities {
+            streaming: false,
+            tool_calling: false,
+            vision: false,
+            json_mode: false,
+        },
+    };
 
-let transport = Arc::new(OpenAiHttpTransport::new()?);
-let provider = OpenAiResponsesProvider::from_env(descriptor, transport)?;
-# Ok::<(), danai_model::ModelError>(())
+    let transport = Arc::new(OpenAiHttpTransport::new()?);
+    let _provider = OpenAiResponsesProvider::from_env(descriptor, transport)?;
+    Ok(())
+}
 ```
 
 The provider API is synchronous. Do not call the blocking transport directly from inside an async runtime; use the runtime's blocking-work facility or adopt an async provider contract in a separate architecture change.
