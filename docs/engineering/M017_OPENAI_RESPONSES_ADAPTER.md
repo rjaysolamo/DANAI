@@ -20,7 +20,7 @@ The `danai-provider-openai::responses` module:
 
 ## Security boundary
 
-This is still an adapter boundary, not a concrete network client. The host-supplied `OpenAiTransport` must use HTTPS with certificate validation, enforce finite timeouts, refuse redirects, and avoid logging credentials, prompts, source code, or response bodies. The adapter fixes the destination URL and bounds response bytes but cannot enforce transport-level behavior.
+M017 introduced the Responses adapter over the injected `OpenAiTransport` boundary. M018 now supplies `OpenAiHttpTransport`, a concrete reqwest/rustls implementation with HTTPS-only connections, certificate validation, finite timeouts, disabled redirects, endpoint allowlisting, and bounded request/response handling. Hosts may still supply an alternative transport that meets the same security contract.
 
 The API key is accepted explicitly or through `DANAI_OPENAI_API_KEY`. It is not persisted by this crate. Do not send private repository content to an external model provider unless the applicable user and organization policy authorizes that data transfer.
 
