@@ -19,6 +19,10 @@ The danai-audit crate provides:
 
 The log deliberately has no arbitrary free-form message field. It does not store prompts, source contents, patch bodies, credentials, or raw model responses.
 
+## Runtime integration
+
+The runtime exposes audited plan-proposal, patch-proposal, and sandbox-verification entry points. These append typed outcomes and byte/duration metadata only; they never persist raw goals, source context, model output, or patch bodies. The CLI exposes `danai audit verify <PATH>` to validate the complete chain and print its record count and head hash.
+
 ## Safety and integrity boundaries
 
 - The hash chain detects accidental edits, deletion, insertion, and reordering when verified against a trusted head hash.
@@ -26,6 +30,8 @@ The log deliberately has no arbitrary free-form message field. It does not store
 - The log file and its containing directory still require appropriate operating-system permissions and backup controls.
 - Append operations re-verify the existing chain while holding a file lock, preventing concurrent writers from silently branching the chain.
 - Unix file creation uses no-follow semantics and mode 0600.
+- Existing audit paths must resolve to regular files; symlinks, directories, and other special files are rejected.
+- A failed append releases the file lock before returning, so a transient corrupt-chain error cannot permanently block later operations.
 
 ## Known limitations
 
@@ -33,8 +39,8 @@ This milestone does not provide remote log shipping, key-backed signatures, rota
 
 ## Verification
 
-Tests cover append/verify, content tampering, incomplete final records, invalid paths and IDs, and concurrent writers using separate log handles.
+Tests cover append/verify, content tampering, incomplete final records, invalid paths and IDs, failed-append lock release, and concurrent writers using separate log handles. CI also smoke-tests the audit verification CLI.
 
 ## CI verification note
 
-The workspace is formatted with `cargo fmt --all`. The required CI run must still pass Clippy, the complete workspace test suite, sandbox integration, and CLI smoke tests before this milestone is eligible to merge.
+The workspace is formatted with `cargo fmt --all`. CI has passed `cargo fmt --all -- --check`, Clippy with warnings denied, the full workspace test suite, the bubblewrap sandbox integration test, and CLI smoke tests on the previous implementation revision. The latest revision must pass the same gates before merge.
