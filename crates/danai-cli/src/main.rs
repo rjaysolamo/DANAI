@@ -529,6 +529,60 @@ fn main() -> Result<()> {
                 println!("Head SHA-256: {}", verification.head_hash);
             }
         },
+        Command::Task { command } => match command {
+            TaskCommand::Create {
+                store: store_path,
+                description,
+                actor,
+                correlation_id,
+            } => {
+                let store = TaskStore::open(&store_path)?;
+                let task = store.create(description, actor, correlation_id)?;
+                println!("{}", serde_json::to_string_pretty(&task)?);
+            }
+            TaskCommand::List { store: store_path } => {
+                let store = TaskStore::open(&store_path)?;
+                let tasks = store.list()?;
+                println!("{}", serde_json::to_string_pretty(&tasks)?);
+            }
+            TaskCommand::Get {
+                store: store_path,
+                task_id,
+            } => {
+                let task_id: TaskId = task_id
+                    .parse()
+                    .map_err(|_| anyhow::anyhow!("task_id must be a valid UUID"))?;
+                let store = TaskStore::open(&store_path)?;
+                let task = store.get(task_id)?;
+                println!("{}", serde_json::to_string_pretty(&task)?);
+            }
+            TaskCommand::Transition {
+                store: store_path,
+                task_id,
+                event,
+                actor,
+                correlation_id,
+            } => {
+                let task_id: TaskId = task_id
+                    .parse()
+                    .map_err(|_| anyhow::anyhow!("task_id must be a valid UUID"))?;
+                let store = TaskStore::open(&store_path)?;
+                let task = store.transition(task_id, event.into(), actor, correlation_id)?;
+                println!("{}", serde_json::to_string_pretty(&task)?);
+            }
+            TaskCommand::Verify { store: store_path } => {
+                let store = TaskStore::open(&store_path)?;
+                let verification = store.verify()?;
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "record_count": verification.record_count,
+                        "task_count": verification.task_count,
+                        "head_hash": verification.head_hash,
+                    }))?
+                );
+            }
+        },
         Command::Plan { command } => match command {
             PlanCommand::Validate { max_input_bytes } => {
                 if max_input_bytes == 0 {
