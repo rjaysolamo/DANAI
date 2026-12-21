@@ -375,10 +375,7 @@ mod tests {
                 TaskEvent::Start,
                 "operator".to_owned(),
                 1,
-                Some(
-                    "bad\ntrace"
-                        .to_owned()
-                )
+                Some("bad\ntrace".to_owned())
             )
             .unwrap_err(),
             AuditEventError::InvalidCorrelationId
