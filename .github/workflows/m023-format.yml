@@ -1,0 +1,31 @@
+name: Temporary M023 Rust formatting
+
+on:
+  push:
+    branches:
+      - feat/m023-task-verification-orchestration
+
+permissions:
+  contents: write
+
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Format workspace
+        run: cargo fmt --all
+      - name: Commit formatting changes
+        run: |
+          if git diff --quiet; then
+            echo "Workspace is already formatted."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add crates
+          git commit -m "style(m023): apply rustfmt"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
