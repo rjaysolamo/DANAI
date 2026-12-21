@@ -203,6 +203,7 @@ dependencies = [
  "danai-application",
  "danai-audit",
  "danai-config",
+ "danai-context",
  "danai-docs",
  "danai-language",
  "danai-planner",
@@ -237,6 +238,18 @@ dependencies = [
  "anyhow",
  "serde",
  "toml",
+]
+
+[[package]]
+name = "danai-context"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "danai-repository",
+ "libc",
+ "serde",
+ "sha2",
+ "tempfile",
 ]
 
 [[package]]
@@ -278,6 +291,7 @@ name = "danai-patch"
 version = "0.1.0"
 dependencies = [
  "danai-audit",
+ "danai-context",
  "danai-model",
  "danai-planner",
  "danai-policy",
