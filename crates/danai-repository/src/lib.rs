@@ -137,7 +137,7 @@ impl RepositoryScanner {
                 .strip_prefix(&canonical_root)
                 .context("walker returned a path outside the repository root")?;
 
-            if is_sensitive_path(relative) || is_symlink(&entry) {
+            if is_sensitive_path(relative) || is_scanner_control_file(relative) || is_symlink(&entry) {
                 continue;
             }
 
@@ -210,6 +210,13 @@ fn is_excluded_directory(entry: &DirEntry) -> bool {
 
 fn is_symlink(entry: &DirEntry) -> bool {
     entry.file_type().is_some_and(|kind| kind.is_symlink())
+}
+
+fn is_scanner_control_file(path: &Path) -> bool {
+    matches!(
+        path.file_name().and_then(OsStr::to_str),
+        Some(".gitignore" | ".ignore" | ".gitattributes" | ".gitmodules")
+    )
 }
 
 fn is_sensitive_path(path: &Path) -> bool {
@@ -396,7 +403,27 @@ mod tests {
         .expect("repository scan succeeds");
 
         assert_eq!(inventory.total_files, 2);
+        assert_eq!(inventory.files[0].path, "a.rs");
+        assert_eq!(inventory.files[1].path, "b.rs");
         assert!(inventory.truncated);
+    }
+
+    #[test]
+    fn does_not_descend_beyond_maximum_depth() {
+        let root = tempfile::tempdir().expect("temporary directory");
+        fs::create_dir(root.path().join("one")).expect("first directory");
+        fs::create_dir(root.path().join("one/two")).expect("second directory");
+        fs::write(root.path().join("one/visible.rs"), "visible").expect("visible file");
+        fs::write(root.path().join("one/two/hidden.rs"), "too deep").expect("deep file");
+
+        let inventory = RepositoryScanner::scan(
+            root.path(),
+            ScanOptions { max_files: 10, max_depth: 2 },
+        )
+        .expect("repository scan succeeds");
+
+        assert_eq!(inventory.total_files, 1);
+        assert_eq!(inventory.files[0].path, "one/visible.rs");
     }
 
     #[test]
