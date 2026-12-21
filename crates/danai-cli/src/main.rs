@@ -10,12 +10,9 @@ use danai_docs::{DEFAULT_MAX_DOCUMENT_BYTES, DEFAULT_MAX_SECTIONS, index_markdow
 use danai_language::{DEFAULT_MAX_SOURCE_BYTES, analyze_rust_source};
 use danai_model::{ModelCapabilities, ModelClient, ModelDescriptor};
 use danai_planner::EngineeringPlan;
-use danai_provider_openai::{
-    http::OpenAiHttpTransport,
-    responses::OpenAiResponsesProvider,
-};
+use danai_provider_openai::{http::OpenAiHttpTransport, responses::OpenAiResponsesProvider};
 use danai_repository::{RepositoryScanner, ScanOptions};
-use danai_runtime::{AgentRuntime, RuntimeLimits, DEFAULT_MAX_OUTPUT_TOKENS};
+use danai_runtime::{AgentRuntime, DEFAULT_MAX_OUTPUT_TOKENS, RuntimeLimits};
 use std::io::Read;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -365,9 +362,7 @@ fn main() -> Result<()> {
                 if max_output_tokens == 0 || max_output_tokens > model_max_output_tokens {
                     bail!("max_output_tokens must be within the model's output capacity");
                 }
-                if max_goal_bytes == 0
-                    || max_goal_bytes > danai_runtime::DEFAULT_MAX_GOAL_BYTES
-                {
+                if max_goal_bytes == 0 || max_goal_bytes > danai_runtime::DEFAULT_MAX_GOAL_BYTES {
                     bail!(
                         "max_goal_bytes must be between 1 and {}",
                         danai_runtime::DEFAULT_MAX_GOAL_BYTES
@@ -398,8 +393,7 @@ fn main() -> Result<()> {
                     },
                 };
                 let transport = Arc::new(OpenAiHttpTransport::new()?);
-                let provider =
-                    OpenAiResponsesProvider::from_env(descriptor.clone(), transport)?;
+                let provider = OpenAiResponsesProvider::from_env(descriptor.clone(), transport)?;
                 let client = ModelClient::new(Arc::new(provider));
                 let runtime = AgentRuntime::new(
                     client,
@@ -411,7 +405,8 @@ fn main() -> Result<()> {
                 )
                 .map_err(|error| anyhow::anyhow!(error.to_string()))?;
                 let audit = AuditLog::open(&audit_log)?;
-                let proposal = runtime.propose_plan_audited(&goal, &audit)
+                let proposal = runtime
+                    .propose_plan_audited(&goal, &audit)
                     .map_err(|error| anyhow::anyhow!(error.to_string()))?;
 
                 println!(
