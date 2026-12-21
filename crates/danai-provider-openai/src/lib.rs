@@ -7,7 +7,7 @@
 #![forbid(unsafe_code)]
 
 use danai_model::{
-    FinishReason, ModelDescriptor, ModelError, ModelErrorKind, ModelMessage, ModelProvider,
+    FinishReason, ModelDescriptor, ModelError, ModelErrorKind, ModelProvider,
     ModelRequest, ModelResponse, ModelRole, TokenUsage,
 };
 use serde_json::{Value, json};
@@ -276,7 +276,7 @@ fn malformed(message: &'static str) -> ModelError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use danai_model::{ModelCapabilities, ModelClient};
+    use danai_model::{ModelCapabilities, ModelClient, ModelMessage};
     use std::io::Cursor;
     use std::sync::Mutex;
 
