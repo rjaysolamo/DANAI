@@ -12,6 +12,7 @@ The transport:
 - validates that requests target only the fixed Chat Completions or Responses API HTTPS endpoints;
 - enforces HTTPS-only connections and rustls certificate verification;
 - disables redirects so bearer credentials cannot be forwarded to another origin;
+- explicitly disables reqwest's default protocol-NACK retries, implicit proxies, and Referer generation;
 - enforces a 10-second connect timeout and 60-second total request timeout;
 - sends only JSON POST requests with a bearer authorization header;
 - rejects malformed bearer credentials and request bodies larger than the adapter's 4 MiB limit;
@@ -26,9 +27,10 @@ The existing `OpenAiTransport` trait remains injectable, so deterministic tests 
 - **TLS:** reqwest's rustls backend performs certificate validation using its configured platform verifier. No custom roots or certificate pinning are configured.
 - **Endpoint policy:** arbitrary URLs are rejected before network access. Only the two OpenAI API endpoints are accepted.
 - **Redirects:** disabled, not followed.
+- **Retries:** explicitly disabled, including reqwest's default protocol-NACK retries.
+- **Proxy:** explicitly disabled; a future configurable proxy policy must be an intentional host-level setting.
+- **Referer:** automatic Referer generation disabled.
 - **Timeouts:** explicit finite connect and total-request deadlines.
-- **Proxy:** reqwest default features are disabled, so system-proxy support is not enabled by this dependency declaration.
-- **Retries:** none. Callers must make retry decisions at a higher layer with idempotency and cost considerations.
 - **Payloads:** the provider adapters bound request serialization and response reads. Error response bodies are not copied into typed errors.
 - **Secrets:** bearer credentials are validated before header construction. Errors and Debug output do not include credentials.
 
