@@ -430,10 +430,10 @@ mod tests {
 
     #[test]
     fn rejects_arbitrary_step_ids_and_missing_verification() {
-        let mut plan = plan();
-        plan.steps[0].id = "Run arbitrary command".to_owned();
+        let mut invalid_id_plan = plan();
+        invalid_id_plan.steps[0].id = "Run arbitrary command".to_owned();
         assert_eq!(
-            plan.validate().expect_err("invalid ID").kind,
+            invalid_id_plan.validate().expect_err("invalid ID").kind,
             PlanErrorKind::InvalidPlan
         );
 
