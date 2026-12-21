@@ -113,7 +113,7 @@ impl RepositoryScanner {
             .parents(false)
             .follow_links(false)
             .filter_entry(|entry| {
-                if entry.path() == canonical_root {
+                if entry.path() == canonical_root.as_path() {
                     return true;
                 }
                 let Ok(relative) = entry.path().strip_prefix(&canonical_root) else {
@@ -129,7 +129,7 @@ impl RepositoryScanner {
             let entry = result.context("failed while traversing repository")?;
             let path = entry.path();
 
-            if path == canonical_root {
+            if path == canonical_root.as_path() {
                 continue;
             }
 
