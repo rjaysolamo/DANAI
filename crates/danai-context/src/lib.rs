@@ -389,6 +389,23 @@ mod tests {
     }
 
     #[test]
+    fn redacts_quoted_json_credentials_and_preserves_unrelated_identifiers() {
+        let source = concat!(
+            "{\"apiKey\": \"json-secret-value\", \"status\": \"active\"}\\n",
+            "const monkey = \"not-a-secret-value\";\\n",
+            "const secretariat = \"not-a-secret-either\";\\n",
+            "const API_KEY: &str = \"ordinary-secret-value\";\\n",
+        );
+
+        let redacted = redact_sensitive_content(source);
+        assert!(!redacted.contains("json-secret-value"));
+        assert!(!redacted.contains("ordinary-secret-value"));
+        assert!(redacted.contains("\"status\": \"active\""));
+        assert!(redacted.contains("not-a-secret-value"));
+        assert!(redacted.contains("not-a-secret-either"));
+    }
+
+    #[test]
     fn redacts_unlabelled_tokens_and_private_key_blocks() {
         let source = concat!(
             "const apiKey = \"ordinary-secret-value\";\n",
