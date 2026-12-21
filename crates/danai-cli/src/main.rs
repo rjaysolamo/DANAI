@@ -4,6 +4,7 @@ use danai_application::Application;
 use danai_config::DanaiConfig;
 use danai_docs::{DEFAULT_MAX_DOCUMENT_BYTES, DEFAULT_MAX_SECTIONS, index_markdown};
 use danai_language::{DEFAULT_MAX_SOURCE_BYTES, analyze_rust_source};
+use danai_planner::EngineeringPlan;
 use danai_repository::{RepositoryScanner, ScanOptions};
 use std::io::Read;
 use std::path::PathBuf;
@@ -38,6 +39,21 @@ enum Command {
     Docs {
         #[command(subcommand)]
         command: DocsCommand,
+    },
+    /// Validate a JSON engineering plan supplied on standard input.
+    Plan {
+        #[command(subcommand)]
+        command: PlanCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum PlanCommand {
+    /// Validate a bounded plan and print its deterministic execution order.
+    Validate {
+        /// Maximum JSON input bytes.
+        #[arg(long, default_value_t = 1024 * 1024)]
+        max_input_bytes: usize,
     },
 }
 
@@ -194,6 +210,33 @@ fn main() -> Result<()> {
                             symbol.line_end
                         );
                     }
+                }
+            }
+        },
+        Command::Plan { command } => match command {
+            PlanCommand::Validate { max_input_bytes } => {
+                if max_input_bytes == 0 {
+                    bail!("max_input_bytes must be greater than zero");
+                }
+
+                let read_limit = max_input_bytes.saturating_add(1) as u64;
+                let mut input = String::new();
+                std::io::stdin()
+                    .take(read_limit)
+                    .read_to_string(&mut input)?;
+                if input.len() > max_input_bytes {
+                    bail!("plan JSON exceeds the configured byte limit");
+                }
+
+                let plan: EngineeringPlan = serde_json::from_str(&input)?;
+                plan.validate()?;
+                let order = plan.topological_order()?;
+                println!("Plan: {}", plan.goal);
+                println!("Steps: {}", plan.steps.len());
+                println!("Max parallel steps: {}", plan.max_parallel_steps);
+                println!("Execution order:");
+                for (index, step_id) in order.iter().enumerate() {
+                    println!("  {}. {step_id}", index + 1);
                 }
             }
         },

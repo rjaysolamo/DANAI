@@ -204,6 +204,12 @@ impl ModelClient {
             ));
         }
 
+        if response.usage.output_tokens > request.max_output_tokens {
+            return Err(ModelError::malformed_response(
+                "provider exceeded the requested output token limit",
+            ));
+        }
+
         let reported_tokens = response
             .usage
             .input_tokens
@@ -397,6 +403,39 @@ mod tests {
     fn rejects_malformed_provider_responses() {
         let client = ModelClient::new(Arc::new(InvalidProvider));
         let error = client.complete(&request()).expect_err("malformed response");
+        assert_eq!(error.kind, ModelErrorKind::MalformedResponse);
+    }
+
+    struct OversizedOutputProvider;
+
+    impl ModelProvider for OversizedOutputProvider {
+        fn provider_id(&self) -> &str {
+            "stub"
+        }
+
+        fn descriptor(&self) -> ModelDescriptor {
+            StubProvider::default().descriptor()
+        }
+
+        fn complete(&self, _request: &ModelRequest) -> Result<ModelResponse, ModelError> {
+            Ok(ModelResponse {
+                provider: "stub".to_owned(),
+                model: "stub-v1".to_owned(),
+                output: "response".to_owned(),
+                usage: TokenUsage {
+                    input_tokens: 1,
+                    output_tokens: 257,
+                    total_tokens: 258,
+                },
+                finish_reason: FinishReason::Stop,
+            })
+        }
+    }
+
+    #[test]
+    fn rejects_provider_output_over_requested_token_limit() {
+        let client = ModelClient::new(Arc::new(OversizedOutputProvider));
+        let error = client.complete(&request()).expect_err("oversized output");
         assert_eq!(error.kind, ModelErrorKind::MalformedResponse);
     }
 }

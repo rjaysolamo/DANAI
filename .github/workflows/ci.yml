@@ -25,3 +25,5 @@ jobs:
         run: echo 'pub fn smoke_test() {}' | cargo run -p danai -- source analyze-rust --path src/lib.rs
       - name: Smoke test Markdown indexing CLI
         run: echo '# Smoke test' | cargo run -p danai -- docs index-markdown --path README.md
+      - name: Smoke test plan validation CLI
+        run: printf '%s' '{"goal":"CI smoke plan","max_parallel_steps":1,"steps":[{"id":"verify","title":"Verify plan","description":"Run the CI plan validation smoke test.","dependencies":[],"path_scopes":[],"verification":["cargo_test"],"risk":"low"}]}' | cargo run -p danai -- plan validate

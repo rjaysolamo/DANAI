@@ -15,6 +15,7 @@ pub const MAX_GOAL_BYTES: usize = 4_096;
 pub const MAX_STEP_DESCRIPTION_BYTES: usize = 4_096;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct EngineeringPlan {
     pub goal: String,
     pub max_parallel_steps: usize,
@@ -22,6 +23,7 @@ pub struct EngineeringPlan {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PlanStep {
     /// Stable kebab-case identifier unique within the plan.
     pub id: String,
@@ -35,6 +37,7 @@ pub struct PlanStep {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PathScope {
     /// Repository-relative exact path or directory.
     pub path: String,
