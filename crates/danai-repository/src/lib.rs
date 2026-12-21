@@ -6,7 +6,7 @@
 use anyhow::{Context, Result, bail};
 use ignore::{DirEntry, WalkBuilder};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -103,7 +103,7 @@ impl RepositoryScanner {
             bail!("repository root is not a directory: {}", canonical_root.display());
         }
 
-        let mut files = Vec::new();
+        let mut files = BTreeMap::new();
         let mut truncated = false;
 
         let walker = WalkBuilder::new(&canonical_root)
@@ -112,7 +112,17 @@ impl RepositoryScanner {
             .git_exclude(true)
             .parents(false)
             .follow_links(false)
-            .filter_entry(|entry| !is_excluded_directory(entry))
+            .filter_entry(|entry| {
+                if entry.path() == canonical_root {
+                    return true;
+                }
+                let Ok(relative) = entry.path().strip_prefix(&canonical_root) else {
+                    return false;
+                };
+                relative.components().count() <= options.max_depth
+                    && !is_sensitive_path(relative)
+                    && !is_excluded_directory(entry)
+            })
             .build();
 
         for result in walker {
@@ -127,10 +137,6 @@ impl RepositoryScanner {
                 .strip_prefix(&canonical_root)
                 .context("walker returned a path outside the repository root")?;
 
-            if relative.components().count() > options.max_depth {
-                continue;
-            }
-
             if is_sensitive_path(relative) || is_symlink(&entry) {
                 continue;
             }
@@ -139,25 +145,31 @@ impl RepositoryScanner {
                 continue;
             }
 
-            if files.len() == options.max_files {
-                truncated = true;
-                break;
-            }
-
             let metadata = entry.metadata().context("failed to read file metadata")?;
             let path_text = path_to_slash_string(relative);
             let language = detect_language(relative);
             let is_manifest = is_manifest_name(relative.file_name().unwrap_or_default());
-
-            files.push(FileRecord {
-                path: path_text,
+            let record = FileRecord {
+                path: path_text.clone(),
                 size_bytes: metadata.len(),
                 language,
                 is_manifest,
-            });
+            };
+
+            if files.len() < options.max_files {
+                files.insert(path_text, record);
+            } else {
+                truncated = true;
+                if let Some(last_path) = files.keys().next_back().cloned() {
+                    if path_text < last_path {
+                        files.remove(&last_path);
+                        files.insert(path_text, record);
+                    }
+                }
+            }
         }
 
-        files.sort_by(|left, right| left.path.cmp(&right.path));
+        let files: Vec<FileRecord> = files.into_values().collect();
 
         let languages: BTreeSet<Language> = files.iter().map(|file| file.language).collect();
         let mut languages: Vec<Language> = languages.into_iter().collect();
@@ -186,7 +198,7 @@ impl RepositoryScanner {
 
 fn is_excluded_directory(entry: &DirEntry) -> bool {
     if !entry.file_type().is_some_and(|kind| kind.is_dir()) {
-        return true;
+        return false;
     }
 
     let name = entry.file_name();
@@ -317,6 +329,7 @@ fn path_to_slash_string(path: &Path) -> String {
 mod tests {
     use super::*;
     use std::fs;
+    #[cfg(unix)]
     use std::os::unix::fs::symlink;
 
     #[test]
@@ -355,6 +368,7 @@ mod tests {
         assert_eq!(inventory.files[0].path, "main.rs");
     }
 
+    #[cfg(unix)]
     #[test]
     fn does_not_follow_symbolic_links() {
         let root = tempfile::tempdir().expect("temporary directory");
