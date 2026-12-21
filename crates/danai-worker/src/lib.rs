@@ -549,12 +549,7 @@ fn terminate_and_reap(
         }
     }
 
-    wait_for_child_exit(
-        || child.try_wait(),
-        child_id,
-        CHILD_REAP_TIMEOUT,
-        context,
-    )
+    wait_for_child_exit(|| child.try_wait(), child_id, CHILD_REAP_TIMEOUT, context)
 }
 
 fn wait_bounded(child: &mut Child, timeout: Duration) -> Result<(ExitStatus, bool), WorkerError> {
