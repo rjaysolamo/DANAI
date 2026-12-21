@@ -6,6 +6,9 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+/// Hard upper bound for configured parallel task execution.
+pub const MAX_PARALLEL_TASKS: usize = 32;
+
 /// Runtime configuration. Values are safe to print after validation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -69,8 +72,8 @@ impl DanaiConfig {
             bail!("log_level must be trace, debug, info, warn, or error");
         }
 
-        if self.max_parallel_tasks == 0 {
-            bail!("max_parallel_tasks must be greater than zero");
+        if self.max_parallel_tasks == 0 || self.max_parallel_tasks > MAX_PARALLEL_TASKS {
+            bail!("max_parallel_tasks must be between 1 and {MAX_PARALLEL_TASKS}");
         }
 
         Ok(())
@@ -92,6 +95,24 @@ mod tests {
     fn zero_parallel_tasks_are_rejected() {
         let config = DanaiConfig {
             max_parallel_tasks: 0,
+            ..DanaiConfig::default()
+        };
+        assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn maximum_parallel_tasks_is_accepted() {
+        let config = DanaiConfig {
+            max_parallel_tasks: MAX_PARALLEL_TASKS,
+            ..DanaiConfig::default()
+        };
+        assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn excessive_parallel_tasks_are_rejected() {
+        let config = DanaiConfig {
+            max_parallel_tasks: MAX_PARALLEL_TASKS + 1,
             ..DanaiConfig::default()
         };
         assert!(config.validate().is_err());
