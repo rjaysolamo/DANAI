@@ -394,11 +394,16 @@ fn validate_event(event: &AuditEvent) -> Result<(), AuditError> {
 }
 
 fn open_file(path: &Path, read: bool, create: bool) -> Result<File, AuditError> {
-    if fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
-        return Err(AuditError::new(
-            AuditErrorKind::InvalidPath,
-            "audit log path cannot be a symlink",
-        ));
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
+            return Err(AuditError::new(
+                AuditErrorKind::InvalidPath,
+                "audit log path must be a regular file, not a symlink",
+            ));
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound && create => {}
+        Err(error) => return Err(AuditError::from(error)),
     }
 
     let mut options = OpenOptions::new();
@@ -412,7 +417,14 @@ fn open_file(path: &Path, read: bool, create: bool) -> Result<File, AuditError> 
         use std::os::unix::fs::OpenOptionsExt;
         options.custom_flags(libc::O_NOFOLLOW).mode(0o600);
     }
-    options.open(path).map_err(AuditError::from)
+    let file = options.open(path).map_err(AuditError::from)?;
+    if !file.metadata()?.is_file() {
+        return Err(AuditError::new(
+            AuditErrorKind::InvalidPath,
+            "audit log path must resolve to a regular file",
+        ));
+    }
+    Ok(file)
 }
 
 #[cfg(test)]
