@@ -372,12 +372,14 @@ fn cargo_arguments(check: VerificationCheck) -> Vec<OsString> {
             arg("--workspace"),
             arg("--all-targets"),
             arg("--offline"),
+            arg("--locked"),
         ],
         VerificationCheck::CargoClippy => vec![
             arg("clippy"),
             arg("--workspace"),
             arg("--all-targets"),
             arg("--offline"),
+            arg("--locked"),
             arg("--"),
             arg("-D"),
             arg("warnings"),
@@ -387,6 +389,7 @@ fn cargo_arguments(check: VerificationCheck) -> Vec<OsString> {
             arg("--workspace"),
             arg("--all-targets"),
             arg("--offline"),
+            arg("--locked"),
         ],
     }
 }
