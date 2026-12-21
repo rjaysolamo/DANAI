@@ -318,8 +318,11 @@ dependencies = [
  "danai-context",
  "danai-docs",
  "danai-language",
+ "danai-model",
  "danai-planner",
+ "danai-provider-openai",
  "danai-repository",
+ "danai-runtime",
  "serde_json",
 ]
 
