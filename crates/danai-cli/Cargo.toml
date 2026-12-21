@@ -1,0 +1,15 @@
+[package]
+name = "danai"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "danai"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+danai-application = { path = "../danai-application" }
+danai-config = { path = "../danai-config" }
