@@ -84,7 +84,12 @@ pub struct TaskStoreVerification {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "kind", content = "event", rename_all = "snake_case")]
+#[serde(
+    tag = "kind",
+    content = "event",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
 enum LedgerEvent {
     Created {
         task_id: TaskId,
