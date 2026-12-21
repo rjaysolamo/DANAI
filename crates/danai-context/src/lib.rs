@@ -236,14 +236,23 @@ pub fn redact_sensitive_content(source: &str) -> String {
         }
 
         let lower = line.to_ascii_lowercase();
-        if let Some((value_start, value_end)) = credential_assignment(&lower, line) {
-            output.push_str(&line[..value_start]);
-            output.push_str("[REDACTED]");
-            output.push_str(&line[value_end..]);
-            continue;
+        let mut redacted_line = String::with_capacity(line.len());
+        let mut cursor = 0;
+        while cursor < line.len() {
+            let remaining = &line[cursor..];
+            let lower_remaining = remaining.to_ascii_lowercase();
+            let Some((value_start, value_end)) =
+                credential_assignment(&lower_remaining, remaining)
+            else {
+                redacted_line.push_str(remaining);
+                break;
+            };
+            redacted_line.push_str(&remaining[..value_start]);
+            redacted_line.push_str("[REDACTED]");
+            cursor += value_end;
         }
 
-        output.push_str(&redact_known_tokens(line));
+        output.push_str(&redact_known_tokens(&redacted_line));
     }
 
     output
