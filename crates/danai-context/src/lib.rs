@@ -255,6 +255,11 @@ fn credential_assignment(lower: &str, original: &str) -> Option<usize> {
     let markers = [
         "api_key",
         "api-key",
+        "apikey",
+        "privatekey",
+        "accesskey",
+        "clientsecret",
+        "secretkey",
         "secret",
         "password",
         "passwd",
@@ -359,6 +364,23 @@ mod tests {
         assert!(context.files[0].content_hash.len() == 64);
         assert!(context.files[1].content.contains("pub fn example"));
         assert!(!context.truncated);
+    }
+
+    #[test]
+    fn redacts_unlabelled_tokens_and_private_key_blocks() {
+        let source = concat!(
+            "const apiKey = \"ordinary-secret-value\";\\n",
+            "const opaque = \"ghp_abcdefghijklmnopqrstuvwxyz0123456789\";\\n",
+            "-----BEGIN PRIVATE KEY-----\\n",
+            "private-key-material\\n",
+            "-----END PRIVATE KEY-----\\n",
+        );
+
+        let redacted = redact_sensitive_content(source);
+        assert!(!redacted.contains("ordinary-secret-value"));
+        assert!(!redacted.contains("ghp_abcdefghijklmnopqrstuvwxyz"));
+        assert!(!redacted.contains("private-key-material"));
+        assert!(redacted.contains("[REDACTED PRIVATE KEY]"));
     }
 
     #[test]
