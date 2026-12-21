@@ -65,7 +65,7 @@ pub struct AuthorizationRequest {
     pub verification: Option<VerificationCheck>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct AuthorizationDecision {
     step_id: String,
     action: ActionKind,
