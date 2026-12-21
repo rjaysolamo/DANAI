@@ -9,12 +9,17 @@ use danai_context::{ContextOptions, build_repository_context};
 use danai_docs::{DEFAULT_MAX_DOCUMENT_BYTES, DEFAULT_MAX_SECTIONS, index_markdown};
 use danai_language::{DEFAULT_MAX_SOURCE_BYTES, analyze_rust_source};
 use danai_model::{ModelCapabilities, ModelClient, ModelDescriptor};
+use danai_patch::{
+    MAX_PATCH_OUTPUT_TOKENS, PatchProposalRequest, propose_patch_from_repository_audited,
+};
 use danai_planner::EngineeringPlan;
+use danai_policy::{Policy, PolicySession};
 use danai_provider_openai::{http::OpenAiHttpTransport, responses::OpenAiResponsesProvider};
 use danai_repository::{RepositoryScanner, ScanOptions};
 use danai_runtime::{AgentRuntime, DEFAULT_MAX_OUTPUT_TOKENS, RuntimeLimits};
+use std::fs::{self, OpenOptions};
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 #[derive(Debug, Parser)]
@@ -58,10 +63,15 @@ enum Command {
         #[command(subcommand)]
         command: AuditCommand,
     },
-    /// Validate a JSON engineering plan supplied on standard input.
+    /// Validate or propose bounded engineering plans.
     Plan {
         #[command(subcommand)]
         command: PlanCommand,
+    },
+    /// Propose a repository patch and authorize every changed path without applying it.
+    Patch {
+        #[command(subcommand)]
+        command: PatchCommand,
     },
 }
 
