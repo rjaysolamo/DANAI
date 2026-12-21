@@ -10,7 +10,7 @@ The danai-planner crate defines goals, steps, dependencies, path scopes, risk le
 - structural validation and unique step identifiers;
 - dependency existence and cycle detection;
 - deterministic topological ordering;
-- ready-step selection from an explicit completed-step set;
+- ready-step selection from an explicit completed-step set, capped by max_parallel_steps;
 - repository-relative path-scope validation;
 - a fixed verification enum for Cargo formatting, checking, Clippy, and tests.
 
