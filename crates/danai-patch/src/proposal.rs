@@ -242,6 +242,12 @@ fn assemble_repository_context(
     mut context_options: ContextOptions,
     additional_context: &str,
 ) -> Result<String, PatchProposalError> {
+    if additional_context.len() > MAX_PATCH_CONTEXT_BYTES {
+        return Err(PatchProposalError::InvalidInput(
+            "additional caller context exceeds the patch proposal byte limit".to_owned(),
+        ));
+    }
+
     context_options.max_total_bytes = context_options
         .max_total_bytes
         .min(MAX_PATCH_CONTEXT_BYTES / 2);
@@ -513,6 +519,18 @@ mod tests {
         )
         .expect_err("invalid diff");
         assert!(matches!(error, PatchProposalError::Review(_)));
+    }
+
+    #[test]
+    fn rejects_oversized_additional_context_before_repository_scan() {
+        let large_context = "x".repeat(MAX_PATCH_CONTEXT_BYTES + 1);
+        let error = assemble_repository_context(
+            "/repository-that-does-not-exist",
+            ContextOptions::default(),
+            &large_context,
+        )
+        .expect_err("oversized caller context");
+        assert!(error.to_string().contains("additional caller context"));
     }
 
     #[test]
