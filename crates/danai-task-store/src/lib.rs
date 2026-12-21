@@ -6,9 +6,7 @@
 
 #![forbid(unsafe_code)]
 
-use danai_core::{
-    AuditEventId, TaskAuditEvent, TaskEvent, TaskId, TaskStatus, TaskSummary,
-};
+use danai_core::{AuditEventId, TaskAuditEvent, TaskEvent, TaskId, TaskStatus, TaskSummary};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -280,10 +278,9 @@ impl TaskStore {
         &self,
         operation: impl FnOnce(&mut File) -> Result<T, TaskStoreError>,
     ) -> Result<T, TaskStoreError> {
-        let mut file = self
-            .file
-            .lock()
-            .map_err(|_| TaskStoreError::new(TaskStoreErrorKind::Lock, "task store mutex poisoned"))?;
+        let mut file = self.file.lock().map_err(|_| {
+            TaskStoreError::new(TaskStoreErrorKind::Lock, "task store mutex poisoned")
+        })?;
         FileExt::lock_exclusive(&*file)
             .map_err(|error| TaskStoreError::new(TaskStoreErrorKind::Lock, error.to_string()))?;
         let result = operation(&mut file);
@@ -300,10 +297,9 @@ impl TaskStore {
         &self,
         operation: impl FnOnce(&mut File) -> Result<T, TaskStoreError>,
     ) -> Result<T, TaskStoreError> {
-        let mut file = self
-            .file
-            .lock()
-            .map_err(|_| TaskStoreError::new(TaskStoreErrorKind::Lock, "task store mutex poisoned"))?;
+        let mut file = self.file.lock().map_err(|_| {
+            TaskStoreError::new(TaskStoreErrorKind::Lock, "task store mutex poisoned")
+        })?;
         FileExt::lock_shared(&*file)
             .map_err(|error| TaskStoreError::new(TaskStoreErrorKind::Lock, error.to_string()))?;
         let result = operation(&mut file);
@@ -319,12 +315,18 @@ impl TaskStore {
 
 fn open_ledger(path: &Path, create: bool) -> Result<(PathBuf, File), TaskStoreError> {
     let file_name = path.file_name().ok_or_else(|| {
-        TaskStoreError::new(TaskStoreErrorKind::InvalidPath, "ledger path has no file name")
+        TaskStoreError::new(
+            TaskStoreErrorKind::InvalidPath,
+            "ledger path has no file name",
+        )
     })?;
-    let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    let parent = parent.canonicalize().map_err(|error| {
-        TaskStoreError::new(TaskStoreErrorKind::InvalidPath, error.to_string())
-    })?;
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let parent = parent
+        .canonicalize()
+        .map_err(|error| TaskStoreError::new(TaskStoreErrorKind::InvalidPath, error.to_string()))?;
     let path = parent.join(file_name);
 
     if let Ok(metadata) = fs::symlink_metadata(&path) {
@@ -353,9 +355,9 @@ fn open_ledger(path: &Path, create: bool) -> Result<(PathBuf, File), TaskStoreEr
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
     }
-    let file = options.open(&path).map_err(|error| {
-        TaskStoreError::new(TaskStoreErrorKind::InvalidPath, error.to_string())
-    })?;
+    let file = options
+        .open(&path)
+        .map_err(|error| TaskStoreError::new(TaskStoreErrorKind::InvalidPath, error.to_string()))?;
     let metadata = file.metadata()?;
     if !metadata.is_file() || metadata.len() > MAX_TASK_LEDGER_BYTES {
         return Err(TaskStoreError::new(
@@ -417,7 +419,10 @@ fn load_state(file: &mut File) -> Result<LedgerState, TaskStoreError> {
         }
         let record: LedgerRecord = serde_json::from_slice(line)?;
         let expected_sequence = state.record_count.checked_add(1).ok_or_else(|| {
-            TaskStoreError::new(TaskStoreErrorKind::CorruptLedger, "ledger sequence overflow")
+            TaskStoreError::new(
+                TaskStoreErrorKind::CorruptLedger,
+                "ledger sequence overflow",
+            )
         })?;
         if record.sequence != expected_sequence || record.previous_hash != state.head_hash {
             return Err(TaskStoreError::new(
@@ -482,7 +487,8 @@ fn apply_event(state: &mut LedgerState, event: &LedgerEvent) -> Result<(), TaskS
                     "transition references an unknown task",
                 )
             })?;
-            if task.status != event.from || event.from.transition(event.event).ok() != Some(event.to)
+            if task.status != event.from
+                || event.from.transition(event.event).ok() != Some(event.to)
             {
                 return Err(TaskStoreError::new(
                     TaskStoreErrorKind::CorruptLedger,
@@ -501,7 +507,10 @@ fn append_event(
     event: LedgerEvent,
 ) -> Result<LedgerRecord, TaskStoreError> {
     let sequence = state.record_count.checked_add(1).ok_or_else(|| {
-        TaskStoreError::new(TaskStoreErrorKind::CorruptLedger, "ledger sequence overflow")
+        TaskStoreError::new(
+            TaskStoreErrorKind::CorruptLedger,
+            "ledger sequence overflow",
+        )
     })?;
     let hash = calculate_hash(sequence, &event, &state.head_hash)?;
     let record = LedgerRecord {
@@ -616,7 +625,11 @@ mod tests {
         let path = temp_path("lifecycle");
         let store = TaskStore::open(&path).expect("open store");
         let created = store
-            .create("Implement a bounded feature", "operator", Some("trace-1".to_owned()))
+            .create(
+                "Implement a bounded feature",
+                "operator",
+                Some("trace-1".to_owned()),
+            )
             .expect("create task");
         assert_eq!(created.status, TaskStatus::Queued);
 
@@ -710,11 +723,17 @@ mod tests {
         let path = temp_path("invalid-metadata");
         let store = TaskStore::open(&path).expect("open store");
         assert_eq!(
-            store.create(" ", "operator", None).expect_err("empty description").kind,
+            store
+                .create(" ", "operator", None)
+                .expect_err("empty description")
+                .kind,
             TaskStoreErrorKind::InvalidEvent
         );
         assert_eq!(
-            store.create("Task", "bad\nactor", None).expect_err("invalid actor").kind,
+            store
+                .create("Task", "bad\nactor", None)
+                .expect_err("invalid actor")
+                .kind,
             TaskStoreErrorKind::InvalidEvent
         );
         assert_eq!(store.verify().expect("verify empty").record_count, 0);
