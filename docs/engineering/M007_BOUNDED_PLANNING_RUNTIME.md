@@ -30,3 +30,13 @@ This is a single-call plan proposal runtime, not a full autonomous agent loop. I
 ## Verification
 
 Tests cover valid plan proposals, malformed JSON, invalid plans, truncated responses, goal bounds, runtime configuration, and model output limits.
+
+## CLI integration
+
+Validate a plan JSON document from standard input:
+
+```bash
+cat plan.json | cargo run -p danai -- plan validate
+```
+
+The CLI enforces a bounded input size, parses the strict plan schema, validates dependency and path-scope rules, and prints deterministic topological order. It does not execute the plan.
