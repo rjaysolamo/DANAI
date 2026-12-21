@@ -513,10 +513,11 @@ fn terminate_and_reap(
         }
     }
 
+    let child_id = child.id();
     child.wait().map_err(|error| {
         WorkerError::new(
             WorkerErrorKind::WaitFailed,
-            format!("{context} could not be reaped: {error}"),
+            format!("{context} (pid {child_id}) could not be reaped: {error}"),
         )
     })
 }
