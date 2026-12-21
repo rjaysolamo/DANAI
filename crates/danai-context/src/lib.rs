@@ -280,9 +280,7 @@ fn credential_assignment(lower: &str, original: &str) -> Option<usize> {
                     let before = lower[..*index].chars().next_back();
                     let after = lower[*index + marker.len()..].chars().next();
                     let is_boundary = |character: Option<char>| {
-                        character.is_none_or(|value| {
-                            !value.is_ascii_alphanumeric() && value != '_'
-                        })
+                        character.is_none_or(|value| !value.is_ascii_alphanumeric() && value != '_')
                     };
                     is_boundary(before) && is_boundary(after)
                 })
