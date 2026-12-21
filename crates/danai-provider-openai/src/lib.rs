@@ -57,10 +57,7 @@ impl OpenAiProvider {
         transport: Arc<dyn OpenAiTransport>,
     ) -> Result<Self, ModelError> {
         let api_key = api_key.into();
-        if api_key.trim().is_empty()
-            || !api_key
-                .bytes()
-                .all(|byte| (0x21..=0x7e).contains(&byte))
+        if api_key.trim().is_empty() || !api_key.bytes().all(|byte| (0x21..=0x7e).contains(&byte)) {
         {
             return Err(ModelError::new(
                 ModelErrorKind::Authentication,
@@ -189,7 +186,11 @@ fn map_status(status: u16) -> ModelError {
             "OpenAI rejected credentials",
         ),
         408 | 504 => (ModelErrorKind::Timeout, true, "OpenAI request timed out"),
-        429 => (ModelErrorKind::RateLimited, true, "OpenAI rate limit reached"),
+        429 => (
+            ModelErrorKind::RateLimited,
+            true,
+            "OpenAI rate limit reached",
+        ),
         500..=599 => (
             ModelErrorKind::ProviderUnavailable,
             true,
@@ -431,9 +432,8 @@ mod tests {
 
     #[test]
     fn rejects_newline_in_key() {
-        let error =
-            OpenAiProvider::new("bad\nkey", descriptor(), transport(200, response()))
-                .expect_err("invalid key");
+        let error = OpenAiProvider::new("bad\\nkey", descriptor(), transport(200, response()))
+            .expect_err("invalid key");
         assert_eq!(error.kind, ModelErrorKind::Authentication);
     }
 }
