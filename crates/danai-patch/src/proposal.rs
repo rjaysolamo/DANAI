@@ -236,22 +236,22 @@ pub fn propose_patch_from_repository_audited(
         request.repository_context,
     ) {
         Ok(context) => context,
-            Err(error) => {
-                let event = AuditEvent {
-                    kind: AuditEventKind::PatchReviewed,
-                    outcome: AuditOutcome::Failed,
-                    step_id: Some(step_id),
-                    resource_path: None,
-                    input_bytes: u64::try_from(input_bytes).unwrap_or(u64::MAX),
-                    output_bytes: 0,
-                    duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-                };
-                audit
-                    .append(event)
-                    .map_err(|audit_error| PatchProposalError::Audit(audit_error.to_string()))?;
-                return Err(error);
-            }
-        };
+        Err(error) => {
+            let event = AuditEvent {
+                kind: AuditEventKind::PatchReviewed,
+                outcome: AuditOutcome::Failed,
+                step_id: Some(step_id),
+                resource_path: None,
+                input_bytes: u64::try_from(input_bytes).unwrap_or(u64::MAX),
+                output_bytes: 0,
+                duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            };
+            audit
+                .append(event)
+                .map_err(|audit_error| PatchProposalError::Audit(audit_error.to_string()))?;
+            return Err(error);
+        }
+    };
     propose_patch_audited(
         client,
         PatchProposalRequest {
