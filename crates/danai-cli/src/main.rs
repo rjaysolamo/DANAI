@@ -140,6 +140,43 @@ enum PlanCommand {
 }
 
 #[derive(Debug, Subcommand)]
+enum PatchCommand {
+    /// Propose a patch from a validated plan step and a bounded local repository snapshot.
+    Propose {
+        /// Explicitly allow sending the selected goal and redacted repository context to OpenAI.
+        #[arg(long)]
+        allow_external_provider: bool,
+        /// Validated engineering plan JSON file.
+        #[arg(long)]
+        plan: PathBuf,
+        /// Step ID within the validated plan to propose a patch for.
+        #[arg(long)]
+        step: String,
+        /// Local repository root to inspect as bounded context.
+        #[arg(long)]
+        repository: PathBuf,
+        /// OpenAI model identifier to request.
+        #[arg(long)]
+        model: String,
+        /// Model context window in tokens, as documented by the model provider.
+        #[arg(long)]
+        context_window_tokens: u32,
+        /// Model's maximum output token capacity.
+        #[arg(long)]
+        model_max_output_tokens: u32,
+        /// Maximum tokens requested for the patch response.
+        #[arg(long, default_value_t = 2_048)]
+        max_output_tokens: u32,
+        /// Explicitly approve a high-risk plan step.
+        #[arg(long)]
+        approve_high_risk: bool,
+        /// Audit log path. The parent directory must already exist.
+        #[arg(long)]
+        audit_log: PathBuf,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 enum DocsCommand {
     /// Build a heading and provenance index from a Markdown stream.
     IndexMarkdown {
