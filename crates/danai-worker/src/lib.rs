@@ -592,8 +592,8 @@ mod tests {
         );
         assert!(
             arguments
-                .windows(2)
-                .any(|pair| pair == ["--ro-bind", "/workspace"])
+                .windows(3)
+                .any(|triple| triple == ["--ro-bind", "/workspace/repository", "/workspace"])
         );
         assert!(arguments.windows(2).any(|pair| pair == ["--tmpfs", "/tmp"]));
         assert!(
