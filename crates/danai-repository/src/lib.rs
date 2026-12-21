@@ -126,6 +126,7 @@ impl RepositoryScanner {
             .require_git(false)
             .parents(false)
             .follow_links(false)
+            .sort_by_file_path(true)
             .filter_entry(move |entry| {
                 if entry.path() == filter_root.as_path() {
                     return true;
@@ -173,17 +174,15 @@ impl RepositoryScanner {
                 is_manifest,
             };
 
-            if files.len() < options.max_files {
-                files.insert(path_text, record);
-            } else {
+            if files.len() == options.max_files {
+                // The walker is path-sorted, so the first max_files entries are
+                // deterministic. Stop as soon as one additional eligible file
+                // proves that the inventory is truncated.
                 truncated = true;
-                if let Some(last_path) = files.keys().next_back().cloned() {
-                    if path_text < last_path {
-                        files.remove(&last_path);
-                        files.insert(path_text, record);
-                    }
-                }
+                break;
             }
+
+            files.insert(path_text, record);
         }
 
         let files: Vec<FileRecord> = files.into_values().collect();
