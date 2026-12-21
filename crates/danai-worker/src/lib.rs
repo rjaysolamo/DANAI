@@ -541,6 +541,7 @@ mod tests {
                 arg("--workspace"),
                 arg("--all-targets"),
                 arg("--offline"),
+                arg("--locked"),
                 arg("--"),
                 arg("-D"),
                 arg("warnings")
@@ -552,7 +553,8 @@ mod tests {
                 arg("test"),
                 arg("--workspace"),
                 arg("--all-targets"),
-                arg("--offline")
+                arg("--offline"),
+                arg("--locked")
             ]
         );
     }
