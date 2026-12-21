@@ -34,3 +34,7 @@ This milestone does not provide remote log shipping, key-backed signatures, rota
 ## Verification
 
 Tests cover append/verify, content tampering, incomplete final records, invalid paths and IDs, and concurrent writers using separate log handles.
+
+## CI verification note
+
+The workspace is formatted with `cargo fmt --all`. The required CI run must still pass Clippy, the complete workspace test suite, sandbox integration, and CLI smoke tests before this milestone is eligible to merge.
