@@ -78,6 +78,7 @@ jobs:
         run: |
           task_store="$RUNNER_TEMP/danai-task-approval.jsonl"
           plan_file="$RUNNER_TEMP/danai-high-risk-plan.json"
+          original_plan="$RUNNER_TEMP/danai-high-risk-plan-original.json"
           audit_file="$RUNNER_TEMP/danai-unexpected-audit.jsonl"
           cat > "$plan_file" <<'EOF'
           {
@@ -94,11 +95,26 @@ jobs:
             }]
           }
           EOF
+          cp "$plan_file" "$original_plan"
           created="$(cargo run --locked -p danai -- task create --store "$task_store" --description "High-risk verification approval smoke" --actor ci)"
           task_id="$(printf '%s' "$created" | jq -r '.id')"
           cargo run --locked -p danai -- task transition --store "$task_store" --task-id "$task_id" --event start --actor ci
           approval="$(cargo run --locked -p danai -- task run-verification --store "$task_store" --task-id "$task_id" --plan "$plan_file" --step verify-core --repository "$GITHUB_WORKSPACE" --actor ci --audit-log "$audit_file")"
           printf '%s' "$approval" | jq -e '.approval_required == true and .verification_started == false and .task.status == "awaiting_approval"'
+          test ! -e "$audit_file"
+          sed 's/Run a high-risk verification check/Changed plan after approval request/' "$plan_file" > "$plan_file.changed"
+          mv "$plan_file.changed" "$plan_file"
+          if cargo run --locked -p danai -- task run-verification --store "$task_store" --task-id "$task_id" --plan "$plan_file" --step verify-core --repository "$GITHUB_WORKSPACE" --actor ci --audit-log "$audit_file" --approve-high-risk; then
+            echo "changed plan unexpectedly reused the prior approval"
+            exit 1
+          fi
+          cargo run --locked -p danai -- task get --store "$task_store" --task-id "$task_id" | jq -e '.status == "awaiting_approval"'
+          mv "$original_plan" "$plan_file"
+          if cargo run --locked -p danai -- task run-verification --store "$task_store" --task-id "$task_id" --plan "$plan_file" --step verify-core --repository "$GITHUB_WORKSPACE" --actor ci --audit-log "$audit_file" --approve-high-risk --max-output-bytes 0; then
+            echo "invalid worker configuration unexpectedly succeeded"
+            exit 1
+          fi
+          cargo run --locked -p danai -- task get --store "$task_store" --task-id "$task_id" | jq -e '.status == "running"'
           test ! -e "$audit_file"
           cargo run --locked -p danai -- task verify --store "$task_store"
       - name: Smoke test task-scoped verification CLI help
