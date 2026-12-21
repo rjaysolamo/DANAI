@@ -215,7 +215,7 @@ fn read_inventoried_file(
     Ok(Some(bytes))
 }
 
-fn redact_sensitive_content(source: &str) -> String {
+pub fn redact_sensitive_content(source: &str) -> String {
     let mut output = String::with_capacity(source.len());
     let mut in_private_key = false;
 
