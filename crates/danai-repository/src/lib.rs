@@ -95,12 +95,23 @@ impl RepositoryScanner {
         }
 
         let requested_root = root.as_ref();
-        let canonical_root = fs::canonicalize(requested_root)
-            .with_context(|| format!("failed to resolve repository root {}", requested_root.display()))?;
-        let root_metadata = fs::metadata(&canonical_root)
-            .with_context(|| format!("failed to inspect repository root {}", canonical_root.display()))?;
+        let canonical_root = fs::canonicalize(requested_root).with_context(|| {
+            format!(
+                "failed to resolve repository root {}",
+                requested_root.display()
+            )
+        })?;
+        let root_metadata = fs::metadata(&canonical_root).with_context(|| {
+            format!(
+                "failed to inspect repository root {}",
+                canonical_root.display()
+            )
+        })?;
         if !root_metadata.is_dir() {
-            bail!("repository root is not a directory: {}", canonical_root.display());
+            bail!(
+                "repository root is not a directory: {}",
+                canonical_root.display()
+            );
         }
 
         let mut files = BTreeMap::new();
@@ -137,7 +148,10 @@ impl RepositoryScanner {
                 .strip_prefix(&canonical_root)
                 .context("walker returned a path outside the repository root")?;
 
-            if is_sensitive_path(relative) || is_scanner_control_file(relative) || is_symlink(&entry) {
+            if is_sensitive_path(relative)
+                || is_scanner_control_file(relative)
+                || is_symlink(&entry)
+            {
                 continue;
             }
 
@@ -204,7 +218,18 @@ fn is_excluded_directory(entry: &DirEntry) -> bool {
     let name = entry.file_name();
     matches!(
         name.to_str(),
-        Some(".git" | "target" | "node_modules" | "vendor" | "dist" | "build" | ".next" | ".venv" | "venv" | "__pycache__")
+        Some(
+            ".git"
+                | "target"
+                | "node_modules"
+                | "vendor"
+                | "dist"
+                | "build"
+                | ".next"
+                | ".venv"
+                | "venv"
+                | "__pycache__"
+        )
     )
 }
 
@@ -295,7 +320,13 @@ fn detect_language(path: &Path) -> Language {
         _ => {}
     }
 
-    match path.extension().and_then(OsStr::to_str).unwrap_or_default().to_ascii_lowercase().as_str() {
+    match path
+        .extension()
+        .and_then(OsStr::to_str)
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .as_str()
+    {
         "rs" => Language::Rust,
         "ts" | "tsx" | "mts" | "cts" => Language::TypeScript,
         "js" | "jsx" | "mjs" | "cjs" => Language::JavaScript,
@@ -354,7 +385,12 @@ mod tests {
         assert!(inventory.languages.contains(&Language::Rust));
         assert!(inventory.languages.contains(&Language::Markdown));
         assert_eq!(inventory.manifest_files, vec!["Cargo.toml"]);
-        assert!(inventory.files.windows(2).all(|pair| pair[0].path <= pair[1].path));
+        assert!(
+            inventory
+                .files
+                .windows(2)
+                .all(|pair| pair[0].path <= pair[1].path)
+        );
     }
 
     #[test]
@@ -398,7 +434,10 @@ mod tests {
 
         let inventory = RepositoryScanner::scan(
             root.path(),
-            ScanOptions { max_files: 2, max_depth: 8 },
+            ScanOptions {
+                max_files: 2,
+                max_depth: 8,
+            },
         )
         .expect("repository scan succeeds");
 
@@ -418,7 +457,10 @@ mod tests {
 
         let inventory = RepositoryScanner::scan(
             root.path(),
-            ScanOptions { max_files: 10, max_depth: 2 },
+            ScanOptions {
+                max_files: 10,
+                max_depth: 2,
+            },
         )
         .expect("repository scan succeeds");
 
