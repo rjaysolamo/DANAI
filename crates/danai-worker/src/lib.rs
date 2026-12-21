@@ -1,0 +1,464 @@
+//! Linux sandboxed execution for typed Cargo verification only.
+//!
+//! The worker accepts no arbitrary shell commands. It requires an explicit
+//! policy decision, mounts the repository read-only, disables networking,
+//! uses offline Cargo caches, and never falls back to an unsandboxed process.
+
+use danai_planner::VerificationCheck;
+use danai_policy::{ActionKind, AuthorizationDecision};
+use std::error::Error;
+use std::ffi::{OsStr, OsString};
+use std::fmt::{Display, Formatter};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(600);
+pub const MAX_TIMEOUT: Duration = Duration::from_secs(900);
+pub const DEFAULT_MAX_OUTPUT_BYTES: usize = 256 * 1024;
+pub const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
+const MAX_CPU_SECONDS: u64 = 120;
+const MAX_ADDRESS_SPACE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+const MAX_PROCESSES: u64 = 64;
+const MAX_FILE_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_OPEN_FILES: u64 = 256;
+
+/// Trusted host paths required to construct the isolated environment.
+/// The toolchain root must contain bin/cargo, bin/rustc, and bin/rustfmt.
+/// No host HOME, Cargo config, credentials, or environment is copied.
+#[derive(Debug, Clone)]
+pub struct SandboxConfig {
+    pub bubblewrap_path: PathBuf,
+    pub prlimit_path: PathBuf,
+    pub toolchain_root: PathBuf,
+    pub cargo_registry: Option<PathBuf>,
+    pub cargo_git: Option<PathBuf>,
+    pub timeout: Duration,
+    pub max_output_bytes: usize,
+}
+
+impl Default for SandboxConfig {
+    fn default() -> Self {
+        Self {
+            bubblewrap_path: PathBuf::from("/usr/bin/bwrap"),
+            prlimit_path: PathBuf::from("/usr/bin/prlimit"),
+            toolchain_root: PathBuf::from("/opt/rust-toolchain"),
+            cargo_registry: None,
+            cargo_git: None,
+            timeout: DEFAULT_TIMEOUT,
+            max_output_bytes: DEFAULT_MAX_OUTPUT_BYTES,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkerErrorKind {
+    UnsupportedPlatform,
+    InvalidConfiguration,
+    Unauthorized,
+    InvalidRepository,
+    SpawnFailed,
+    WaitFailed,
+    OutputCaptureFailed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkerError {
+    pub kind: WorkerErrorKind,
+    message: String,
+}
+
+impl WorkerError {
+    fn new(kind: WorkerErrorKind, message: impl Into<String>) -> Self {
+        Self { kind, message: message.into() }
+    }
+}
+
+impl Display for WorkerError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{:?}: {}", self.kind, self.message)
+    }
+}
+
+impl Error for WorkerError {}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerificationResult {
+    pub check: VerificationCheck,
+    pub success: bool,
+    pub exit_code: Option<i32>,
+    pub timed_out: bool,
+    pub elapsed: Duration,
+    pub stdout: String,
+    pub stderr: String,
+    pub output_truncated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SandboxCommandSpec {
+    pub program: PathBuf,
+    pub arguments: Vec<OsString>,
+}
+
+pub struct VerificationWorker {
+    config: SandboxConfig,
+}
+
+impl VerificationWorker {
+    pub fn new(config: SandboxConfig) -> Result<Self, WorkerError> {
+        validate_config(&config)?;
+        Ok(Self { config })
+    }
+
+    /// Executes only the typed check represented by a successful policy decision.
+    pub fn run_verification(
+        &self,
+        repository_root: impl AsRef<Path>,
+        authorization: &AuthorizationDecision,
+    ) -> Result<VerificationResult, WorkerError> {
+        if !cfg!(target_os = "linux") {
+            return Err(WorkerError::new(
+                WorkerErrorKind::UnsupportedPlatform,
+                "bubblewrap verification workers are supported on Linux only",
+            ));
+        }
+        if authorization.action != ActionKind::RunVerification
+            || authorization.target_path.is_some()
+        {
+            return Err(WorkerError::new(
+                WorkerErrorKind::Unauthorized,
+                "worker requires a path-free RunVerification authorization",
+            ));
+        }
+        let check = authorization.verification.ok_or_else(|| {
+            WorkerError::new(
+                WorkerErrorKind::Unauthorized,
+                "authorization does not contain a typed verification check",
+            )
+        })?;
+
+        let repository_root = repository_root.as_ref().canonicalize().map_err(|error| {
+            WorkerError::new(WorkerErrorKind::InvalidRepository, error.to_string())
+        })?;
+        if !repository_root.is_dir() {
+            return Err(WorkerError::new(
+                WorkerErrorKind::InvalidRepository,
+                "repository root is not a directory",
+            ));
+        }
+
+        let spec = build_command_spec(&self.config, &repository_root, check)?;
+        let started = Instant::now();
+        let mut child = Command::new(&spec.program)
+            .args(&spec.arguments)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .env_clear()
+            .spawn()
+            .map_err(|error| WorkerError::new(WorkerErrorKind::SpawnFailed, error.to_string()))?;
+
+        let stdout = child.stdout.take().ok_or_else(|| {
+            WorkerError::new(WorkerErrorKind::OutputCaptureFailed, "stdout pipe unavailable")
+        })?;
+        let stderr = child.stderr.take().ok_or_else(|| {
+            WorkerError::new(WorkerErrorKind::OutputCaptureFailed, "stderr pipe unavailable")
+        })?;
+        let stdout_reader = capture_output(stdout, self.config.max_output_bytes);
+        let stderr_reader = capture_output(stderr, self.config.max_output_bytes);
+
+        let (status, timed_out) = wait_bounded(&mut child, self.config.timeout)?;
+        let stdout = join_capture(stdout_reader)?;
+        let stderr = join_capture(stderr_reader)?;
+
+        Ok(VerificationResult {
+            check,
+            success: status.success() && !timed_out,
+            exit_code: status.code(),
+            timed_out,
+            elapsed: started.elapsed(),
+            stdout: String::from_utf8_lossy(&stdout.bytes).into_owned(),
+            stderr: String::from_utf8_lossy(&stderr.bytes).into_owned(),
+            output_truncated: stdout.truncated || stderr.truncated,
+        })
+    }
+}
+
+fn validate_config(config: &SandboxConfig) -> Result<(), WorkerError> {
+    if !cfg!(target_os = "linux") {
+        return Err(WorkerError::new(
+            WorkerErrorKind::UnsupportedPlatform,
+            "bubblewrap verification workers are supported on Linux only",
+        ));
+    }
+    if config.timeout.is_zero()
+        || config.timeout > MAX_TIMEOUT
+        || config.max_output_bytes == 0
+        || config.max_output_bytes > MAX_OUTPUT_BYTES
+    {
+        return Err(WorkerError::new(
+            WorkerErrorKind::InvalidConfiguration,
+            "timeout or output capture limit is outside the supported range",
+        ));
+    }
+    for (name, path) in [
+        ("bubblewrap", &config.bubblewrap_path),
+        ("prlimit", &config.prlimit_path),
+    ] {
+        if !path.is_absolute() || !path.is_file() {
+            return Err(WorkerError::new(
+                WorkerErrorKind::InvalidConfiguration,
+                format!("{name} must be an existing absolute executable path"),
+            ));
+        }
+    }
+    if !config.toolchain_root.is_absolute()
+        || !config.toolchain_root.is_dir()
+        || !config.toolchain_root.join("bin/cargo").is_file()
+        || !config.toolchain_root.join("bin/rustc").is_file()
+        || !config.toolchain_root.join("bin/rustfmt").is_file()
+    {
+        return Err(WorkerError::new(
+            WorkerErrorKind::InvalidConfiguration,
+            "toolchain_root must contain bin/cargo, bin/rustc, and bin/rustfmt",
+        ));
+    }
+    for (name, path) in [
+        ("Cargo registry cache", config.cargo_registry.as_ref()),
+        ("Cargo git cache", config.cargo_git.as_ref()),
+    ] {
+        if let Some(path) = path
+            && (!path.is_absolute() || !path.is_dir())
+        {
+            return Err(WorkerError::new(
+                WorkerErrorKind::InvalidConfiguration,
+                format!("{name} must be an existing absolute directory"),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn build_command_spec(
+    config: &SandboxConfig,
+    repository_root: &Path,
+    check: VerificationCheck,
+) -> Result<SandboxCommandSpec, WorkerError> {
+    let mut bwrap = vec![
+        arg("--die-with-parent"), arg("--new-session"), arg("--unshare-all"),
+        arg("--clearenv"), arg("--ro-bind"), arg("/usr"), arg("/usr"),
+        arg("--symlink"), arg("usr/bin"), arg("/bin"),
+        arg("--ro-bind"), arg("/lib"), arg("/lib"),
+    ];
+    if Path::new("/lib64").exists() {
+        bwrap.extend([arg("--ro-bind"), arg("/lib64"), arg("/lib64")]);
+    }
+    if Path::new("/etc/ld.so.cache").is_file() {
+        bwrap.extend([
+            arg("--dir"), arg("/etc"), arg("--ro-bind"),
+            arg("/etc/ld.so.cache"), arg("/etc/ld.so.cache"),
+        ]);
+    }
+
+    bwrap.extend([
+        arg("--ro-bind"), config.toolchain_root.as_os_str().to_owned(), arg("/toolchain"),
+        arg("--ro-bind"), repository_root.as_os_str().to_owned(), arg("/workspace"),
+        arg("--tmpfs"), arg("/tmp"),
+        arg("--dir"), arg("/tmp/home"),
+        arg("--dir"), arg("/tmp/cargo-home"),
+        arg("--dir"), arg("/tmp/target"),
+    ]);
+    if let Some(registry) = &config.cargo_registry {
+        bwrap.extend([
+            arg("--ro-bind"), registry.as_os_str().to_owned(), arg("/tmp/cargo-home/registry"),
+        ]);
+    }
+    if let Some(git) = &config.cargo_git {
+        bwrap.extend([
+            arg("--ro-bind"), git.as_os_str().to_owned(), arg("/tmp/cargo-home/git"),
+        ]);
+    }
+    bwrap.extend([
+        arg("--proc"), arg("/proc"), arg("--dev"), arg("/dev"),
+        arg("--chdir"), arg("/workspace"),
+        arg("--setenv"), arg("HOME"), arg("/tmp/home"),
+        arg("--setenv"), arg("CARGO_HOME"), arg("/tmp/cargo-home"),
+        arg("--setenv"), arg("CARGO_TARGET_DIR"), arg("/tmp/target"),
+        arg("--setenv"), arg("CARGO_NET_OFFLINE"), arg("true"),
+        arg("--setenv"), arg("PATH"), arg("/toolchain/bin:/usr/bin:/bin"),
+        arg("--"), arg("/toolchain/bin/cargo"),
+    ]);
+    bwrap.extend(cargo_arguments(check));
+
+    let mut arguments = vec![
+        arg(format!("--cpu={MAX_CPU_SECONDS}")),
+        arg(format!("--as={MAX_ADDRESS_SPACE_BYTES}")),
+        arg(format!("--nproc={MAX_PROCESSES}")),
+        arg(format!("--fsize={MAX_FILE_BYTES}")),
+        arg(format!("--nofile={MAX_OPEN_FILES}")),
+        arg("--"),
+        config.bubblewrap_path.as_os_str().to_owned(),
+    ];
+    arguments.extend(bwrap);
+    Ok(SandboxCommandSpec { program: config.prlimit_path.clone(), arguments })
+}
+
+fn cargo_arguments(check: VerificationCheck) -> Vec<OsString> {
+    match check {
+        VerificationCheck::CargoFmt => vec![arg("fmt"), arg("--all"), arg("--"), arg("--check")],
+        VerificationCheck::CargoCheck => vec![
+            arg("check"), arg("--workspace"), arg("--all-targets"), arg("--offline"),
+        ],
+        VerificationCheck::CargoClippy => vec![
+            arg("clippy"), arg("--workspace"), arg("--all-targets"), arg("--offline"),
+            arg("--"), arg("-D"), arg("warnings"),
+        ],
+        VerificationCheck::CargoTest => vec![
+            arg("test"), arg("--workspace"), arg("--all-targets"), arg("--offline"),
+        ],
+    }
+}
+
+fn arg(value: impl AsRef<OsStr>) -> OsString {
+    value.as_ref().to_owned()
+}
+
+struct CapturedOutput {
+    bytes: Vec<u8>,
+    truncated: bool,
+}
+
+fn capture_output<R>(mut reader: R, limit: usize) -> JoinHandle<CapturedOutput>
+where
+    R: Read + Send + 'static,
+{
+    thread::spawn(move || {
+        let mut bytes = Vec::with_capacity(limit.min(16 * 1024));
+        let mut truncated = false;
+        let mut buffer = [0_u8; 8 * 1024];
+        loop {
+            match reader.read(&mut buffer) {
+                Ok(0) | Err(_) => break,
+                Ok(read) => {
+                    let retained = read.min(limit.saturating_sub(bytes.len()));
+                    bytes.extend_from_slice(&buffer[..retained]);
+                    truncated |= retained < read;
+                }
+            }
+        }
+        CapturedOutput { bytes, truncated }
+    })
+}
+
+fn join_capture(handle: JoinHandle<CapturedOutput>) -> Result<CapturedOutput, WorkerError> {
+    handle.join().map_err(|_| {
+        WorkerError::new(WorkerErrorKind::OutputCaptureFailed, "output capture thread panicked")
+    })
+}
+
+fn wait_bounded(child: &mut Child, timeout: Duration) -> Result<(ExitStatus, bool), WorkerError> {
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok((status, false)),
+            Ok(None) if started.elapsed() < timeout => thread::sleep(Duration::from_millis(25)),
+            Ok(None) => {
+                child.kill().map_err(|error| {
+                    WorkerError::new(WorkerErrorKind::WaitFailed, error.to_string())
+                })?;
+                let status = child.wait().map_err(|error| {
+                    WorkerError::new(WorkerErrorKind::WaitFailed, error.to_string())
+                })?;
+                return Ok((status, true));
+            }
+            Err(error) => {
+                let _ = child.kill();
+                return Err(WorkerError::new(WorkerErrorKind::WaitFailed, error.to_string()));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config() -> SandboxConfig {
+        SandboxConfig {
+            bubblewrap_path: PathBuf::from("/usr/bin/bwrap"),
+            prlimit_path: PathBuf::from("/usr/bin/prlimit"),
+            toolchain_root: PathBuf::from("/opt/rust-toolchain"),
+            cargo_registry: Some(PathBuf::from("/opt/cargo/registry")),
+            cargo_git: Some(PathBuf::from("/opt/cargo/git")),
+            timeout: DEFAULT_TIMEOUT,
+            max_output_bytes: DEFAULT_MAX_OUTPUT_BYTES,
+        }
+    }
+
+    #[test]
+    fn maps_only_typed_verification_to_fixed_cargo_arguments() {
+        assert_eq!(
+            cargo_arguments(VerificationCheck::CargoFmt),
+            vec![arg("fmt"), arg("--all"), arg("--"), arg("--check")]
+        );
+        assert_eq!(
+            cargo_arguments(VerificationCheck::CargoClippy),
+            vec![
+                arg("clippy"), arg("--workspace"), arg("--all-targets"), arg("--offline"),
+                arg("--"), arg("-D"), arg("warnings")
+            ]
+        );
+        assert_eq!(
+            cargo_arguments(VerificationCheck::CargoTest),
+            vec![arg("test"), arg("--workspace"), arg("--all-targets"), arg("--offline")]
+        );
+    }
+
+    #[test]
+    fn builds_read_only_offline_network_isolated_sandbox_spec() {
+        let spec = build_command_spec(
+            &config(), Path::new("/workspace/repository"), VerificationCheck::CargoCheck,
+        ).expect("sandbox spec");
+        let arguments: Vec<String> = spec.arguments.iter()
+            .map(|value| value.to_string_lossy().into_owned()).collect();
+        assert!(arguments.windows(2).any(|pair| pair == ["--unshare-all", "--clearenv"]));
+        assert!(arguments.windows(2).any(|pair| pair == ["--ro-bind", "/workspace"]));
+        assert!(arguments.windows(2).any(|pair| pair == ["--tmpfs", "/tmp"]));
+        assert!(arguments.windows(2).any(|pair| pair == ["CARGO_NET_OFFLINE", "true"]));
+        assert!(arguments.iter().any(|value| value == "--as=4294967296"));
+        assert!(arguments.iter().any(|value| value == "/toolchain/bin/cargo"));
+        assert!(!arguments.iter().any(|value| value == "sh"));
+    }
+
+    #[test]
+    fn rejects_unbounded_timeout_and_output_limits() {
+        let mut invalid = config();
+        invalid.timeout = Duration::ZERO;
+        assert_eq!(validate_config(&invalid).expect_err("zero timeout").kind, WorkerErrorKind::InvalidConfiguration);
+        let mut invalid = config();
+        invalid.max_output_bytes = MAX_OUTPUT_BYTES + 1;
+        assert_eq!(validate_config(&invalid).expect_err("large output cap").kind, WorkerErrorKind::InvalidConfiguration);
+    }
+
+    #[test]
+    fn output_capture_is_bounded_and_reports_truncation() {
+        let captured = join_capture(capture_output("0123456789".as_bytes(), 4)).expect("capture");
+        assert_eq!(captured.bytes, b"0123");
+        assert!(captured.truncated);
+    }
+
+    #[test]
+    fn command_builder_never_accepts_arbitrary_commands() {
+        for check in [
+            VerificationCheck::CargoFmt, VerificationCheck::CargoCheck,
+            VerificationCheck::CargoClippy, VerificationCheck::CargoTest,
+        ] {
+            let args = cargo_arguments(check);
+            assert!(args.first().is_some_and(|value| {
+                ["fmt", "check", "clippy", "test"].contains(&value.to_string_lossy().as_ref())
+            }));
+        }
+    }
+}
