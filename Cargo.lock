@@ -300,6 +300,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "danai-provider-openai"
+version = "0.1.0"
+dependencies = [
+ "danai-model",
+ "serde_json",
+]
+
+[[package]]
 name = "danai-planner"
 version = "0.1.0"
 dependencies = [
