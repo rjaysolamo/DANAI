@@ -230,10 +230,12 @@ pub fn propose_patch_from_repository_audited(
         .goal
         .len()
         .saturating_add(request.repository_context.len());
-    let serialized_context =
-        match assemble_repository_context(repository_root, context_options, request.repository_context)
-        {
-            Ok(context) => context,
+    let serialized_context = match assemble_repository_context(
+        repository_root,
+        context_options,
+        request.repository_context,
+    ) {
+        Ok(context) => context,
             Err(error) => {
                 let event = AuditEvent {
                     kind: AuditEventKind::PatchReviewed,
@@ -593,7 +595,10 @@ mod tests {
         use std::fs;
         use uuid::Uuid;
 
-        let path = std::env::temp_dir().join(format!("danai-context-failure-audit-{}.jsonl", Uuid::new_v4()));
+        let path = std::env::temp_dir().join(format!(
+            "danai-context-failure-audit-{}.jsonl",
+            Uuid::new_v4()
+        ));
         let missing_root = std::env::temp_dir().join(format!("danai-missing-repository-{}", Uuid::new_v4()));
         let audit = AuditLog::open(&path).expect("audit log");
         let client = client(&patch(), FinishReason::Stop, usage(50));
