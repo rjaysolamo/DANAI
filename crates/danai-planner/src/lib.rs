@@ -220,10 +220,7 @@ impl EngineeringPlan {
             })
             .collect();
         ready.sort_by(|left, right| left.id.cmp(&right.id));
-        Ok(ready
-            .into_iter()
-            .take(self.max_parallel_steps)
-            .collect())
+        Ok(ready.into_iter().take(self.max_parallel_steps).collect())
     }
 
     fn topological_order_unchecked(&self) -> Vec<String> {
@@ -288,7 +285,10 @@ fn validate_path_scope(scope: &PathScope) -> Result<(), PlanError> {
     if scope.path.trim().is_empty()
         || scope.path.contains('\\')
         || scope.path.contains(':')
-        || scope.path.chars().any(|character| matches!(character, '*' | '?' | '[' | ']'))
+        || scope
+            .path
+            .chars()
+            .any(|character| matches!(character, '*' | '?' | '[' | ']'))
         || path.is_absolute()
         || path.components().any(|component| {
             matches!(
