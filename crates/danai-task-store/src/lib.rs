@@ -118,6 +118,7 @@ struct HashPayload<'a> {
 #[derive(Default)]
 struct LedgerState {
     tasks: HashMap<TaskId, TaskSummary>,
+    last_transitions: HashMap<TaskId, TaskAuditEvent>,
     audit_event_ids: HashSet<AuditEventId>,
     record_count: u64,
     head_hash: String,
@@ -244,6 +245,23 @@ impl TaskStore {
             state.tasks.get(&task_id).cloned().ok_or_else(|| {
                 TaskStoreError::new(TaskStoreErrorKind::NotFound, "task does not exist")
             })
+        })
+    }
+
+    /// Returns the latest durable lifecycle event for one task, if any.
+    pub fn latest_transition(
+        &self,
+        task_id: TaskId,
+    ) -> Result<Option<TaskAuditEvent>, TaskStoreError> {
+        self.with_shared(|file| {
+            let state = load_state(file)?;
+            if !state.tasks.contains_key(&task_id) {
+                return Err(TaskStoreError::new(
+                    TaskStoreErrorKind::NotFound,
+                    "task does not exist",
+                ));
+            }
+            Ok(state.last_transitions.get(&task_id).cloned())
         })
     }
 
@@ -517,6 +535,7 @@ fn apply_event(state: &mut LedgerState, event: &LedgerEvent) -> Result<(), TaskS
                 ));
             }
             task.status = event.to;
+            state.last_transitions.insert(event.task_id, event.clone());
         }
     }
     Ok(())
@@ -681,6 +700,31 @@ mod tests {
         drop(store);
         let reopened = TaskStore::open(&path).expect("reopen store");
         assert_eq!(reopened.get(created.id).expect("get task"), completed);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn exposes_only_the_latest_durable_transition_for_a_task() {
+        let path = temp_path("latest-transition");
+        let store = TaskStore::open(&path).expect("open store");
+        let created = store.create("Task", "operator", None).expect("create task");
+        assert!(
+            store
+                .latest_transition(created.id)
+                .expect("read initial transition")
+                .is_none()
+        );
+
+        store
+            .transition(created.id, TaskEvent::Start, "operator", None)
+            .expect("start task");
+        let latest = store
+            .latest_transition(created.id)
+            .expect("read latest transition")
+            .expect("transition exists");
+        assert_eq!(latest.event, TaskEvent::Start);
+        assert_eq!(latest.from, TaskStatus::Queued);
+        assert_eq!(latest.to, TaskStatus::Running);
         let _ = fs::remove_file(path);
     }
 
