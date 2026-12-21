@@ -1,8 +1,12 @@
 name: CI
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
-    branches: ["**"]
+    branches: [main]
   pull_request:
     branches: ["**"]
 
@@ -40,8 +44,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Validate locked workspace metadata
         run: cargo metadata --locked --format-version 1 > /dev/null
+      - name: Cache cargo-audit
+        id: cargo-audit-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: cargo-audit-v0.23.0-${{ runner.os }}-${{ runner.arch }}
       - name: Install cargo-audit
-        run: cargo install cargo-audit --locked
+        if: steps.cargo-audit-cache.outputs.cache-hit != 'true'
+        run: cargo install cargo-audit --locked --version 0.23.0
       - name: Audit locked dependencies
         run: cargo audit
       - run: cargo fmt --all -- --check
@@ -64,3 +75,5 @@ jobs:
           audit_file="$RUNNER_TEMP/danai-audit-smoke.jsonl"
           : > "$audit_file"
           cargo run --locked -p danai -- audit verify "$audit_file"
+      - name: Smoke test bounded repository context CLI
+        run: cargo run --locked -p danai -- context build . --max-files 4 --max-file-bytes 1024 --max-total-bytes 4096 --max-depth 4 > /dev/null
