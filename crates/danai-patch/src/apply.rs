@@ -464,18 +464,17 @@ mod tests {
             confirm_patch_application(patch(), &binding(), &step(), &source).expect("approval");
         let (mut review, mut apply) = policies();
         let result = apply_reviewed_patch_to_snapshot(
-
-                patch(),
-                &step(),
-                &mut review,
-                &mut apply,
-                false,
-                &binding(),
-                &approval,
-                &source,
-            )
+            patch(),
+            &step(),
+            &mut review,
+            &mut apply,
+            false,
+            &binding(),
+            &approval,
+            &source,
         )
         .expect("application");
+
         assert_eq!(source["crates/danai-core/src/lib.rs"], original);
         assert_eq!(
             result.files["crates/danai-core/src/lib.rs"],
@@ -489,9 +488,9 @@ mod tests {
     fn supports_insertion_at_file_start_and_deletion_to_empty_file() {
         let path = "crates/danai-core/src/lib.rs";
         let insertion = format!(
-            "diff --git a/{path} b/{path}\\nindex 1234567..abcdef0 100644\\n--- a/{path}\\n+++ b/{path}\\n@@ -0,0 +1,1 @@\\n+pub fn first() {{}}\\n"
+            "diff --git a/{path} b/{path}\nindex 1234567..abcdef0 100644\n--- a/{path}\n+++ b/{path}\n@@ -0,0 +1,1 @@\n+pub fn first() {{}}\n"
         );
-        let source = BTreeMap::from([(path.to_owned(), "pub fn tail() {}\\n".to_owned())]);
+        let source = BTreeMap::from([(path.to_owned(), "pub fn tail() {}\n".to_owned())]);
         let approval =
             confirm_patch_application(&insertion, &binding(), &step(), &source).expect("approval");
         let (mut review, mut apply) = policies();
@@ -508,13 +507,13 @@ mod tests {
         .expect("insertion");
         assert_eq!(
             result.files[path],
-            "pub fn first() {}\\npub fn tail() {}\\n"
+            "pub fn first() {}\npub fn tail() {}\n"
         );
 
         let deletion = format!(
-            "diff --git a/{path} b/{path}\\nindex 1234567..abcdef0 100644\\n--- a/{path}\\n+++ b/{path}\\n@@ -1,1 +0,0 @@\\n-pub fn tail() {{}}\\n"
+            "diff --git a/{path} b/{path}\nindex 1234567..abcdef0 100644\n--- a/{path}\n+++ b/{path}\n@@ -1,1 +0,0 @@\n-pub fn tail() {{}}\n"
         );
-        let source = BTreeMap::from([(path.to_owned(), "pub fn tail() {}\\n".to_owned())]);
+        let source = BTreeMap::from([(path.to_owned(), "pub fn tail() {}\n".to_owned())]);
         let approval =
             confirm_patch_application(&deletion, &binding(), &step(), &source).expect("approval");
         let (mut review, mut apply) = policies();
@@ -537,15 +536,17 @@ mod tests {
         let path = "crates/danai-core/src/lib.rs";
         let approved_source = BTreeMap::from([(
             path.to_owned(),
-            "pub fn old() {}\\npub fn tail() {}\\n".to_owned(),
+            "pub fn old() {}\npub fn tail() {}\n".to_owned(),
         )]);
         let changed_source = BTreeMap::from([(
             path.to_owned(),
-            "pub fn old() {}\\npub fn changed() {}\\n".to_owned(),
+            "pub fn old() {}\npub fn changed() {}\n".to_owned(),
         )]);
-        let approval = confirm_patch_application(patch(), &binding(), &step(), &approved_source)
-            .expect("approval");
+        let approval =
+            confirm_patch_application(patch(), &binding(), &step(), &approved_source)
+                .expect("approval");
         let (mut review, mut apply) = policies();
+
         assert_eq!(
             apply_reviewed_patch_to_snapshot(
                 patch(),
@@ -563,15 +564,17 @@ mod tests {
     }
 
     #[test]
-    fn rejects_approval_replay_for_changed_patch_or_workspace() {
+    fn rejects_approval_replay_for_changed_workspace() {
         let source = BTreeMap::from([(
             "crates/danai-core/src/lib.rs".to_owned(),
             "pub fn old() {}\npub fn tail() {}\n".to_owned(),
         )]);
-        let approval = confirm_patch_application(patch(), &binding(), &step(), &source).expect("approval");
+        let approval =
+            confirm_patch_application(patch(), &binding(), &step(), &source).expect("approval");
         let mut changed_binding = binding();
         changed_binding.workspace_id = "another-workspace".to_owned();
         let (mut review, mut apply) = policies();
+
         assert_eq!(
             apply_reviewed_patch_to_snapshot(
                 patch(),
@@ -594,6 +597,7 @@ mod tests {
         let approval =
             confirm_patch_application(patch(), &binding(), &step(), &empty).expect("approval");
         let (mut review, mut apply) = policies();
+
         assert!(matches!(
             apply_reviewed_patch_to_snapshot(
                 patch(),
@@ -612,9 +616,11 @@ mod tests {
             "crates/danai-core/src/lib.rs".to_owned(),
             "pub fn different() {}\npub fn tail() {}\n".to_owned(),
         )]);
-        let wrong_approval = confirm_patch_application(patch(), &binding(), &step(), &wrong_source)
-            .expect("approval bound to changed snapshot");
+        let wrong_approval =
+            confirm_patch_application(patch(), &binding(), &step(), &wrong_source)
+                .expect("approval bound to changed snapshot");
         let (mut review, mut apply) = policies();
+
         assert!(matches!(
             apply_reviewed_patch_to_snapshot(
                 patch(),
@@ -636,19 +642,21 @@ mod tests {
             "crates/danai-core/src/lib.rs".to_owned(),
             "pub fn old() {}\npub fn tail() {}\n".to_owned(),
         )]);
-        let approval = confirm_patch_application(patch(), &binding(), &step(), &source).expect("approval");
+        let approval =
+            confirm_patch_application(patch(), &binding(), &step(), &source).expect("approval");
         let mut review = PolicySession::new(Policy::default()).expect("review");
         let mut apply = PolicySession::new(Policy::default()).expect("apply");
+
         assert!(matches!(
             apply_reviewed_patch_to_snapshot(
                 patch(),
-            &step(),
-            &mut review,
-            &mut apply,
-            false,
-            &binding(),
-            &approval,
-            &source,
+                &step(),
+                &mut review,
+                &mut apply,
+                false,
+                &binding(),
+                &approval,
+                &source,
             ),
             Err(PatchApplicationError::PolicyDenied(_))
         ));
