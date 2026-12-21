@@ -423,10 +423,13 @@ mod tests {
             PlanErrorKind::InvalidPlan
         );
 
-        let mut plan = plan();
-        plan.steps[0].verification.clear();
+        let mut missing_verification = plan();
+        missing_verification.steps[0].verification.clear();
         assert_eq!(
-            plan.validate().expect_err("missing verification").kind,
+            missing_verification
+                .validate()
+                .expect_err("missing verification")
+                .kind,
             PlanErrorKind::InvalidPlan
         );
     }
