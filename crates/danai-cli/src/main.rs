@@ -1,8 +1,10 @@
-use anyhow::Result;
+use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
 use danai_application::Application;
 use danai_config::DanaiConfig;
+use danai_language::{DEFAULT_MAX_SOURCE_BYTES, analyze_rust_source};
 use danai_repository::{RepositoryScanner, ScanOptions};
+use std::io::Read;
 use std::path::PathBuf;
 
 #[derive(Debug, Parser)]
@@ -25,6 +27,24 @@ enum Command {
     Repository {
         #[command(subcommand)]
         command: RepositoryCommand,
+    },
+    /// Analyze Rust source supplied on standard input.
+    Source {
+        #[command(subcommand)]
+        command: SourceCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum SourceCommand {
+    /// Parse a Rust source stream and print its symbol/import inventory.
+    AnalyzeRust {
+        /// Repository-relative path used as source provenance.
+        #[arg(long)]
+        path: PathBuf,
+        /// Maximum number of source bytes to read from standard input.
+        #[arg(long, default_value_t = DEFAULT_MAX_SOURCE_BYTES)]
+        max_source_bytes: usize,
     },
 }
 
@@ -108,6 +128,49 @@ fn main() -> Result<()> {
                     println!("Files:");
                     for file in &inventory.files {
                         println!("  {} ({} bytes)", file.path, file.size_bytes);
+                    }
+                }
+            }
+        },
+        Command::Source { command } => match command {
+            SourceCommand::AnalyzeRust {
+                path,
+                max_source_bytes,
+            } => {
+                if max_source_bytes == 0 {
+                    bail!("max_source_bytes must be greater than zero");
+                }
+
+                let read_limit = max_source_bytes.saturating_add(1) as u64;
+                let mut source = String::new();
+                std::io::stdin()
+                    .take(read_limit)
+                    .read_to_string(&mut source)?;
+
+                let analysis = analyze_rust_source(&path, &source, max_source_bytes)?;
+                println!("Source: {}", analysis.path);
+                println!("Lines: {}", analysis.line_count);
+                println!("Imports:");
+                if analysis.imports.is_empty() {
+                    println!("  none");
+                } else {
+                    for import in &analysis.imports {
+                        println!("  {import}");
+                    }
+                }
+                println!("Symbols:");
+                if analysis.symbols.is_empty() {
+                    println!("  none");
+                } else {
+                    for symbol in &analysis.symbols {
+                        println!(
+                            "  {:?} {} ({:?}, lines {}-{})",
+                            symbol.kind,
+                            symbol.name,
+                            symbol.visibility,
+                            symbol.line_start,
+                            symbol.line_end
+                        );
                     }
                 }
             }

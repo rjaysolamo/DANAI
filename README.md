@@ -57,9 +57,13 @@ Use `--max-files` and `--max-depth` to control the inventory size and traversal 
 
 ### Rust source analysis
 
-The `danai-language` crate provides bounded, syntax-aware Rust source analysis. Callers supply source text explicitly; DANAI does not read files, execute macros, resolve dependencies, or run repository code during parsing.
+The analyzer accepts source text on standard input. This keeps file access explicit and outside the parser:
 
-The analyzer extracts declaration names, kinds, visibility, line ranges, and normalized imports. It rejects non-Rust paths, invalid syntax, and source exceeding the configured byte limit. This is a syntax index, not semantic name or type resolution.
+```bash
+cat src/lib.rs | cargo run -p danai -- source analyze-rust --path src/lib.rs
+```
+
+Use `--max-source-bytes` to lower the default 1 MiB input limit. DANAI parses the supplied text without executing macros or repository code.
 
 See [M003 Rust source intelligence](docs/engineering/M003_RUST_SOURCE_INTELLIGENCE.md).
 
