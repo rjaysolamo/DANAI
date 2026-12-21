@@ -200,9 +200,54 @@ pub fn propose_patch_from_repository(
     client: &ModelClient,
     request: PatchProposalRequest<'_>,
     repository_root: impl AsRef<Path>,
-    mut context_options: ContextOptions,
+    context_options: ContextOptions,
     policy: &mut PolicySession,
 ) -> Result<PatchProposal, PatchProposalError> {
+    let serialized_context = assemble_repository_context(
+        repository_root,
+        context_options,
+        request.repository_context,
+    )?;
+    propose_patch(
+        client,
+        PatchProposalRequest {
+            repository_context: &serialized_context,
+            ..request
+        },
+        policy,
+    )
+}
+
+/// Repository-backed proposal with metadata-only audit logging.
+pub fn propose_patch_from_repository_audited(
+    client: &ModelClient,
+    request: PatchProposalRequest<'_>,
+    repository_root: impl AsRef<Path>,
+    context_options: ContextOptions,
+    policy: &mut PolicySession,
+    audit: &AuditLog,
+) -> Result<PatchProposal, PatchProposalError> {
+    let serialized_context = assemble_repository_context(
+        repository_root,
+        context_options,
+        request.repository_context,
+    )?;
+    propose_patch_audited(
+        client,
+        PatchProposalRequest {
+            repository_context: &serialized_context,
+            ..request
+        },
+        policy,
+        audit,
+    )
+}
+
+fn assemble_repository_context(
+    repository_root: impl AsRef<Path>,
+    mut context_options: ContextOptions,
+    additional_context: &str,
+) -> Result<String, PatchProposalError> {
     context_options.max_total_bytes = context_options
         .max_total_bytes
         .min(MAX_PATCH_CONTEXT_BYTES / 2);
@@ -212,24 +257,16 @@ pub fn propose_patch_from_repository(
         .map_err(|error| PatchProposalError::InvalidInput(error.to_string()))?;
     let mut serialized_context = serde_json::to_string(&context)
         .map_err(|error| PatchProposalError::InvalidInput(error.to_string()))?;
-    if !request.repository_context.is_empty() {
-        serialized_context.push_str("\nAdditional caller context:\n");
-        serialized_context.push_str(request.repository_context);
+    if !additional_context.is_empty() {
+        serialized_context.push_str("\\nAdditional caller context:\\n");
+        serialized_context.push_str(additional_context);
     }
     if serialized_context.len() > MAX_PATCH_CONTEXT_BYTES {
         return Err(PatchProposalError::InvalidInput(
             "assembled repository context exceeds the patch proposal byte limit".to_owned(),
         ));
     }
-
-    propose_patch(
-        client,
-        PatchProposalRequest {
-            repository_context: &serialized_context,
-            ..request
-        },
-        policy,
-    )
+    Ok(serialized_context)
 }
 
 /// Proposes and reviews a patch, then records only typed metadata.
