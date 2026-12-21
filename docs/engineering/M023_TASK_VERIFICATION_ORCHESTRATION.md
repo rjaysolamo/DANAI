@@ -26,16 +26,16 @@ danai task run-verification
   [--max-output-bytes <BYTES>]
 ```
 
-The task must already be in the running state for low- or medium-risk verification. The plan file is bounded to 1 MiB, must be a regular non-symlink file, and must pass full plan validation. The requested step must exist and contain at least one declared verification check.
+The task must already be in the running state for low- or medium-risk verification. The plan file is bounded to 1 MiB, must be a regular non-symlink file, and must pass full plan validation. The requested step must exist, contain at least one declared verification check, and have no dependencies; dependency scheduling and completion tracking are not implemented, so dependent steps are rejected rather than run out of order.
 
 ## High-risk approval flow
 
 1. Start the task with `danai task transition --event start`.
-2. Invoke `task run-verification` without `--approve-high-risk`. The command appends a `RequireApproval` event, moves the task to `awaiting_approval`, and returns without constructing the worker or opening the verification audit log.
-3. Review the requested step and invoke the same command with `--approve-high-risk`. The command appends an `Approve` event before proceeding.
+2. Invoke `task run-verification` without `--approve-high-risk`. The command hashes the exact plan bytes and step ID using a domain-separated SHA-256 binding, stores that digest in the `RequireApproval` event's correlation field, moves the task to `awaiting_approval`, and returns without constructing the worker or opening the verification audit log. High-risk invocations reserve the correlation field for this binding; do not pass `--correlation-id`.
+3. Review the exact plan and step, then invoke the same command with `--approve-high-risk`. The command verifies that the latest durable task event is the matching `RequireApproval` binding before appending `Approve`. A changed plan or step cannot reuse the pending approval.
 4. The worker executes only after the approval event is durable and policy authorization succeeds.
 
-An approval flag supplied while the task is merely running is rejected. The approval transition is recorded in the task ledger. Actor values are caller-supplied audit metadata and are not authenticated identities; deployments requiring authenticated reviewers must add an identity/signature layer before treating these records as legally or organizationally authoritative.
+An approval flag supplied while the task is merely running is rejected. The approval transition is recorded in the task ledger. The binding is tamper-evident through the ledger hash chain, but the actor label remains caller-supplied metadata and is not an authenticated identity. Actor values are caller-supplied audit metadata and are not authenticated identities; deployments requiring authenticated reviewers must add an identity/signature layer before treating these records as legally or organizationally authoritative.
 
 ## Execution and completion
 
@@ -56,7 +56,7 @@ The task ledger and verification audit log are separate append-only stores. A fa
 
 ## Limitations
 
-- Only one plan step is handled per invocation; dependencies and multi-step scheduling are not automated.
+- Only one dependency-free plan step is handled per invocation; dependency scheduling and multi-step scheduling are not automated.
 - Only the worker's fixed typed Cargo checks are supported.
 - No patch is applied and no repository file is modified.
 - No remote push, pull request, deployment, or external side effect is performed.
