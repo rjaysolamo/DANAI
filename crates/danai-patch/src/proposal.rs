@@ -112,9 +112,10 @@ pub fn propose_patch(
         || step.description.len() > 4_096
         || step.path_scopes.is_empty()
         || step.path_scopes.len() > MAX_STEP_PATH_SCOPES
-        || step.path_scopes.iter().any(|scope| {
-            scope.path.trim().is_empty() || scope.path.len() > MAX_STEP_PATH_BYTES
-        })
+        || step
+            .path_scopes
+            .iter()
+            .any(|scope| scope.path.trim().is_empty() || scope.path.len() > MAX_STEP_PATH_BYTES)
         || step.verification.is_empty()
     {
         return Err(PatchProposalError::InvalidInput(
