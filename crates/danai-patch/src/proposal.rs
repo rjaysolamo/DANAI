@@ -3,7 +3,7 @@
 
 use crate::{MAX_PATCH_BYTES, PatchError, PatchReview, review_unified_diff};
 use danai_audit::{AuditEvent, AuditEventKind, AuditLog, AuditOutcome};
-use danai_context::{ContextOptions, build_repository_context};
+use danai_context::{ContextOptions, build_repository_context, redact_sensitive_content};
 use danai_model::{
     FinishReason, ModelClient, ModelErrorKind, ModelMessage, ModelRequest, ModelResponse,
     ModelRole, TokenUsage,
@@ -253,13 +253,14 @@ fn assemble_repository_context(
         .min(MAX_PATCH_CONTEXT_BYTES / 2);
     context_options.max_files = context_options.max_files.min(32);
 
-    let context = build_repository_context(repository_root, context_options)
+    let mut context = build_repository_context(repository_root, context_options)
         .map_err(|error| PatchProposalError::InvalidInput(error.to_string()))?;
+    context.root = std::path::PathBuf::from(".");
     let mut serialized_context = serde_json::to_string(&context)
         .map_err(|error| PatchProposalError::InvalidInput(error.to_string()))?;
     if !additional_context.is_empty() {
         serialized_context.push_str("\nAdditional caller context:\n");
-        serialized_context.push_str(additional_context);
+        serialized_context.push_str(&redact_sensitive_content(additional_context));
     }
     if serialized_context.len() > MAX_PATCH_CONTEXT_BYTES {
         return Err(PatchProposalError::InvalidInput(
