@@ -1,0 +1,10 @@
+[package]
+name = "danai-docs"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+pulldown-cmark.workspace = true
+serde.workspace = true
