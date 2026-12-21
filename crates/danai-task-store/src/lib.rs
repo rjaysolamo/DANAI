@@ -418,6 +418,13 @@ fn load_state(file: &mut File) -> Result<LedgerState, TaskStoreError> {
             ));
         }
         let record: LedgerRecord = serde_json::from_slice(line)?;
+        let canonical = serde_json::to_vec(&record)?;
+        if canonical.as_slice() != *line {
+            return Err(TaskStoreError::new(
+                TaskStoreErrorKind::CorruptLedger,
+                "task ledger record is not canonically serialized",
+            ));
+        }
         let expected_sequence = state.record_count.checked_add(1).ok_or_else(|| {
             TaskStoreError::new(
                 TaskStoreErrorKind::CorruptLedger,
@@ -707,6 +714,22 @@ mod tests {
         fs::write(&path, bytes).expect("corrupt ledger");
 
         let error = TaskStore::open(&path).expect_err("corrupt ledger must fail");
+        assert_eq!(error.kind, TaskStoreErrorKind::CorruptLedger);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn rejects_non_canonical_ledger_records() {
+        let path = temp_path("non-canonical");
+        let store = TaskStore::open(&path).expect("open store");
+        store.create("Task", "operator", None).expect("create task");
+        drop(store);
+
+        let mut bytes = fs::read(&path).expect("read ledger");
+        bytes.insert(0, b' ');
+        fs::write(&path, bytes).expect("write non-canonical ledger");
+
+        let error = TaskStore::open(&path).expect_err("non-canonical ledger must fail");
         assert_eq!(error.kind, TaskStoreErrorKind::CorruptLedger);
         let _ = fs::remove_file(path);
     }
