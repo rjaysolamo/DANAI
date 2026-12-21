@@ -82,13 +82,29 @@ pub enum PatchApplicationError {
 impl Display for PatchApplicationError {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::InvalidBinding => write!(formatter, "task, base revision, or workspace binding is invalid"),
+            Self::InvalidBinding => write!(
+                formatter,
+                "task, base revision, or workspace binding is invalid"
+            ),
             Self::InvalidStep => write!(formatter, "plan step metadata is invalid"),
-            Self::ApprovalMismatch => write!(formatter, "patch application approval does not match this patch and context"),
-            Self::MissingWorkspaceFile(path) => write!(formatter, "workspace file is missing: {path}"),
-            Self::InvalidWorkspaceFile(path) => write!(formatter, "workspace file is not supported LF-terminated UTF-8 text: {path}"),
-            Self::HunkMismatch(path) => write!(formatter, "patch hunk does not match workspace content: {path}"),
-            Self::PolicyDenied(message) => write!(formatter, "patch application denied by policy: {message}"),
+            Self::ApprovalMismatch => write!(
+                formatter,
+                "patch application approval does not match this patch and context"
+            ),
+            Self::MissingWorkspaceFile(path) => {
+                write!(formatter, "workspace file is missing: {path}")
+            }
+            Self::InvalidWorkspaceFile(path) => write!(
+                formatter,
+                "workspace file is not supported LF-terminated UTF-8 text: {path}"
+            ),
+            Self::HunkMismatch(path) => write!(
+                formatter,
+                "patch hunk does not match workspace content: {path}"
+            ),
+            Self::PolicyDenied(message) => {
+                write!(formatter, "patch application denied by policy: {message}")
+            },
             Self::Review(error) => write!(formatter, "patch review failed: {error}"),
         }
     }
@@ -133,8 +149,7 @@ pub fn apply_reviewed_patch_to_snapshot(
         return Err(PatchApplicationError::ApprovalMismatch);
     }
 
-    let review: PatchReview =
-        review_unified_diff(patch, step, review_policy, high_risk_approved)?;
+    let review: PatchReview = review_unified_diff(patch, step, review_policy, high_risk_approved)?;
     let mut replacements = BTreeMap::new();
 
     // Preflight and compute every replacement before constructing the result.
@@ -218,9 +233,9 @@ fn approval_digest(
 fn validate_snapshot_bounds(
     source_files: &BTreeMap<String, String>,
 ) -> Result<(), PatchApplicationError> {
-    let total = source_files.values().try_fold(0usize, |total, contents| {
-        total.checked_add(contents.len())
-    });
+    let total = source_files
+        .values()
+        .try_fold(0usize, |total, contents| total.checked_add(contents.len()));
     if source_files.len() > MAX_SNAPSHOT_FILES
         || total.is_none_or(|bytes| bytes > MAX_SNAPSHOT_BYTES)
         || source_files.iter().any(|(path, contents)| {
@@ -307,7 +322,11 @@ fn apply_file_patch(
             if hunk_start < source_cursor || hunk_start > source_lines.len() {
                 return Err(PatchApplicationError::HunkMismatch(target_path.to_owned()));
             }
-            output.extend(source_lines[source_cursor..hunk_start].iter().map(|line| (*line).to_owned()));
+            output.extend(
+                source_lines[source_cursor..hunk_start]
+                    .iter()
+                    .map(|line| (*line).to_owned()),
+            );
             source_cursor = hunk_start;
             index += 1;
 
@@ -322,7 +341,9 @@ fn apply_file_patch(
                 match line.as_bytes().first().copied() {
                     Some(b' ') => {
                         if source_lines.get(source_cursor).copied() != Some(body) {
-                            return Err(PatchApplicationError::HunkMismatch(target_path.to_owned()));
+                            return Err(PatchApplicationError::HunkMismatch(
+                                target_path.to_owned(),
+                            ));
                         }
                         output.push(body.to_owned());
                         source_cursor += 1;
@@ -353,7 +374,11 @@ fn apply_file_patch(
         if !saw_hunk {
             return Err(PatchApplicationError::HunkMismatch(target_path.to_owned()));
         }
-        output.extend(source_lines[source_cursor..].iter().map(|line| (*line).to_owned()));
+        output.extend(
+            source_lines[source_cursor..]
+                .iter()
+                .map(|line| (*line).to_owned()),
+        );
         return Ok(if output.is_empty() {
             String::new()
         } else {
@@ -435,10 +460,20 @@ mod tests {
             "crates/danai-core/src/lib.rs".to_owned(),
             original.to_owned(),
         )]);
-        let approval = confirm_patch_application(patch(), &binding(), &step(), &source).expect("approval");
+        let approval =
+            confirm_patch_application(patch(), &binding(), &step(), &source).expect("approval");
         let (mut review, mut apply) = policies();
         let result = apply_reviewed_patch_to_snapshot(
-            patch(), &step(), &mut review, &mut apply, false, &binding(), &approval, &source,
+
+                patch(),
+                &step(),
+                &mut review,
+                &mut apply,
+                false,
+                &binding(),
+                &approval,
+                &source,
+            )
         )
         .expect("application");
         assert_eq!(source["crates/danai-core/src/lib.rs"], original);
@@ -461,7 +496,14 @@ mod tests {
             confirm_patch_application(&insertion, &binding(), &step(), &source).expect("approval");
         let (mut review, mut apply) = policies();
         let result = apply_reviewed_patch_to_snapshot(
-            &insertion, &step(), &mut review, &mut apply, false, &binding(), &approval, &source,
+            &insertion,
+            &step(),
+            &mut review,
+            &mut apply,
+            false,
+            &binding(),
+            &approval,
+            &source,
         )
         .expect("insertion");
         assert_eq!(
@@ -477,7 +519,14 @@ mod tests {
             confirm_patch_application(&deletion, &binding(), &step(), &source).expect("approval");
         let (mut review, mut apply) = policies();
         let result = apply_reviewed_patch_to_snapshot(
-            &deletion, &step(), &mut review, &mut apply, false, &binding(), &approval, &source,
+            &deletion,
+            &step(),
+            &mut review,
+            &mut apply,
+            false,
+            &binding(),
+            &approval,
+            &source,
         )
         .expect("deletion");
         assert_eq!(result.files[path], "");
@@ -494,13 +543,19 @@ mod tests {
             path.to_owned(),
             "pub fn old() {}\\npub fn changed() {}\\n".to_owned(),
         )]);
-        let approval =
-            confirm_patch_application(patch(), &binding(), &step(), &approved_source)
-                .expect("approval");
+        let approval = confirm_patch_application(patch(), &binding(), &step(), &approved_source)
+            .expect("approval");
         let (mut review, mut apply) = policies();
         assert_eq!(
             apply_reviewed_patch_to_snapshot(
-                patch(), &step(), &mut review, &mut apply, false, &binding(), &approval, &changed_source,
+                patch(),
+                &step(),
+                &mut review,
+                &mut apply,
+                false,
+                &binding(),
+                &approval,
+                &changed_source,
             )
             .expect_err("changed snapshot"),
             PatchApplicationError::ApprovalMismatch
@@ -519,7 +574,14 @@ mod tests {
         let (mut review, mut apply) = policies();
         assert_eq!(
             apply_reviewed_patch_to_snapshot(
-                patch(), &step(), &mut review, &mut apply, false, &changed_binding, &approval, &source,
+                patch(),
+                &step(),
+                &mut review,
+                &mut apply,
+                false,
+                &changed_binding,
+                &approval,
+                &source,
             )
             .expect_err("workspace mismatch"),
             PatchApplicationError::ApprovalMismatch
@@ -529,11 +591,19 @@ mod tests {
     #[test]
     fn rejects_missing_file_and_hunk_mismatch_without_returning_partial_result() {
         let empty = BTreeMap::new();
-        let approval = confirm_patch_application(patch(), &binding(), &step(), &empty).expect("approval");
+        let approval =
+            confirm_patch_application(patch(), &binding(), &step(), &empty).expect("approval");
         let (mut review, mut apply) = policies();
         assert!(matches!(
             apply_reviewed_patch_to_snapshot(
-                patch(), &step(), &mut review, &mut apply, false, &binding(), &approval, &empty,
+                patch(),
+                &step(),
+                &mut review,
+                &mut apply,
+                false,
+                &binding(),
+                &approval,
+                &empty,
             ),
             Err(PatchApplicationError::MissingWorkspaceFile(_))
         ));
@@ -542,13 +612,19 @@ mod tests {
             "crates/danai-core/src/lib.rs".to_owned(),
             "pub fn different() {}\npub fn tail() {}\n".to_owned(),
         )]);
-        let wrong_approval =
-            confirm_patch_application(patch(), &binding(), &step(), &wrong_source)
-                .expect("approval bound to changed snapshot");
+        let wrong_approval = confirm_patch_application(patch(), &binding(), &step(), &wrong_source)
+            .expect("approval bound to changed snapshot");
         let (mut review, mut apply) = policies();
         assert!(matches!(
             apply_reviewed_patch_to_snapshot(
-                patch(), &step(), &mut review, &mut apply, false, &binding(), &wrong_approval, &wrong_source,
+                patch(),
+                &step(),
+                &mut review,
+                &mut apply,
+                false,
+                &binding(),
+                &wrong_approval,
+                &wrong_source,
             ),
             Err(PatchApplicationError::HunkMismatch(_))
         ));
@@ -565,7 +641,14 @@ mod tests {
         let mut apply = PolicySession::new(Policy::default()).expect("apply");
         assert!(matches!(
             apply_reviewed_patch_to_snapshot(
-                patch(), &step(), &mut review, &mut apply, false, &binding(), &approval, &source,
+                patch(),
+            &step(),
+            &mut review,
+            &mut apply,
+            false,
+            &binding(),
+            &approval,
+            &source,
             ),
             Err(PatchApplicationError::PolicyDenied(_))
         ));
