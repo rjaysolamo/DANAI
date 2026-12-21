@@ -3,6 +3,8 @@
 //! The initial implementation parses Rust source only. It never reads files,
 //! executes macros, expands procedural macros, or runs repository code.
 
+#![forbid(unsafe_code)]
+
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;

@@ -1,5 +1,7 @@
 //! Stable domain types shared across DANAI.
 
+#![forbid(unsafe_code)]
+
 use serde::{Deserialize, Serialize};
 use std::error::Error;
 use std::fmt::{Display, Formatter};

@@ -4,6 +4,8 @@
 //! every affected path. It never reads or writes repository files and never
 //! applies a patch.
 
+#![forbid(unsafe_code)]
+
 pub mod proposal;
 pub use proposal::{PatchProposal, PatchProposalError, PatchProposalRequest, propose_patch};
 

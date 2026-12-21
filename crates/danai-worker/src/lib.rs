@@ -4,6 +4,8 @@
 //! policy decision, mounts the repository read-only, disables networking,
 //! uses offline Cargo caches, and never falls back to an unsandboxed process.
 
+#![forbid(unsafe_code)]
+
 use danai_audit::{AuditEvent, AuditEventKind, AuditLog, AuditOutcome};
 use danai_planner::VerificationCheck;
 use danai_policy::{ActionKind, AuthorizationDecision};

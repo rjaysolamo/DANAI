@@ -3,6 +3,8 @@
 //! Plans are data only. This crate does not execute commands, modify files,
 //! invoke a model, or grant permissions to the steps it validates.
 
+#![forbid(unsafe_code)]
+
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;

@@ -1,5 +1,7 @@
 //! Configuration loading and validation for DANAI.
 
+#![forbid(unsafe_code)]
+
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};

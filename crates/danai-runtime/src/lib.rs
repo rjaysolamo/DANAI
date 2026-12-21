@@ -3,6 +3,8 @@
 //! This runtime makes one model call, parses one JSON plan, and validates it.
 //! It does not inspect repositories, execute tools, modify files, or retry.
 
+#![forbid(unsafe_code)]
+
 use danai_audit::{AuditEvent, AuditEventKind, AuditLog, AuditOutcome};
 use danai_model::{
     FinishReason, ModelClient, ModelError, ModelMessage, ModelRequest, ModelRole, TokenUsage,

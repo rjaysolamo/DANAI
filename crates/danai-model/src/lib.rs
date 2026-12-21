@@ -3,6 +3,8 @@
 //! This crate contains no provider SDK, network client, credential handling,
 //! prompt storage, or repository access. Provider adapters implement the trait.
 
+#![forbid(unsafe_code)]
+
 use serde::{Deserialize, Serialize};
 use std::error::Error;
 use std::fmt::{Display, Formatter};

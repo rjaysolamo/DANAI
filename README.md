@@ -142,6 +142,12 @@ The `danai-audit` crate appends typed execution metadata to a locked JSONL log w
 
 See [M012 Tamper-evident audit log](docs/engineering/M012_TAMPER_EVIDENT_AUDIT_LOG.md).
 
+### Production hardening baseline
+
+All first-party Rust crates forbid unsafe Rust, and CI verifies the workspace against the committed lockfile with locked Cargo commands.
+
+See [M013 Production hardening](docs/engineering/M013_PRODUCTION_HARDENING.md).
+
 ## Security
 
 Do not run untrusted repository code with ambient host permissions. Review [SECURITY.md](SECURITY.md) and the [security model](docs/security/SECURITY_MODEL.md).
