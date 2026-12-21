@@ -138,6 +138,44 @@ enum PlanCommand {
         /// Maximum goal bytes read from standard input.
         #[arg(long, default_value_t = danai_runtime::DEFAULT_MAX_GOAL_BYTES)]
         max_goal_bytes: usize,
+    },    /// Run only the typed verification checks declared by a validated plan step.
+    Verify {
+        /// Validated engineering plan JSON file.
+        #[arg(long)]
+        plan: PathBuf,
+        /// Step ID within the validated plan to verify.
+        #[arg(long)]
+        step: String,
+        /// Local repository root to mount read-only in the sandbox.
+        #[arg(long)]
+        repository: PathBuf,
+        /// Explicitly approve verification for a high-risk plan step.
+        #[arg(long)]
+        approve_high_risk: bool,
+        /// Audit log path. The parent directory must already exist.
+        #[arg(long)]
+        audit_log: PathBuf,
+        /// Absolute path to bubblewrap.
+        #[arg(long, default_value = "/usr/bin/bwrap")]
+        bubblewrap_path: PathBuf,
+        /// Absolute path to prlimit.
+        #[arg(long, default_value = "/usr/bin/prlimit")]
+        prlimit_path: PathBuf,
+        /// Rust toolchain root containing cargo, rustc, rustfmt, rustdoc, cargo-fmt, and cargo-clippy.
+        #[arg(long, default_value = "/opt/rust-toolchain")]
+        toolchain_root: PathBuf,
+        /// Optional read-only Cargo registry cache directory for offline verification.
+        #[arg(long)]
+        cargo_registry: Option<PathBuf>,
+        /// Optional read-only Cargo git cache directory for offline verification.
+        #[arg(long)]
+        cargo_git: Option<PathBuf>,
+        /// Maximum execution time in seconds.
+        #[arg(long, default_value_t = 600)]
+        timeout_seconds: u64,
+        /// Maximum captured bytes per output stream.
+        #[arg(long, default_value_t = 256 * 1024)]
+        max_output_bytes: usize,
     },
 }
 
