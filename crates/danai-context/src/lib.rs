@@ -271,11 +271,33 @@ fn credential_assignment(lower: &str, original: &str) -> Option<usize> {
         "client_secret",
         "authorization",
     ];
-    let marker = markers.iter().find(|marker| lower.contains(**marker))?;
-    let marker_at = lower.find(*marker)?;
+    let (marker_at, marker) = markers
+        .iter()
+        .filter_map(|marker| {
+            lower
+                .match_indices(*marker)
+                .find(|(index, _)| {
+                    let before = lower[..*index].chars().next_back();
+                    let after = lower[*index + marker.len()..].chars().next();
+                    let is_boundary = |character: Option<char>| {
+                        character.is_none_or(|value| {
+                            !value.is_ascii_alphanumeric() && value != '_'
+                        })
+                    };
+                    is_boundary(before) && is_boundary(after)
+                })
+                .map(|(index, _)| (index, *marker))
+        })
+        .min_by_key(|(index, _)| *index)?;
     let after_marker = marker_at + marker.len();
-    let delimiter_offset = original[after_marker..].find(['=', ':'])?;
-    Some(after_marker + delimiter_offset + 1)
+    let remainder = &original[after_marker..];
+    let leading = remainder.len() - remainder.trim_start().len();
+    let candidate = &remainder[leading..];
+    let candidate = candidate.strip_prefix('"').unwrap_or(candidate);
+    let candidate = candidate.strip_prefix('\\'').unwrap_or(candidate);
+    let delimiter_offset = candidate.find(['=', ':'])?;
+    let value_start = after_marker + leading + delimiter_offset + 1;
+    Some(value_start)
 }
 
 fn redact_known_tokens(line: &str) -> String {
