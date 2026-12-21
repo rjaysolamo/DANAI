@@ -545,6 +545,88 @@ fn main() -> Result<()> {
                 );
             }
         },
+            PlanCommand::Verify {
+                plan: plan_path,
+                step: step_id,
+                repository,
+                approve_high_risk,
+                audit_log,
+                bubblewrap_path,
+                prlimit_path,
+                toolchain_root,
+                cargo_registry,
+                cargo_git,
+                timeout_seconds,
+                max_output_bytes,
+            } => {
+                let plan_input = read_bounded_file(&plan_path, MAX_PLAN_FILE_BYTES)?;
+                let plan: EngineeringPlan = serde_json::from_str(&plan_input)?;
+                plan.validate()?;
+                let step = plan
+                    .steps
+                    .iter()
+                    .find(|candidate| candidate.id == step_id)
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("step ID is not present in the validated plan")
+                    })?;
+
+                let worker = VerificationWorker::new(SandboxConfig {
+                    bubblewrap_path,
+                    prlimit_path,
+                    toolchain_root,
+                    cargo_registry,
+                    cargo_git,
+                    timeout: Duration::from_secs(timeout_seconds),
+                    max_output_bytes,
+                })?;
+                let mut policy = PolicySession::new(Policy::default())?;
+                let audit = AuditLog::open(&audit_log)?;
+                let mut all_success = true;
+                let mut results = Vec::with_capacity(step.verification.len());
+
+                for check in &step.verification {
+                    let authorization = policy.authorize(
+                        step,
+                        &AuthorizationRequest {
+                            action: ActionKind::RunVerification,
+                            target_path: None,
+                            patch_bytes: 0,
+                            high_risk_approved: approve_high_risk,
+                            patch_application_approved: false,
+                            verification: Some(*check),
+                        },
+                    )?;
+                    let result =
+                        worker.run_verification_audited(&repository, authorization, &audit)?;
+                    all_success &= result.success;
+                    results.push(serde_json::json!({
+                        "check": result.check,
+                        "success": result.success,
+                        "exit_code": result.exit_code,
+                        "timed_out": result.timed_out,
+                        "elapsed_ms": result.elapsed.as_millis(),
+                        "stdout": result.stdout,
+                        "stderr": result.stderr,
+                        "output_truncated": result.output_truncated,
+                    }));
+                }
+
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "step_id": step.id,
+                        "repository": repository,
+                        "sandboxed": true,
+                        "network_enabled": false,
+                        "repository_writable": false,
+                        "results": results,
+                    }))?
+                );
+                if !all_success {
+                    bail!("one or more policy-authorized verification checks failed");
+                }
+            }
+        },
         Command::Patch { command } => match command {
             PatchCommand::Propose {
                 allow_external_provider,
