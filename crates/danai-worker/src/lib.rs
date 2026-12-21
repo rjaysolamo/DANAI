@@ -72,7 +72,10 @@ pub struct WorkerError {
 
 impl WorkerError {
     fn new(kind: WorkerErrorKind, message: impl Into<String>) -> Self {
-        Self { kind, message: message.into() }
+        Self {
+            kind,
+            message: message.into(),
+        }
     }
 }
 
@@ -148,10 +151,16 @@ impl VerificationWorker {
             .map_err(|error| WorkerError::new(WorkerErrorKind::SpawnFailed, error.to_string()))?;
 
         let stdout = child.stdout.take().ok_or_else(|| {
-            WorkerError::new(WorkerErrorKind::OutputCaptureFailed, "stdout pipe unavailable")
+            WorkerError::new(
+                WorkerErrorKind::OutputCaptureFailed,
+                "stdout pipe unavailable",
+            )
         })?;
         let stderr = child.stderr.take().ok_or_else(|| {
-            WorkerError::new(WorkerErrorKind::OutputCaptureFailed, "stderr pipe unavailable")
+            WorkerError::new(
+                WorkerErrorKind::OutputCaptureFailed,
+                "stderr pipe unavailable",
+            )
         })?;
         let stdout_reader = capture_output(stdout, self.config.max_output_bytes);
         let stderr_reader = capture_output(stderr, self.config.max_output_bytes);
@@ -251,48 +260,87 @@ fn build_command_spec(
     check: VerificationCheck,
 ) -> Result<SandboxCommandSpec, WorkerError> {
     let mut bwrap = vec![
-        arg("--die-with-parent"), arg("--new-session"), arg("--unshare-all"),
-        arg("--clearenv"), arg("--ro-bind"), arg("/usr"), arg("/usr"),
-        arg("--symlink"), arg("usr/bin"), arg("/bin"),
-        arg("--ro-bind"), arg("/lib"), arg("/lib"),
+        arg("--die-with-parent"),
+        arg("--new-session"),
+        arg("--unshare-all"),
+        arg("--clearenv"),
+        arg("--ro-bind"),
+        arg("/usr"),
+        arg("/usr"),
+        arg("--symlink"),
+        arg("usr/bin"),
+        arg("/bin"),
+        arg("--ro-bind"),
+        arg("/lib"),
+        arg("/lib"),
     ];
     if Path::new("/lib64").exists() {
         bwrap.extend([arg("--ro-bind"), arg("/lib64"), arg("/lib64")]);
     }
     if Path::new("/etc/ld.so.cache").is_file() {
         bwrap.extend([
-            arg("--dir"), arg("/etc"), arg("--ro-bind"),
-            arg("/etc/ld.so.cache"), arg("/etc/ld.so.cache"),
+            arg("--dir"),
+            arg("/etc"),
+            arg("--ro-bind"),
+            arg("/etc/ld.so.cache"),
+            arg("/etc/ld.so.cache"),
         ]);
     }
 
     bwrap.extend([
-        arg("--ro-bind"), config.toolchain_root.as_os_str().to_owned(), arg("/toolchain"),
-        arg("--ro-bind"), repository_root.as_os_str().to_owned(), arg("/workspace"),
-        arg("--tmpfs"), arg("/tmp"),
-        arg("--dir"), arg("/tmp/home"),
-        arg("--dir"), arg("/tmp/cargo-home"),
-        arg("--dir"), arg("/tmp/target"),
+        arg("--ro-bind"),
+        config.toolchain_root.as_os_str().to_owned(),
+        arg("/toolchain"),
+        arg("--ro-bind"),
+        repository_root.as_os_str().to_owned(),
+        arg("/workspace"),
+        arg("--tmpfs"),
+        arg("/tmp"),
+        arg("--dir"),
+        arg("/tmp/home"),
+        arg("--dir"),
+        arg("/tmp/cargo-home"),
+        arg("--dir"),
+        arg("/tmp/target"),
     ]);
     if let Some(registry) = &config.cargo_registry {
         bwrap.extend([
-            arg("--ro-bind"), registry.as_os_str().to_owned(), arg("/tmp/cargo-home/registry"),
+            arg("--ro-bind"),
+            registry.as_os_str().to_owned(),
+            arg("/tmp/cargo-home/registry"),
         ]);
     }
     if let Some(git) = &config.cargo_git {
         bwrap.extend([
-            arg("--ro-bind"), git.as_os_str().to_owned(), arg("/tmp/cargo-home/git"),
+            arg("--ro-bind"),
+            git.as_os_str().to_owned(),
+            arg("/tmp/cargo-home/git"),
         ]);
     }
     bwrap.extend([
-        arg("--proc"), arg("/proc"), arg("--dev"), arg("/dev"),
-        arg("--chdir"), arg("/workspace"),
-        arg("--setenv"), arg("HOME"), arg("/tmp/home"),
-        arg("--setenv"), arg("CARGO_HOME"), arg("/tmp/cargo-home"),
-        arg("--setenv"), arg("CARGO_TARGET_DIR"), arg("/tmp/target"),
-        arg("--setenv"), arg("CARGO_NET_OFFLINE"), arg("true"),
-        arg("--setenv"), arg("PATH"), arg("/toolchain/bin:/usr/bin:/bin"),
-        arg("--"), arg("/toolchain/bin/cargo"),
+        arg("--proc"),
+        arg("/proc"),
+        arg("--dev"),
+        arg("/dev"),
+        arg("--chdir"),
+        arg("/workspace"),
+        arg("--setenv"),
+        arg("HOME"),
+        arg("/tmp/home"),
+        arg("--setenv"),
+        arg("CARGO_HOME"),
+        arg("/tmp/cargo-home"),
+        arg("--setenv"),
+        arg("CARGO_TARGET_DIR"),
+        arg("/tmp/target"),
+        arg("--setenv"),
+        arg("CARGO_NET_OFFLINE"),
+        arg("true"),
+        arg("--setenv"),
+        arg("PATH"),
+        arg("/toolchain/bin:/usr/bin:/bin"),
+        arg("--"),
+        arg("/toolchain/bin/cargo"),
     ]);
     bwrap.extend(cargo_arguments(check));
 
@@ -306,21 +354,35 @@ fn build_command_spec(
         config.bubblewrap_path.as_os_str().to_owned(),
     ];
     arguments.extend(bwrap);
-    Ok(SandboxCommandSpec { program: config.prlimit_path.clone(), arguments })
+    Ok(SandboxCommandSpec {
+        program: config.prlimit_path.clone(),
+        arguments,
+    })
 }
 
 fn cargo_arguments(check: VerificationCheck) -> Vec<OsString> {
     match check {
         VerificationCheck::CargoFmt => vec![arg("fmt"), arg("--all"), arg("--"), arg("--check")],
         VerificationCheck::CargoCheck => vec![
-            arg("check"), arg("--workspace"), arg("--all-targets"), arg("--offline"),
+            arg("check"),
+            arg("--workspace"),
+            arg("--all-targets"),
+            arg("--offline"),
         ],
         VerificationCheck::CargoClippy => vec![
-            arg("clippy"), arg("--workspace"), arg("--all-targets"), arg("--offline"),
-            arg("--"), arg("-D"), arg("warnings"),
+            arg("clippy"),
+            arg("--workspace"),
+            arg("--all-targets"),
+            arg("--offline"),
+            arg("--"),
+            arg("-D"),
+            arg("warnings"),
         ],
         VerificationCheck::CargoTest => vec![
-            arg("test"), arg("--workspace"), arg("--all-targets"), arg("--offline"),
+            arg("test"),
+            arg("--workspace"),
+            arg("--all-targets"),
+            arg("--offline"),
         ],
     }
 }
@@ -358,7 +420,10 @@ where
 
 fn join_capture(handle: JoinHandle<CapturedOutput>) -> Result<CapturedOutput, WorkerError> {
     handle.join().map_err(|_| {
-        WorkerError::new(WorkerErrorKind::OutputCaptureFailed, "output capture thread panicked")
+        WorkerError::new(
+            WorkerErrorKind::OutputCaptureFailed,
+            "output capture thread panicked",
+        )
     })
 }
 
@@ -379,7 +444,10 @@ fn wait_bounded(child: &mut Child, timeout: Duration) -> Result<(ExitStatus, boo
             }
             Err(error) => {
                 let _ = child.kill();
-                return Err(WorkerError::new(WorkerErrorKind::WaitFailed, error.to_string()));
+                return Err(WorkerError::new(
+                    WorkerErrorKind::WaitFailed,
+                    error.to_string(),
+                ));
             }
         }
     }
@@ -409,17 +477,31 @@ mod tests {
             target_path: None,
             verification: Some(VerificationCheck::CargoTest),
         };
-        assert_eq!(authorized_check(&decision).expect("authorized"), VerificationCheck::CargoTest);
+        assert_eq!(
+            authorized_check(&decision).expect("authorized"),
+            VerificationCheck::CargoTest
+        );
 
-        let missing = AuthorizationDecision { verification: None, ..decision.clone() };
-        assert_eq!(authorized_check(&missing).expect_err("missing check").kind, WorkerErrorKind::Unauthorized);
+        let missing = AuthorizationDecision {
+            verification: None,
+            ..decision.clone()
+        };
+        assert_eq!(
+            authorized_check(&missing).expect_err("missing check").kind,
+            WorkerErrorKind::Unauthorized
+        );
 
         let wrong_action = AuthorizationDecision {
             action: ActionKind::ReadFile,
             target_path: Some("src/lib.rs".to_owned()),
             ..decision
         };
-        assert_eq!(authorized_check(&wrong_action).expect_err("wrong action").kind, WorkerErrorKind::Unauthorized);
+        assert_eq!(
+            authorized_check(&wrong_action)
+                .expect_err("wrong action")
+                .kind,
+            WorkerErrorKind::Unauthorized
+        );
     }
 
     #[test]
@@ -431,29 +513,61 @@ mod tests {
         assert_eq!(
             cargo_arguments(VerificationCheck::CargoClippy),
             vec![
-                arg("clippy"), arg("--workspace"), arg("--all-targets"), arg("--offline"),
-                arg("--"), arg("-D"), arg("warnings")
+                arg("clippy"),
+                arg("--workspace"),
+                arg("--all-targets"),
+                arg("--offline"),
+                arg("--"),
+                arg("-D"),
+                arg("warnings")
             ]
         );
         assert_eq!(
             cargo_arguments(VerificationCheck::CargoTest),
-            vec![arg("test"), arg("--workspace"), arg("--all-targets"), arg("--offline")]
+            vec![
+                arg("test"),
+                arg("--workspace"),
+                arg("--all-targets"),
+                arg("--offline")
+            ]
         );
     }
 
     #[test]
     fn builds_read_only_offline_network_isolated_sandbox_spec() {
         let spec = build_command_spec(
-            &config(), Path::new("/workspace/repository"), VerificationCheck::CargoCheck,
-        ).expect("sandbox spec");
-        let arguments: Vec<String> = spec.arguments.iter()
-            .map(|value| value.to_string_lossy().into_owned()).collect();
-        assert!(arguments.windows(2).any(|pair| pair == ["--unshare-all", "--clearenv"]));
-        assert!(arguments.windows(2).any(|pair| pair == ["--ro-bind", "/workspace"]));
+            &config(),
+            Path::new("/workspace/repository"),
+            VerificationCheck::CargoCheck,
+        )
+        .expect("sandbox spec");
+        let arguments: Vec<String> = spec
+            .arguments
+            .iter()
+            .map(|value| value.to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            arguments
+                .windows(2)
+                .any(|pair| pair == ["--unshare-all", "--clearenv"])
+        );
+        assert!(
+            arguments
+                .windows(2)
+                .any(|pair| pair == ["--ro-bind", "/workspace"])
+        );
         assert!(arguments.windows(2).any(|pair| pair == ["--tmpfs", "/tmp"]));
-        assert!(arguments.windows(2).any(|pair| pair == ["CARGO_NET_OFFLINE", "true"]));
+        assert!(
+            arguments
+                .windows(2)
+                .any(|pair| pair == ["CARGO_NET_OFFLINE", "true"])
+        );
         assert!(arguments.iter().any(|value| value == "--as=4294967296"));
-        assert!(arguments.iter().any(|value| value == "/toolchain/bin/cargo"));
+        assert!(
+            arguments
+                .iter()
+                .any(|value| value == "/toolchain/bin/cargo")
+        );
         assert!(!arguments.iter().any(|value| value == "sh"));
     }
 
@@ -461,10 +575,18 @@ mod tests {
     fn rejects_unbounded_timeout_and_output_limits() {
         let mut invalid = config();
         invalid.timeout = Duration::ZERO;
-        assert_eq!(validate_config(&invalid).expect_err("zero timeout").kind, WorkerErrorKind::InvalidConfiguration);
+        assert_eq!(
+            validate_config(&invalid).expect_err("zero timeout").kind,
+            WorkerErrorKind::InvalidConfiguration
+        );
         let mut invalid = config();
         invalid.max_output_bytes = MAX_OUTPUT_BYTES + 1;
-        assert_eq!(validate_config(&invalid).expect_err("large output cap").kind, WorkerErrorKind::InvalidConfiguration);
+        assert_eq!(
+            validate_config(&invalid)
+                .expect_err("large output cap")
+                .kind,
+            WorkerErrorKind::InvalidConfiguration
+        );
     }
 
     #[test]
@@ -477,8 +599,10 @@ mod tests {
     #[test]
     fn command_builder_never_accepts_arbitrary_commands() {
         for check in [
-            VerificationCheck::CargoFmt, VerificationCheck::CargoCheck,
-            VerificationCheck::CargoClippy, VerificationCheck::CargoTest,
+            VerificationCheck::CargoFmt,
+            VerificationCheck::CargoCheck,
+            VerificationCheck::CargoClippy,
+            VerificationCheck::CargoTest,
         ] {
             let args = cargo_arguments(check);
             assert!(args.first().is_some_and(|value| {
