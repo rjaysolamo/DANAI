@@ -2,6 +2,7 @@
 //! and authorized by the bounded unified-diff reviewer.
 
 use crate::{MAX_PATCH_BYTES, PatchError, PatchReview, review_unified_diff};
+use danai_audit::{AuditEvent, AuditEventKind, AuditLog, AuditOutcome};
 use danai_model::{
     FinishReason, ModelClient, ModelErrorKind, ModelMessage, ModelRequest, ModelResponse,
     ModelRole, TokenUsage,
@@ -10,6 +11,7 @@ use danai_planner::PlanStep;
 use danai_policy::PolicySession;
 use std::error::Error;
 use std::fmt::{Display, Formatter};
+use std::time::Instant;
 
 pub const MAX_PATCH_GOAL_BYTES: usize = 4 * 1024;
 pub const MAX_PATCH_CONTEXT_BYTES: usize = 32 * 1024;
@@ -32,6 +34,7 @@ pub enum PatchProposalError {
     Model(String),
     InvalidResponse(String),
     Review(PatchError),
+    Audit(String),
 }
 
 impl Display for PatchProposalError {
@@ -46,6 +49,7 @@ impl Display for PatchProposalError {
                 )
             }
             Self::Review(error) => write!(formatter, "patch review failed: {error}"),
+            Self::Audit(message) => write!(formatter, "audit log append failed: {message}"),
         }
     }
 }
@@ -184,6 +188,41 @@ pub fn propose_patch(
         model: response.model,
         usage: response.usage,
     })
+}
+
+/// Proposes and reviews a patch, then records only typed metadata.
+/// The raw patch, repository context, and goal are never written to the audit log.
+pub fn propose_patch_audited(
+    client: &ModelClient,
+    request: PatchProposalRequest<'_>,
+    policy: &mut PolicySession,
+    audit: &AuditLog,
+) -> Result<PatchProposal, PatchProposalError> {
+    let started = Instant::now();
+    let step_id = request.step.id.clone();
+    let input_bytes = request
+        .goal
+        .len()
+        .saturating_add(request.repository_context.len());
+    let result = propose_patch(client, request, policy);
+    let output_bytes = result.as_ref().map_or(0, |proposal| proposal.patch.len());
+    let event = AuditEvent {
+        kind: AuditEventKind::PatchReviewed,
+        outcome: if result.is_ok() {
+            AuditOutcome::Succeeded
+        } else {
+            AuditOutcome::Failed
+        },
+        step_id: Some(step_id),
+        resource_path: None,
+        input_bytes: u64::try_from(input_bytes).unwrap_or(u64::MAX),
+        output_bytes: u64::try_from(output_bytes).unwrap_or(u64::MAX),
+        duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+    };
+    audit
+        .append(event)
+        .map_err(|error| PatchProposalError::Audit(error.to_string()))?;
+    result
 }
 
 fn validate_response(
@@ -400,6 +439,36 @@ mod tests {
         )
         .expect_err("invalid diff");
         assert!(matches!(error, PatchProposalError::Review(_)));
+    }
+
+    #[test]
+    fn audited_proposals_persist_metadata_without_patch_contents() {
+        use danai_audit::AuditLog;
+        use std::fs;
+        use uuid::Uuid;
+
+        let path = std::env::temp_dir().join(format!("danai-patch-audit-{}.jsonl", Uuid::new_v4()));
+        let audit = AuditLog::open(&path).expect("audit log");
+        let client = client(&patch(), FinishReason::Stop, usage(50));
+        let plan_step = step(RiskLevel::Low);
+        let mut policy = PolicySession::new(Policy::default()).expect("policy");
+        let proposal = propose_patch_audited(
+            &client,
+            proposal_request(&plan_step, "Add a small helper", "private source context", false),
+            &mut policy,
+            &audit,
+        )
+        .expect("audited proposal");
+
+        assert_eq!(proposal.review.total_additions, 1);
+        let verified = AuditLog::verify(&path).expect("audit chain");
+        assert_eq!(verified.record_count, 1);
+        let contents = fs::read_to_string(&path).expect("read audit log");
+        assert!(!contents.contains("generated"));
+        assert!(!contents.contains("private source context"));
+
+        drop(audit);
+        fs::remove_file(path).expect("remove audit log");
     }
 
     #[test]
