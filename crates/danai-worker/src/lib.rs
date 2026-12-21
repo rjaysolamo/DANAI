@@ -695,7 +695,14 @@ mod tests {
             )
             .expect("policy authorizes declared Cargo check");
 
-        let repository_root = std::env::current_dir().expect("workspace directory");
+        let current_dir = std::env::current_dir().expect("test working directory");
+        let repository_root = current_dir
+            .ancestors()
+            .find(|candidate| {
+                std::fs::read_to_string(candidate.join("Cargo.toml"))
+                    .is_ok_and(|manifest| manifest.contains("[workspace]"))
+            })
+            .expect("workspace root exists");
         let result = worker
             .run_verification(repository_root, authorization)
             .expect("sandbox worker starts");
