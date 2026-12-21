@@ -1,0 +1,29 @@
+name: Refresh Cargo lockfile
+
+on:
+  push:
+    branches:
+      - feat/m015-bounded-repository-context
+
+permissions:
+  contents: write
+
+jobs:
+  lockfile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Refresh workspace lockfile
+        run: cargo generate-lockfile
+      - name: Commit lockfile
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Cargo.lock
+          if git diff --cached --quiet; then
+            echo "Cargo.lock is already current"
+            exit 0
+          fi
+          git commit -m "chore: update Cargo.lock for context crate"
+          git push
