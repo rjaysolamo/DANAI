@@ -16,3 +16,5 @@ danai-config = { path = "../danai-config" }
 danai-repository = { path = "../danai-repository" }
 danai-language = { path = "../danai-language" }
 danai-docs = { path = "../danai-docs" }
+danai-planner = { path = "../danai-planner" }
+serde_json.workspace = true
