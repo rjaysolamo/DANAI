@@ -484,6 +484,34 @@ mod tests {
     }
 
     #[test]
+    fn proposes_patch_from_bounded_repository_context() {
+        use std::fs;
+        use uuid::Uuid;
+
+        let root = std::env::temp_dir().join(format!("danai-patch-context-{}", Uuid::new_v4()));
+        let source_dir = root.join("crates/danai-core/src");
+        fs::create_dir_all(&source_dir).expect("create source directory");
+        fs::write(source_dir.join("lib.rs"), "pub fn old() {}\\n")
+            .expect("write repository source");
+
+        let client = client(&patch(), FinishReason::Stop, usage(50));
+        let plan_step = step(RiskLevel::Low);
+        let mut policy = PolicySession::new(Policy::default()).expect("policy");
+        let proposal = propose_patch_from_repository(
+            &client,
+            proposal_request(&plan_step, "Add a small helper", "", false),
+            &root,
+            ContextOptions::default(),
+            &mut policy,
+        )
+        .expect("repository-backed proposal");
+
+        assert_eq!(proposal.review.total_additions, 1);
+        assert_eq!(proposal.review.files[0].path, "crates/danai-core/src/lib.rs");
+        fs::remove_dir_all(root).expect("remove temporary repository");
+    }
+
+    #[test]
     fn audited_proposals_persist_metadata_without_patch_contents() {
         use danai_audit::AuditLog;
         use std::fs;
