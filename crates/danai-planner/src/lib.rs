@@ -168,7 +168,10 @@ impl EngineeringPlan {
                 if !identifiers.contains(dependency.as_str()) {
                     return Err(PlanError::new(
                         PlanErrorKind::UnknownDependency,
-                        format!("step {} references unknown dependency {dependency}", step.id),
+                        format!(
+                            "step {} references unknown dependency {dependency}",
+                            step.id
+                        ),
                     ));
                 }
             }
@@ -307,7 +310,10 @@ mod tests {
             id: id.to_owned(),
             title: format!("Implement {id}"),
             description: format!("Complete the {id} work."),
-            dependencies: dependencies.iter().map(|value| (*value).to_owned()).collect(),
+            dependencies: dependencies
+                .iter()
+                .map(|value| (*value).to_owned())
+                .collect(),
             path_scopes: vec![PathScope {
                 path: "crates/danai-core".to_owned(),
                 include_descendants: true,
@@ -346,7 +352,10 @@ mod tests {
         let completed = BTreeSet::from(["implementation".to_owned()]);
         let ready = plan.ready_steps(&completed).expect("valid plan");
         assert_eq!(
-            ready.iter().map(|step| step.id.as_str()).collect::<Vec<_>>(),
+            ready
+                .iter()
+                .map(|step| step.id.as_str())
+                .collect::<Vec<_>>(),
             vec!["docs", "tests"]
         );
     }
