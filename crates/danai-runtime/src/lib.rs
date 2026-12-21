@@ -298,6 +298,35 @@ mod tests {
     }
 
     #[test]
+    fn audited_plan_proposals_record_outcome_without_goal_text() {
+        use danai_audit::AuditLog;
+        use std::fs;
+
+        let path = std::env::temp_dir().join(format!(
+            "danai-runtime-audit-{}.jsonl",
+            std::process::id()
+        ));
+        let _ = fs::remove_file(&path);
+        let audit = AuditLog::open(&path).expect("audit log");
+        let output = serde_json::to_string(&valid_plan()).expect("serialize plan");
+        let runtime = runtime(output, FinishReason::Stop);
+        runtime
+            .propose_plan_audited("Add a small feature", &audit)
+            .expect("audited plan proposal");
+
+        assert_eq!(
+            AuditLog::verify(&path)
+                .expect("audit chain")
+                .record_count,
+            1
+        );
+        let contents = fs::read_to_string(&path).expect("read audit log");
+        assert!(!contents.contains("Add a small feature"));
+        drop(audit);
+        fs::remove_file(path).expect("remove audit log");
+    }
+
+    #[test]
     fn rejects_non_json_model_output() {
         let error = runtime("Here is your plan.".to_owned(), FinishReason::Stop)
             .propose_plan("Add a feature")
