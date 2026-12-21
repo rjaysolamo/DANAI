@@ -790,6 +790,54 @@ mod tests {
     }
 
     #[test]
+    fn serializes_concurrent_writes_across_independent_store_handles() {
+        use std::sync::{Arc, Barrier};
+        use std::thread;
+
+        let path = temp_path("concurrent");
+        let handles = (0..4)
+            .map(|_| TaskStore::open(&path).expect("open independent store handle"))
+            .collect::<Vec<_>>();
+        let barrier = Arc::new(Barrier::new(handles.len()));
+        let workers = handles
+            .into_iter()
+            .enumerate()
+            .map(|(index, store)| {
+                let barrier = Arc::clone(&barrier);
+                thread::spawn(move || {
+                    barrier.wait();
+                    store
+                        .create(format!("Concurrent task {index}"), "worker", None)
+                        .expect("append task")
+                })
+            })
+            .collect::<Vec<_>>();
+        for worker in workers {
+            worker.join().expect("worker thread");
+        }
+
+        let reopened = TaskStore::open_existing(&path).expect("reopen concurrent ledger");
+        let tasks = reopened.list().expect("list concurrent tasks");
+        assert_eq!(tasks.len(), 4);
+        assert_eq!(reopened.verify().expect("verify concurrent ledger").record_count, 4);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn rejects_oversized_task_descriptions_without_mutating_ledger() {
+        let path = temp_path("oversized-description");
+        let store = TaskStore::open(&path).expect("open store");
+        let before = store.verify().expect("verify before");
+        let description = "x".repeat(MAX_TASK_DESCRIPTION_BYTES + 1);
+        let error = store
+            .create(description, "operator", None)
+            .expect_err("oversized description must fail");
+        assert_eq!(error.kind, TaskStoreErrorKind::InvalidEvent);
+        assert_eq!(store.verify().expect("verify after").record_count, before.record_count);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
     fn rejects_invalid_metadata() {
         let path = temp_path("invalid-metadata");
         let store = TaskStore::open(&path).expect("open store");
