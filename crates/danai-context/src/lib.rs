@@ -280,7 +280,7 @@ fn credential_assignment(lower: &str, original: &str) -> Option<usize> {
                     let before = lower[..*index].chars().next_back();
                     let after = lower[*index + marker.len()..].chars().next();
                     let is_boundary = |character: Option<char>| {
-                        character.is_none_or(|value| !value.is_ascii_alphanumeric() && value != '_')
+                        character.is_none_or(|value| !value.is_ascii_alphanumeric())
                     };
                     is_boundary(before) && is_boundary(after)
                 })
@@ -393,11 +393,17 @@ mod tests {
             "const monkey = \"not-a-secret-value\";\n",
             "const secretariat = \"not-a-secret-either\";\n",
             "const API_KEY: &str = \"ordinary-secret-value\";\n",
+            "const MY_API_KEY = \"compound-api-secret\";\n",
+            "const DATABASE_PASSWORD = \"compound-db-secret\";\n",
+            "const AWS_SECRET_ACCESS_KEY = \"compound-aws-secret\";\n",
         );
 
         let redacted = redact_sensitive_content(source);
         assert!(!redacted.contains("json-secret-value"));
         assert!(!redacted.contains("ordinary-secret-value"));
+        assert!(!redacted.contains("compound-api-secret"));
+        assert!(!redacted.contains("compound-db-secret"));
+        assert!(!redacted.contains("compound-aws-secret"));
         assert!(redacted.contains("\"status\": \"active\""));
         assert!(redacted.contains("not-a-secret-value"));
         assert!(redacted.contains("not-a-secret-either"));
