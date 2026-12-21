@@ -203,11 +203,8 @@ pub fn propose_patch_from_repository(
     context_options: ContextOptions,
     policy: &mut PolicySession,
 ) -> Result<PatchProposal, PatchProposalError> {
-    let serialized_context = assemble_repository_context(
-        repository_root,
-        context_options,
-        request.repository_context,
-    )?;
+    let serialized_context =
+        assemble_repository_context(repository_root, context_options, request.repository_context)?;
     propose_patch(
         client,
         PatchProposalRequest {
@@ -529,8 +526,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("danai-patch-context-{}", Uuid::new_v4()));
         let source_dir = root.join("crates/danai-core/src");
         fs::create_dir_all(&source_dir).expect("create source directory");
-        fs::write(source_dir.join("lib.rs"), "pub fn old() {}\n")
-            .expect("write repository source");
+        fs::write(source_dir.join("lib.rs"), "pub fn old() {}\n").expect("write repository source");
 
         let client = client(&patch(), FinishReason::Stop, usage(50));
         let plan_step = step(RiskLevel::Low);
@@ -545,7 +541,10 @@ mod tests {
         .expect("repository-backed proposal");
 
         assert_eq!(proposal.review.total_additions, 1);
-        assert_eq!(proposal.review.files[0].path, "crates/danai-core/src/lib.rs");
+        assert_eq!(
+            proposal.review.files[0].path,
+            "crates/danai-core/src/lib.rs"
+        );
         fs::remove_dir_all(root).expect("remove temporary repository");
     }
 
