@@ -38,3 +38,8 @@ The adapter itself fixes the URL to `https://api.openai.com/v1/chat/completions`
 ## Verification
 
 Unit tests use an injected deterministic transport and cover request mapping, ModelClient integration, key redaction, authentication and rate-limit mapping, malformed usage, model mismatch, oversized response bodies, and invalid key characters. CI must pass locked metadata, dependency audit, formatting, Clippy, workspace tests, sandbox integration, CLI smoke tests, and the Rust 1.85 MSRV job before merge.
+
+
+## M018 transport implementation
+
+The host-injected transport remains available for tests and custom integrations. M018 adds the crate-provided `OpenAiHttpTransport` using reqwest with rustls. It enforces HTTPS-only requests, accepts only the two fixed OpenAI endpoints, disables redirects, applies finite connect and total-request timeouts, caps request bytes, and sanitizes transport errors. See [M018 OpenAI HTTPS transport](M018_OPENAI_HTTPS_TRANSPORT.md). The adapter remains synchronous and non-streaming.
