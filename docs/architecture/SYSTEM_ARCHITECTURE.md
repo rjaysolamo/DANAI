@@ -28,6 +28,7 @@ This is a logical design, not a claim that these components currently exist.
 
 ## 3. Component boundaries
 
+- Task lifecycle transitions and audit event contracts are implemented in `danai-core`; orchestration, durable audit storage, policy evaluation, and tool execution remain separate follow-on components.
 - Application: user workflows, request validation, task lifecycle, presentation.
 - Orchestration: task state, plans, retries, cancellation, budgets, approval checkpoints.
 - Agent runtime: bounded reasoning cycles and structured tool proposals.
