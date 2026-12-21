@@ -18,7 +18,7 @@ DANAI is an early-stage engineering agent foundation. The current Rust workspace
 
 The first OpenAI provider path and consent-gated plan proposal CLI are implemented, but the full autonomous workflow is not complete. Persistent multi-agent orchestration, general language workers, policy-gated patch application, tool gateway integration, and end-to-end agent scheduling remain future work. The verification worker is limited to typed Cargo checks and is not a general-purpose code execution service.
 
-M024 defines the next proposed slice: approval-gated application of reviewed patches inside disposable task-owned workspaces. Its design contract is documented in [M024 Approval-gated patch application](docs/engineering/M024_APPROVAL_GATED_PATCH_APPLICATION.md) and tracked in [issue #36](https://github.com/rjaysolamo/DANAI/issues/36). This is a design milestone only; patch application is not implemented by this document.
+M024 now includes a pure in-memory snapshot patch transform in `danai-patch`, with separate review/application policy sessions and approval binding to the exact patch, task, base revision, workspace, plan step, scopes, and source snapshot. It does not write files or create worktrees. Filesystem-safe application, durable operator approval, sandbox integration, and CLI orchestration remain unfinished. See [M024 Approval-gated patch application](docs/engineering/M024_APPROVAL_GATED_PATCH_APPLICATION.md) and [issue #36](https://github.com/rjaysolamo/DANAI/issues/36).
 
 ## Design principles
 
