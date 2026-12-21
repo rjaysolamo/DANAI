@@ -57,6 +57,7 @@ pub struct AuthorizationRequest {
     pub target_path: Option<String>,
     pub patch_bytes: usize,
     pub high_risk_approved: bool,
+    pub patch_application_approved: bool,
     pub verification: Option<VerificationCheck>,
 }
 
@@ -147,6 +148,13 @@ impl PolicySession {
             return Err(PolicyError::new(
                 PolicyErrorKind::ApprovalRequired,
                 "high-risk step requires explicit approval",
+            ));
+        }
+
+        if request.action == ActionKind::ApplyPatch && !request.patch_application_approved {
+            return Err(PolicyError::new(
+                PolicyErrorKind::ApprovalRequired,
+                "patch application requires a separate explicit approval",
             ));
         }
 
@@ -319,8 +327,10 @@ fn is_intrinsically_denied(path: &str) -> bool {
         component == ".git"
             || component == ".danai"
             || component == "target"
-            || component == ".env"
-            || component.starts_with(".env.")
+            || component.starts_with(".env")
+            || component == ".ssh"
+            || component == ".aws"
+            || component == ".kube"
             || component == "id_rsa"
             || component == "id_ed25519"
             || component.ends_with(".pem")
@@ -360,6 +370,7 @@ mod tests {
                 0
             },
             high_risk_approved: false,
+            patch_application_approved: false,
             verification: None,
         }
     }
@@ -408,6 +419,20 @@ mod tests {
     }
 
     #[test]
+    fn patch_application_requires_separate_explicit_approval() {
+        let policy = Policy { allow_patch_application: true, ..Policy::default() };
+        let mut session = PolicySession::new(policy).expect("valid policy");
+        let req = request(ActionKind::ApplyPatch, Some("crates/danai-core/src/lib.rs"));
+        assert_eq!(
+            session.authorize(&step(RiskLevel::Low), &req).expect_err("approval required").kind,
+            PolicyErrorKind::ApprovalRequired
+        );
+
+        let approved = AuthorizationRequest { patch_application_approved: true, ..req };
+        assert!(session.authorize(&step(RiskLevel::Low), &approved).is_ok());
+    }
+
+    #[test]
     fn requires_approval_for_high_risk_actions() {
         let mut session = PolicySession::new(Policy::default()).expect("valid policy");
         let req = request(ActionKind::ProposePatch, Some("crates/danai-core/src/lib.rs"));
@@ -447,6 +472,7 @@ mod tests {
             target_path: None,
             patch_bytes: 0,
             high_risk_approved: false,
+            patch_application_approved: false,
             verification: Some(VerificationCheck::CargoClippy),
         };
         assert_eq!(
