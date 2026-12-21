@@ -413,7 +413,11 @@ mod tests {
         fs::write(root.path().join(".env"), "SECRET=value").expect("secret file");
         fs::write(root.path().join("secrets.yaml"), "token: value").expect("secrets file");
         fs::write(root.path().join("credentials.json"), "{}").expect("credentials file");
-        fs::write(root.path().join("client_secret.toml"), "secret = \"value\"").expect("secret config");
+        fs::write(
+            root.path().join("client_secret.toml"),
+            "secret = \"value\"",
+        )
+        .expect("secret config");
         fs::write(root.path().join("server.pem"), "private key").expect("key file");
         fs::create_dir(root.path().join("target")).expect("target directory");
         fs::write(root.path().join("target/output.rs"), "generated").expect("generated file");
