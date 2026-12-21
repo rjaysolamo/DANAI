@@ -7,4 +7,3 @@ rust-version.workspace = true
 [dependencies]
 anyhow.workspace = true
 danai-config = { path = "../danai-config" }
-danai-core = { path = "../danai-core" }
