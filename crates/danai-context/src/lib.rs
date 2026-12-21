@@ -433,7 +433,7 @@ mod tests {
     #[test]
     fn redacts_quoted_json_credentials_and_preserves_unrelated_identifiers() {
         let source = concat!(
-            "{\"apiKey\": \"json-secret-value\", \"status\": \"active\"}\n",
+            "{\"apiKey\": \"json-secret-value\", \"password\": \"second-json-secret\", \"status\": \"active\"}\n",
             "const monkey = \"not-a-secret-value\";\n",
             "const secretariat = \"not-a-secret-either\";\n",
             "const API_KEY: &str = \"ordinary-secret-value\";\n",
@@ -446,6 +446,7 @@ mod tests {
 
         let redacted = redact_sensitive_content(source);
         assert!(!redacted.contains("json-secret-value"));
+        assert!(!redacted.contains("second-json-secret"));
         assert!(!redacted.contains("ordinary-secret-value"));
         assert!(!redacted.contains("compound-api-secret"));
         assert!(!redacted.contains("compound-db-secret"));
