@@ -1,0 +1,9 @@
+[package]
+name = "danai-provider-openai"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+danai-model = { path = "../danai-model" }
+serde_json.workspace = true
