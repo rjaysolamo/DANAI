@@ -307,9 +307,10 @@ fn credential_assignment(lower: &str, original: &str) -> Option<(usize, usize)> 
     let candidate = &remainder[leading..];
     let delimiter_offset = candidate.find(['=', ':'])?;
     let after_delimiter = after_marker + leading + delimiter_offset + 1;
-    let value_start = after_delimiter + original[after_delimiter..].len()
-        - original[after_delimiter..].trim_start().len();
     let line_end = original.trim_end_matches(['\r', '\n']).len();
+    let value_start = (after_delimiter + original[after_delimiter..].len()
+        - original[after_delimiter..].trim_start().len())
+    .min(line_end);
 
     let quote = original.as_bytes().get(value_start).copied();
     let value_end = match quote {
@@ -455,6 +456,14 @@ mod tests {
         assert!(redacted.contains("\"status\": \"active\""));
         assert!(redacted.contains("not-a-secret-value"));
         assert!(redacted.contains("not-a-secret-either"));
+    }
+
+    #[test]
+    fn redacts_empty_credential_assignments_without_panicking() {
+        assert_eq!(
+            redact_sensitive_content("TOKEN=\\n"),
+            "TOKEN=[REDACTED]\\n"
+        );
     }
 
     #[test]
