@@ -342,6 +342,88 @@ fn main() -> Result<()> {
                     println!("  {}. {step_id}", index + 1);
                 }
             }
+            PlanCommand::Propose {
+                allow_external_provider,
+                model,
+                context_window_tokens,
+                model_max_output_tokens,
+                max_output_tokens,
+                audit_log,
+                max_goal_bytes,
+            } => {
+                if !allow_external_provider {
+                    bail!(
+                        "external provider use is disabled; pass --allow-external-provider to send the goal to OpenAI"
+                    );
+                }
+                if context_window_tokens == 0
+                    || model_max_output_tokens == 0
+                    || model_max_output_tokens > context_window_tokens
+                {
+                    bail!("model token limits are invalid");
+                }
+                if max_output_tokens == 0 || max_output_tokens > model_max_output_tokens {
+                    bail!("max_output_tokens must be within the model's output capacity");
+                }
+                if max_goal_bytes == 0
+                    || max_goal_bytes > danai_runtime::DEFAULT_MAX_GOAL_BYTES
+                {
+                    bail!(
+                        "max_goal_bytes must be between 1 and {}",
+                        danai_runtime::DEFAULT_MAX_GOAL_BYTES
+                    );
+                }
+
+                let read_limit = max_goal_bytes.saturating_add(1) as u64;
+                let mut goal = String::new();
+                std::io::stdin()
+                    .take(read_limit)
+                    .read_to_string(&mut goal)?;
+                if goal.len() > max_goal_bytes {
+                    bail!("goal exceeds the configured byte limit");
+                }
+                if goal.trim().is_empty() {
+                    bail!("goal must not be empty");
+                }
+
+                let descriptor = ModelDescriptor {
+                    id: model,
+                    context_window_tokens,
+                    max_output_tokens: model_max_output_tokens,
+                    capabilities: ModelCapabilities {
+                        streaming: false,
+                        tool_calling: false,
+                        vision: false,
+                        json_mode: false,
+                    },
+                };
+                let transport = Arc::new(OpenAiHttpTransport::new()?);
+                let provider =
+                    OpenAiResponsesProvider::from_env(descriptor, transport)?;
+                let client = ModelClient::new(Arc::new(provider));
+                let runtime = AgentRuntime::new(
+                    client,
+                    descriptor.id.clone(),
+                    RuntimeLimits {
+                        max_goal_bytes,
+                        max_output_tokens,
+                    },
+                )
+                .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+                let audit = AuditLog::open(&audit_log)?;
+                let proposal = runtime.propose_plan_audited(&goal, &audit)
+                    .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "provider": proposal.provider,
+                        "model": proposal.model,
+                        "usage": proposal.usage,
+                        "plan": proposal.plan,
+                    }))?
+                );
+            }
         },
         Command::Docs { command } => match command {
             DocsCommand::IndexMarkdown {
