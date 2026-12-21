@@ -8,7 +8,7 @@ Turn the repository inventory into bounded, deterministic, redacted source conte
 
 The `danai-context` crate:
 - starts from the existing read-only repository inventory, including ignore rules and sensitive-path exclusions;
-- reads only inventoried regular files and rejects symlinks and paths outside the canonical repository root;
+- reads only inventoried regular files and rejects symlinks, external hard links, and paths outside the canonical repository root;
 - bounds file count, directory depth, per-file bytes, and total context bytes;
 - skips binary and oversized files rather than sending partial or undecodable content;
 - redacts common credential assignments (including compound environment-variable names), well-known token prefixes, and PEM private-key blocks;
