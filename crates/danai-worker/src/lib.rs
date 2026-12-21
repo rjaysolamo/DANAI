@@ -305,6 +305,8 @@ fn build_command_spec(
     ]);
     if let Some(registry) = &config.cargo_registry {
         bwrap.extend([
+            arg("--dir"),
+            arg("/tmp/cargo-home/registry"),
             arg("--ro-bind"),
             registry.as_os_str().to_owned(),
             arg("/tmp/cargo-home/registry"),
@@ -312,6 +314,8 @@ fn build_command_spec(
     }
     if let Some(git) = &config.cargo_git {
         bwrap.extend([
+            arg("--dir"),
+            arg("/tmp/cargo-home/git"),
             arg("--ro-bind"),
             git.as_os_str().to_owned(),
             arg("/tmp/cargo-home/git"),
