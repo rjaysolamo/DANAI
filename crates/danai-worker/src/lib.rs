@@ -120,7 +120,7 @@ impl VerificationWorker {
     pub fn run_verification(
         &self,
         repository_root: impl AsRef<Path>,
-        authorization: &AuthorizationDecision,
+        authorization: AuthorizationDecision,
     ) -> Result<VerificationResult, WorkerError> {
         if !cfg!(target_os = "linux") {
             return Err(WorkerError::new(
@@ -128,7 +128,7 @@ impl VerificationWorker {
                 "bubblewrap verification workers are supported on Linux only",
             ));
         }
-        let check = authorized_check(authorization)?;
+        let check = authorized_check(&authorization)?;
 
         let repository_root = repository_root.as_ref().canonicalize().map_err(|error| {
             WorkerError::new(WorkerErrorKind::InvalidRepository, error.to_string())
