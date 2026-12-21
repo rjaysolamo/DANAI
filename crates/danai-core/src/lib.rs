@@ -230,7 +230,10 @@ impl Display for AuditEventError {
         match self {
             Self::InvalidActor => write!(formatter, "audit actor is empty, oversized, or invalid"),
             Self::InvalidCorrelationId => {
-                write!(formatter, "audit correlation ID is empty, oversized, or invalid")
+                write!(
+                    formatter,
+                    "audit correlation ID is empty, oversized, or invalid"
+                )
             }
             Self::InvalidTransition(error) => Display::fmt(error, formatter),
         }
@@ -256,7 +259,10 @@ mod tests {
 
     #[test]
     fn permits_only_explicit_task_lifecycle_transitions() {
-        assert_eq!(TaskStatus::Queued.transition(TaskEvent::Start), Ok(TaskStatus::Running));
+        assert_eq!(
+            TaskStatus::Queued.transition(TaskEvent::Start),
+            Ok(TaskStatus::Running)
+        );
         assert_eq!(
             TaskStatus::Running.transition(TaskEvent::RequireApproval),
             Ok(TaskStatus::AwaitingApproval)
@@ -278,26 +284,42 @@ mod tests {
     #[test]
     fn rejects_skipping_approval_and_invalid_terminal_transitions() {
         assert_eq!(
-            TaskStatus::Queued.transition(TaskEvent::Succeed).unwrap_err().kind,
+            TaskStatus::Queued
+                .transition(TaskEvent::Succeed)
+                .unwrap_err()
+                .kind,
             TransitionErrorKind::InvalidTransition
         );
         assert_eq!(
-            TaskStatus::AwaitingApproval.transition(TaskEvent::Succeed).unwrap_err().kind,
+            TaskStatus::AwaitingApproval
+                .transition(TaskEvent::Succeed)
+                .unwrap_err()
+                .kind,
             TransitionErrorKind::InvalidTransition
         );
         assert_eq!(
-            TaskStatus::Succeeded.transition(TaskEvent::Start).unwrap_err().kind,
+            TaskStatus::Succeeded
+                .transition(TaskEvent::Start)
+                .unwrap_err()
+                .kind,
             TransitionErrorKind::TerminalState
         );
         assert_eq!(
-            TaskStatus::Failed.transition(TaskEvent::Cancel).unwrap_err().kind,
+            TaskStatus::Failed
+                .transition(TaskEvent::Cancel)
+                .unwrap_err()
+                .kind,
             TransitionErrorKind::TerminalState
         );
     }
 
     #[test]
     fn terminal_states_have_no_outgoing_transitions() {
-        for state in [TaskStatus::Succeeded, TaskStatus::Failed, TaskStatus::Cancelled] {
+        for state in [
+            TaskStatus::Succeeded,
+            TaskStatus::Failed,
+            TaskStatus::Cancelled,
+        ] {
             assert!(state.is_terminal());
             for event in [
                 TaskEvent::Start,
@@ -353,8 +375,10 @@ mod tests {
                 TaskEvent::Start,
                 "operator".to_owned(),
                 1,
-                Some("bad
-trace".to_owned())
+                Some(
+                    "bad
+trace".to_owned()
+                )
             )
             .unwrap_err(),
             AuditEventError::InvalidCorrelationId
