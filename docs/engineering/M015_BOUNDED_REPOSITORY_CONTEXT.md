@@ -8,7 +8,7 @@ Turn the repository inventory into bounded, deterministic, redacted source conte
 
 The `danai-context` crate:
 - starts from the existing read-only repository inventory, including ignore rules and sensitive-path exclusions;
-- reads only inventoried regular files and rejects symlinks, external hard links, and paths outside the canonical repository root;
+- reads only inventoried regular files, rejects symlinks, excludes files with multiple hard links on Unix, and verifies canonical paths remain inside the repository root;
 - bounds file count, directory depth, per-file bytes, and total context bytes;
 - skips binary and oversized files rather than sending partial or undecodable content;
 - redacts common credential assignments (including compound environment-variable names and credential-bearing connection-string variables), well-known token prefixes, and PEM private-key blocks;
@@ -29,4 +29,4 @@ The CLI exposes `danai context build <PATH>` to inspect the resulting JSON conte
 
 ## Verification
 
-Tests cover deterministic ordering, provenance hashes, credential redaction, binary/oversized file omission, byte budgets, invalid limits, symlink exclusion, rejection of oversized caller context before repository scanning, and metadata-only audit records for context assembly failures. CI smoke-tests the context CLI and runs all existing locked Rust, sandbox, and CLI checks.
+Tests cover deterministic ordering, provenance hashes, credential redaction, binary/oversized file omission, byte budgets, invalid limits, symlink and hard-link exclusion, rejection of oversized caller context before repository scanning, and metadata-only audit records for context assembly failures. CI smoke-tests the context CLI and runs all existing locked Rust, sandbox, and CLI checks.
