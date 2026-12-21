@@ -2,6 +2,7 @@ use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
 use danai_application::Application;
 use danai_config::DanaiConfig;
+use danai_docs::{DEFAULT_MAX_DOCUMENT_BYTES, DEFAULT_MAX_SECTIONS, index_markdown};
 use danai_language::{DEFAULT_MAX_SOURCE_BYTES, analyze_rust_source};
 use danai_repository::{RepositoryScanner, ScanOptions};
 use std::io::Read;
@@ -32,6 +33,27 @@ enum Command {
     Source {
         #[command(subcommand)]
         command: SourceCommand,
+    },
+    /// Index Markdown documentation supplied on standard input.
+    Docs {
+        #[command(subcommand)]
+        command: DocsCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum DocsCommand {
+    /// Build a heading and provenance index from a Markdown stream.
+    IndexMarkdown {
+        /// Repository-relative Markdown path used as provenance.
+        #[arg(long)]
+        path: PathBuf,
+        /// Maximum number of document bytes to read from standard input.
+        #[arg(long, default_value_t = DEFAULT_MAX_DOCUMENT_BYTES)]
+        max_document_bytes: usize,
+        /// Maximum number of sections to include in the index.
+        #[arg(long, default_value_t = DEFAULT_MAX_SECTIONS)]
+        max_sections: usize,
     },
 }
 
@@ -172,6 +194,47 @@ fn main() -> Result<()> {
                             symbol.line_end
                         );
                     }
+                }
+            }
+        },
+        Command::Docs { command } => match command {
+            DocsCommand::IndexMarkdown {
+                path,
+                max_document_bytes,
+                max_sections,
+            } => {
+                if max_document_bytes == 0 {
+                    bail!("max_document_bytes must be greater than zero");
+                }
+
+                let read_limit = max_document_bytes.saturating_add(1) as u64;
+                let mut markdown = String::new();
+                std::io::stdin()
+                    .take(read_limit)
+                    .read_to_string(&mut markdown)?;
+
+                let index = index_markdown(
+                    &path,
+                    &markdown,
+                    max_document_bytes,
+                    max_sections,
+                )?;
+                println!("Document: {}", index.path);
+                println!("Bytes: {}", index.byte_length);
+                println!("Sections: {}", index.sections.len());
+                println!("Truncated: {}", index.truncated);
+                for section in &index.sections {
+                    let level = section
+                        .heading_level
+                        .map_or_else(|| "preamble".to_owned(), |value| format!("h{value}"));
+                    println!(
+                        "  {} [{}] lines {}-{}: {}",
+                        section.id,
+                        level,
+                        section.line_start,
+                        section.line_end,
+                        section.title
+                    );
                 }
             }
         },
