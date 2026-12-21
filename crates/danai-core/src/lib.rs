@@ -376,8 +376,8 @@ mod tests {
                 "operator".to_owned(),
                 1,
                 Some(
-                    "bad
-trace".to_owned()
+                    "bad\ntrace"
+                        .to_owned()
                 )
             )
             .unwrap_err(),
