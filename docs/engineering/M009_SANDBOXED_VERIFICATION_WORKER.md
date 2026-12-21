@@ -26,7 +26,7 @@ The worker refuses to run when bubblewrap, prlimit, or the configured toolchain 
 
 ## Configuration
 
-Configure absolute paths for bubblewrap, prlimit, and a trusted Rust toolchain directory containing bin/cargo, bin/rustc, and bin/rustfmt. Optional registry and git caches are mounted read-only for offline dependency resolution. The defaults are intentionally placeholders and must be set by the host application before constructing a worker.
+Configure absolute paths for bubblewrap, prlimit, and a trusted Rust toolchain directory containing bin/cargo, bin/rustc, bin/rustfmt, bin/rustdoc, bin/cargo-fmt, and bin/cargo-clippy. Optional registry and git caches are mounted read-only for offline dependency resolution. The defaults are intentionally placeholders and must be set by the host application before constructing a worker.
 
 ## Safety boundaries
 
