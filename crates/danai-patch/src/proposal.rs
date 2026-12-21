@@ -630,6 +630,10 @@ mod tests {
             1
         );
         let contents = fs::read_to_string(&path).expect("read audit log");
+        let record: serde_json::Value =
+            serde_json::from_str(contents.trim()).expect("parse audit record");
+        assert_eq!(record["event"]["kind"], "patch_reviewed");
+        assert_eq!(record["event"]["outcome"], "failed");
         assert!(!contents.contains("private caller context"));
         assert!(!contents.contains("Add a helper"));
 
