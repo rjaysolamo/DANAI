@@ -1,0 +1,470 @@
+//! Explicit authorization checks for future DANAI workers.
+//!
+//! This crate makes policy decisions only. It does not execute tools, access
+//! files, canonicalize symlinks, or provide operating-system isolation.
+
+use danai_planner::{PlanStep, RiskLevel, VerificationCheck};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::error::Error;
+use std::fmt::{Display, Formatter};
+use std::path::{Component, Path};
+
+pub const DEFAULT_MAX_PATCH_BYTES: usize = 256 * 1024;
+pub const DEFAULT_MAX_ACTIONS_PER_STEP: usize = 16;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Policy {
+    pub allow_repository_reads: bool,
+    pub allow_patch_proposals: bool,
+    pub allow_patch_application: bool,
+    pub allow_verification: bool,
+    pub require_high_risk_approval: bool,
+    pub max_patch_bytes: usize,
+    pub max_actions_per_step: usize,
+    /// Additional repository-relative path prefixes that are always denied.
+    pub denied_paths: Vec<String>,
+}
+
+impl Default for Policy {
+    fn default() -> Self {
+        Self {
+            allow_repository_reads: true,
+            allow_patch_proposals: true,
+            allow_patch_application: false,
+            allow_verification: true,
+            require_high_risk_approval: true,
+            max_patch_bytes: DEFAULT_MAX_PATCH_BYTES,
+            max_actions_per_step: DEFAULT_MAX_ACTIONS_PER_STEP,
+            denied_paths: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActionKind {
+    ReadFile,
+    ProposePatch,
+    ApplyPatch,
+    RunVerification,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuthorizationRequest {
+    pub action: ActionKind,
+    pub target_path: Option<String>,
+    pub patch_bytes: usize,
+    pub high_risk_approved: bool,
+    pub verification: Option<VerificationCheck>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuthorizationDecision {
+    pub step_id: String,
+    pub action: ActionKind,
+    pub target_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PolicyErrorKind {
+    InvalidPolicy,
+    InvalidPath,
+    DeniedPath,
+    MissingPathScope,
+    ActionDisabled,
+    ApprovalRequired,
+    PatchTooLarge,
+    ActionLimitReached,
+    VerificationNotDeclared,
+    InvalidRequest,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PolicyError {
+    pub kind: PolicyErrorKind,
+    message: String,
+}
+
+impl PolicyError {
+    fn new(kind: PolicyErrorKind, message: impl Into<String>) -> Self {
+        Self { kind, message: message.into() }
+    }
+}
+
+impl Display for PolicyError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{:?}: {}", self.kind, self.message)
+    }
+}
+
+impl Error for PolicyError {}
+
+/// Stateful per-plan authorization budget. Instantiate a new session for each
+/// plan execution; persist its policy and counters in a future audit store.
+pub struct PolicySession {
+    policy: Policy,
+    actions_by_step: BTreeMap<String, usize>,
+}
+
+impl PolicySession {
+    pub fn new(policy: Policy) -> Result<Self, PolicyError> {
+        if policy.max_patch_bytes == 0 || policy.max_actions_per_step == 0 {
+            return Err(PolicyError::new(
+                PolicyErrorKind::InvalidPolicy,
+                "patch and action limits must be greater than zero",
+            ));
+        }
+        for denied_path in &policy.denied_paths {
+            normalize_repository_path(denied_path)?;
+        }
+
+        Ok(Self { policy, actions_by_step: BTreeMap::new() })
+    }
+
+    /// Authorizes one proposed action and consumes one per-step action slot.
+    ///
+    /// Callers must still enforce the decision in a separate isolated worker.
+    pub fn authorize(
+        &mut self,
+        step: &PlanStep,
+        request: &AuthorizationRequest,
+    ) -> Result<AuthorizationDecision, PolicyError> {
+        let used = self.actions_by_step.get(&step.id).copied().unwrap_or_default();
+        if used >= self.policy.max_actions_per_step {
+            return Err(PolicyError::new(
+                PolicyErrorKind::ActionLimitReached,
+                "step action budget has been exhausted",
+            ));
+        }
+
+        if self.policy.require_high_risk_approval
+            && step.risk == RiskLevel::High
+            && !request.high_risk_approved
+        {
+            return Err(PolicyError::new(
+                PolicyErrorKind::ApprovalRequired,
+                "high-risk step requires explicit approval",
+            ));
+        }
+
+        let target_path = match request.action {
+            ActionKind::ReadFile | ActionKind::ProposePatch | ActionKind::ApplyPatch => {
+                let target = request.target_path.as_deref().ok_or_else(|| {
+                    PolicyError::new(
+                        PolicyErrorKind::InvalidRequest,
+                        "file actions require a target path",
+                    )
+                })?;
+                let normalized = normalize_repository_path(target)?;
+                self.ensure_not_denied(&normalized)?;
+                self.ensure_in_scope(step, &normalized)?;
+                Some(normalized)
+            }
+            ActionKind::RunVerification => {
+                if request.target_path.is_some() || request.patch_bytes != 0 {
+                    return Err(PolicyError::new(
+                        PolicyErrorKind::InvalidRequest,
+                        "verification requests cannot include a path or patch payload",
+                    ));
+                }
+                let check = request.verification.ok_or_else(|| {
+                    PolicyError::new(
+                        PolicyErrorKind::InvalidRequest,
+                        "verification requests require a typed check",
+                    )
+                })?;
+                if !step.verification.contains(&check) {
+                    return Err(PolicyError::new(
+                        PolicyErrorKind::VerificationNotDeclared,
+                        "verification check is not declared by the plan step",
+                    ));
+                }
+                None
+            }
+        };
+
+        match request.action {
+            ActionKind::ReadFile if !self.policy.allow_repository_reads => {
+                return Err(PolicyError::new(
+                    PolicyErrorKind::ActionDisabled,
+                    "repository reads are disabled by policy",
+                ));
+            }
+            ActionKind::ProposePatch if !self.policy.allow_patch_proposals => {
+                return Err(PolicyError::new(
+                    PolicyErrorKind::ActionDisabled,
+                    "patch proposals are disabled by policy",
+                ));
+            }
+            ActionKind::ApplyPatch if !self.policy.allow_patch_application => {
+                return Err(PolicyError::new(
+                    PolicyErrorKind::ActionDisabled,
+                    "patch application is disabled by policy",
+                ));
+            }
+            ActionKind::RunVerification if !self.policy.allow_verification => {
+                return Err(PolicyError::new(
+                    PolicyErrorKind::ActionDisabled,
+                    "verification is disabled by policy",
+                ));
+            }
+            _ => {}
+        }
+
+        if matches!(request.action, ActionKind::ProposePatch | ActionKind::ApplyPatch) {
+            if request.patch_bytes == 0 || request.patch_bytes > self.policy.max_patch_bytes {
+                return Err(PolicyError::new(
+                    PolicyErrorKind::PatchTooLarge,
+                    "patch size is empty or exceeds the configured limit",
+                ));
+            }
+        } else if request.patch_bytes != 0 {
+            return Err(PolicyError::new(
+                PolicyErrorKind::InvalidRequest,
+                "non-patch actions cannot include patch bytes",
+            ));
+        }
+
+        *self.actions_by_step.entry(step.id.clone()).or_default() += 1;
+        Ok(AuthorizationDecision {
+            step_id: step.id.clone(),
+            action: request.action,
+            target_path,
+        })
+    }
+
+    pub fn actions_used(&self, step_id: &str) -> usize {
+        self.actions_by_step.get(step_id).copied().unwrap_or_default()
+    }
+
+    fn ensure_not_denied(&self, target: &str) -> Result<(), PolicyError> {
+        if is_intrinsically_denied(target)
+            || self.policy.denied_paths.iter().any(|denied| {
+                normalize_repository_path(denied)
+                    .is_ok_and(|prefix| path_matches(&prefix, target, true))
+            })
+        {
+            return Err(PolicyError::new(
+                PolicyErrorKind::DeniedPath,
+                "target path is denied by policy",
+            ));
+        }
+        Ok(())
+    }
+
+    fn ensure_in_scope(&self, step: &PlanStep, target: &str) -> Result<(), PolicyError> {
+        if step.path_scopes.iter().any(|scope| {
+            normalize_repository_path(&scope.path).is_ok_and(|prefix| {
+                path_matches(&prefix, target, scope.include_descendants)
+            })
+        }) {
+            return Ok(());
+        }
+
+        Err(PolicyError::new(
+            PolicyErrorKind::MissingPathScope,
+            "target path is outside the step's declared path scopes",
+        ))
+    }
+}
+
+fn normalize_repository_path(value: &str) -> Result<String, PolicyError> {
+    let path = Path::new(value);
+    if value.trim().is_empty()
+        || value.contains('\\')
+        || value.contains(':')
+        || value.contains('\0')
+        || path.is_absolute()
+    {
+        return Err(PolicyError::new(
+            PolicyErrorKind::InvalidPath,
+            "path must be a non-empty repository-relative path",
+        ));
+    }
+
+    let mut parts = Vec::new();
+    for component in path.components() {
+        match component {
+            Component::Normal(part) => parts.push(part.to_string_lossy().into_owned()),
+            _ => {
+                return Err(PolicyError::new(
+                    PolicyErrorKind::InvalidPath,
+                    "path cannot contain current, parent, root, or prefix components",
+                ));
+            }
+        }
+    }
+    if parts.is_empty() {
+        return Err(PolicyError::new(
+            PolicyErrorKind::InvalidPath,
+            "repository root is not a valid file target",
+        ));
+    }
+    Ok(parts.join("/"))
+}
+
+fn path_matches(scope: &str, target: &str, descendants: bool) -> bool {
+    if scope == target {
+        return true;
+    }
+    descendants && target.strip_prefix(scope).is_some_and(|suffix| suffix.starts_with('/'))
+}
+
+fn is_intrinsically_denied(path: &str) -> bool {
+    path.split('/').any(|component| {
+        let component = component.to_ascii_lowercase();
+        component == ".git"
+            || component == ".danai"
+            || component == "target"
+            || component == ".env"
+            || component.starts_with(".env.")
+            || component == "id_rsa"
+            || component == "id_ed25519"
+            || component.ends_with(".pem")
+            || component.ends_with(".key")
+            || component.contains("credential")
+            || component.contains("secret")
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use danai_planner::{PathScope, PlanStep};
+
+    fn step(risk: RiskLevel) -> PlanStep {
+        PlanStep {
+            id: "edit-core".to_owned(),
+            title: "Edit core".to_owned(),
+            description: "Make a scoped change.".to_owned(),
+            dependencies: Vec::new(),
+            path_scopes: vec![PathScope {
+                path: "crates/danai-core".to_owned(),
+                include_descendants: true,
+            }],
+            verification: vec![VerificationCheck::CargoFmt, VerificationCheck::CargoTest],
+            risk,
+        }
+    }
+
+    fn request(action: ActionKind, path: Option<&str>) -> AuthorizationRequest {
+        AuthorizationRequest {
+            action,
+            target_path: path.map(str::to_owned),
+            patch_bytes: if matches!(action, ActionKind::ProposePatch | ActionKind::ApplyPatch) {
+                128
+            } else {
+                0
+            },
+            high_risk_approved: false,
+            verification: None,
+        }
+    }
+
+    #[test]
+    fn allows_scoped_read_and_patch_proposal_but_not_application_by_default() {
+        let mut session = PolicySession::new(Policy::default()).expect("valid policy");
+        let read = request(ActionKind::ReadFile, Some("crates/danai-core/src/lib.rs"));
+        assert_eq!(session.authorize(&step(RiskLevel::Low), &read).expect("read").target_path.as_deref(), Some("crates/danai-core/src/lib.rs"));
+
+        let proposal = request(ActionKind::ProposePatch, Some("crates/danai-core/src/lib.rs"));
+        assert!(session.authorize(&step(RiskLevel::Low), &proposal).is_ok());
+
+        let apply = request(ActionKind::ApplyPatch, Some("crates/danai-core/src/lib.rs"));
+        assert_eq!(
+            session.authorize(&step(RiskLevel::Low), &apply).expect_err("apply disabled").kind,
+            PolicyErrorKind::ActionDisabled
+        );
+    }
+
+    #[test]
+    fn rejects_paths_outside_scope_and_prefix_confusion() {
+        let mut session = PolicySession::new(Policy::default()).expect("valid policy");
+        for path in ["crates/danai-core2/src/lib.rs", "../danai-core/src/lib.rs", "/etc/passwd"] {
+            let req = request(ActionKind::ReadFile, Some(path));
+            assert!(session.authorize(&step(RiskLevel::Low), &req).is_err());
+        }
+    }
+
+    #[test]
+    fn denies_secrets_and_repository_metadata() {
+        let mut session = PolicySession::new(Policy::default()).expect("valid policy");
+        for path in [
+            "crates/danai-core/.env",
+            "crates/danai-core/.env.production",
+            "crates/danai-core/private.pem",
+            "crates/danai-core/.git/config",
+            "crates/danai-core/api_secret.rs",
+        ] {
+            let req = request(ActionKind::ReadFile, Some(path));
+            assert_eq!(
+                session.authorize(&step(RiskLevel::Low), &req).expect_err("denied path").kind,
+                PolicyErrorKind::DeniedPath
+            );
+        }
+    }
+
+    #[test]
+    fn requires_approval_for_high_risk_actions() {
+        let mut session = PolicySession::new(Policy::default()).expect("valid policy");
+        let req = request(ActionKind::ProposePatch, Some("crates/danai-core/src/lib.rs"));
+        assert_eq!(
+            session.authorize(&step(RiskLevel::High), &req).expect_err("approval required").kind,
+            PolicyErrorKind::ApprovalRequired
+        );
+
+        let approved = AuthorizationRequest { high_risk_approved: true, ..req };
+        assert!(session.authorize(&step(RiskLevel::High), &approved).is_ok());
+    }
+
+    #[test]
+    fn enforces_patch_size_and_per_step_action_budget() {
+        let policy = Policy { max_patch_bytes: 64, max_actions_per_step: 1, ..Policy::default() };
+        let mut session = PolicySession::new(policy).expect("valid policy");
+        let oversized = request(ActionKind::ProposePatch, Some("crates/danai-core/src/lib.rs"));
+        assert_eq!(
+            session.authorize(&step(RiskLevel::Low), &oversized).expect_err("patch too large").kind,
+            PolicyErrorKind::PatchTooLarge
+        );
+        assert_eq!(session.actions_used("edit-core"), 0);
+
+        let read = request(ActionKind::ReadFile, Some("crates/danai-core/src/lib.rs"));
+        session.authorize(&step(RiskLevel::Low), &read).expect("first action");
+        assert_eq!(
+            session.authorize(&step(RiskLevel::Low), &read).expect_err("budget exhausted").kind,
+            PolicyErrorKind::ActionLimitReached
+        );
+    }
+
+    #[test]
+    fn verification_must_be_declared_and_typed() {
+        let mut session = PolicySession::new(Policy::default()).expect("valid policy");
+        let req = AuthorizationRequest {
+            action: ActionKind::RunVerification,
+            target_path: None,
+            patch_bytes: 0,
+            high_risk_approved: false,
+            verification: Some(VerificationCheck::CargoClippy),
+        };
+        assert_eq!(
+            session.authorize(&step(RiskLevel::Low), &req).expect_err("not declared").kind,
+            PolicyErrorKind::VerificationNotDeclared
+        );
+        let allowed = AuthorizationRequest {
+            verification: Some(VerificationCheck::CargoTest),
+            ..req
+        };
+        assert!(session.authorize(&step(RiskLevel::Low), &allowed).is_ok());
+    }
+
+    #[test]
+    fn rejects_invalid_policy_and_denied_path_configuration() {
+        let invalid = Policy { max_actions_per_step: 0, ..Policy::default() };
+        assert_eq!(PolicySession::new(invalid).expect_err("invalid").kind, PolicyErrorKind::InvalidPolicy);
+
+        let invalid = Policy { denied_paths: vec!["../outside".to_owned()], ..Policy::default() };
+        assert_eq!(PolicySession::new(invalid).expect_err("invalid path").kind, PolicyErrorKind::InvalidPath);
+    }
+}
