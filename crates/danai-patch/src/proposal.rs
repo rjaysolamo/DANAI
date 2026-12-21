@@ -368,7 +368,12 @@ mod tests {
         let mut policy = PolicySession::new(Policy::default()).expect("policy");
         let error = propose_patch(
             &client,
-            proposal_request(&step(RiskLevel::High), "Change critical code", "source", false),
+            proposal_request(
+                &step(RiskLevel::High),
+                "Change critical code",
+                "source",
+                false,
+            ),
             &mut policy,
         )
         .expect_err("approval required");
