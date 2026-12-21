@@ -81,6 +81,8 @@ pub fn index_markdown(
     }
 
     let mut headings = Vec::new();
+    let mut truncated = false;
+    let heading_limit = max_sections.saturating_add(1);
     let mut active_heading: Option<(usize, u8, String)> = None;
 
     for (event, range) in Parser::new_ext(markdown, Options::empty()).into_offset_iter() {
@@ -95,6 +97,10 @@ pub fn index_markdown(
             }
             Event::End(TagEnd::Heading(_)) => {
                 if let Some((start, level, title)) = active_heading.take() {
+                    if headings.len() == heading_limit {
+                        truncated = true;
+                        break;
+                    }
                     headings.push(HeadingMarker {
                         start,
                         level,
@@ -144,7 +150,7 @@ pub fn index_markdown(
         }
     }
 
-    let truncated = ranges.len() > max_sections;
+    truncated |= ranges.len() > max_sections;
     let sections = ranges
         .into_iter()
         .take(max_sections)
@@ -152,14 +158,18 @@ pub fn index_markdown(
         .map(|(index, section)| {
             let content = markdown[section.start..section.end].to_owned();
             let line_start = line_number(markdown, section.start);
-            let line_count = content.lines().count();
+            let line_end = if section.end > section.start {
+                line_number(markdown, section.end - 1)
+            } else {
+                line_start
+            };
 
             DocumentSection {
                 id: format!("{path_text}#section-{}", index + 1),
                 title: section.title,
                 heading_level: section.heading_level,
                 line_start,
-                line_end: line_start + line_count.saturating_sub(1),
+                line_end,
                 byte_start: section.start,
                 byte_end: section.end,
                 content,
