@@ -3,6 +3,8 @@
 //! This crate makes policy decisions only. It does not execute tools, access
 //! files, canonicalize symlinks, or provide operating-system isolation.
 
+#![forbid(unsafe_code)]
+
 use danai_planner::{PlanStep, RiskLevel, VerificationCheck};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
