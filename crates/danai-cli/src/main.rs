@@ -666,6 +666,26 @@ fn main() -> Result<()> {
                     .ok_or_else(|| {
                         anyhow::anyhow!("step ID is not present in the validated plan")
                     })?;
+                if !step.dependencies.is_empty() {
+                    bail!(
+                        "task-scoped verification does not execute plan dependencies; run dependency steps separately before selecting a dependency-free step"
+                    );
+                }
+
+                let approval_binding = if step.risk == RiskLevel::High {
+                    if correlation_id.is_some() {
+                        bail!(
+                            "--correlation-id is reserved for the plan-and-step approval binding on high-risk verification"
+                        );
+                    }
+                    Some(verification_approval_binding(
+                        plan_input.as_bytes(),
+                        &step.id,
+                    ))
+                } else {
+                    None
+                };
+                let task_correlation_id = approval_binding.clone().or(correlation_id);
 
                 if step.risk == RiskLevel::High {
                     match (task.status, approve_high_risk) {
@@ -674,29 +694,51 @@ fn main() -> Result<()> {
                                 task_id,
                                 TaskEvent::RequireApproval,
                                 actor,
-                                correlation_id,
+                                task_correlation_id.clone(),
                             )?;
                             println!("{}", serde_json::to_string_pretty(&serde_json::json!({
                                 "task": awaiting_approval,
                                 "verification_started": false,
                                 "approval_required": true,
+                                "approval_binding": approval_binding,
                             }))?);
                             return Ok(());
                         }
                         (TaskStatus::AwaitingApproval, false) => {
+                            let latest = store.latest_transition(task_id)?;
+                            if !latest.as_ref().is_some_and(|event| {
+                                event.event == TaskEvent::RequireApproval
+                                    && event.correlation_id.as_deref()
+                                        == approval_binding.as_deref()
+                            }) {
+                                bail!(
+                                    "task is awaiting approval for a different plan or step; this request cannot reuse that approval"
+                                );
+                            }
                             println!("{}", serde_json::to_string_pretty(&serde_json::json!({
                                 "task": task,
                                 "verification_started": false,
                                 "approval_required": true,
+                                "approval_binding": approval_binding,
                             }))?);
                             return Ok(());
                         }
                         (TaskStatus::AwaitingApproval, true) => {
+                            let latest = store.latest_transition(task_id)?;
+                            if !latest.as_ref().is_some_and(|event| {
+                                event.event == TaskEvent::RequireApproval
+                                    && event.correlation_id.as_deref()
+                                        == approval_binding.as_deref()
+                            }) {
+                                bail!(
+                                    "task is awaiting approval for a different plan or step; this request cannot reuse that approval"
+                                );
+                            }
                             store.transition(
                                 task_id,
                                 TaskEvent::Approve,
                                 actor.clone(),
-                                correlation_id.clone(),
+                                task_correlation_id.clone(),
                             )?;
                         }
                         (TaskStatus::Running, true) => {
@@ -716,7 +758,7 @@ fn main() -> Result<()> {
                     TaskEvent::Succeed,
                     actor.clone(),
                     0,
-                    correlation_id.clone(),
+                    task_correlation_id.clone(),
                 )?;
 
                 let mut policy = PolicySession::new(Policy::default())?;
@@ -761,7 +803,7 @@ fn main() -> Result<()> {
                                 task_id,
                                 TaskEvent::Fail,
                                 actor.clone(),
-                                correlation_id.clone(),
+                                task_correlation_id.clone(),
                             ) {
                                 bail!(
                                     "verification failed: {error}; task failure could not be recorded: {transition_error}"
@@ -791,7 +833,7 @@ fn main() -> Result<()> {
                         TaskEvent::Fail
                     },
                     actor,
-                    correlation_id,
+                    task_correlation_id,
                 )?;
                 println!("{}", serde_json::to_string_pretty(&serde_json::json!({
                     "task": completed_task,
