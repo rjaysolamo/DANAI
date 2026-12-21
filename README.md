@@ -137,6 +137,25 @@ The command validates token limits, bounds goal input, records typed audit metad
 
 See [M019 OpenAI plan proposal CLI](docs/engineering/M019_OPENAI_PLAN_PROPOSAL_CLI.md).
 
+### Policy-gated plan verification
+
+Run only the typed Cargo checks declared by a validated plan step:
+
+```bash
+cargo run --locked -p danai -- plan verify \
+  --plan .danai/plan.json \
+  --step verify-core \
+  --repository . \
+  --audit-log .danai/verification-audit.jsonl \
+  --toolchain-root /opt/rust-toolchain \
+  --cargo-registry "$HOME/.cargo/registry" \
+  --cargo-git "$HOME/.cargo/git"
+```
+
+Verification runs inside the Linux bubblewrap worker with the repository mounted read-only, networking disabled, a cleared environment, offline Cargo caches, bounded resources, and a timeout. High-risk steps require `--approve-high-risk`. The command cannot run arbitrary shell commands or modify the repository.
+
+See [M021 Policy-gated plan verification](docs/engineering/M021_POLICY_GATED_PLAN_VERIFICATION.md).
+
 ### Task lifecycle and audit contracts
 
 The `danai-core` crate validates task state transitions, including explicit approval checkpoints and terminal-state rules. It can create bounded audit metadata for valid transitions without recording prompts, source contents, tool arguments, provider output, or credentials.

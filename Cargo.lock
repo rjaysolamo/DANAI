@@ -325,6 +325,7 @@ dependencies = [
  "danai-provider-openai",
  "danai-repository",
  "danai-runtime",
+ "danai-worker",
  "libc",
  "serde_json",
 ]

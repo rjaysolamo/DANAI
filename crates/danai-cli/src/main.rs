@@ -13,14 +13,16 @@ use danai_patch::{
     PatchProposalRequest, proposal::MAX_PATCH_OUTPUT_TOKENS, propose_patch_from_repository_audited,
 };
 use danai_planner::EngineeringPlan;
-use danai_policy::{Policy, PolicySession};
+use danai_policy::{ActionKind, AuthorizationRequest, Policy, PolicySession};
 use danai_provider_openai::{http::OpenAiHttpTransport, responses::OpenAiResponsesProvider};
 use danai_repository::{RepositoryScanner, ScanOptions};
 use danai_runtime::{AgentRuntime, DEFAULT_MAX_OUTPUT_TOKENS, RuntimeLimits};
+use danai_worker::{SandboxConfig, VerificationWorker};
 use std::fs::{self, OpenOptions};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 #[derive(Debug, Parser)]
 #[command(name = "danai", version, about = "Autonomous AI engineering agent")]
@@ -136,6 +138,45 @@ enum PlanCommand {
         /// Maximum goal bytes read from standard input.
         #[arg(long, default_value_t = danai_runtime::DEFAULT_MAX_GOAL_BYTES)]
         max_goal_bytes: usize,
+    },
+    /// Run only the typed verification checks declared by a validated plan step.
+    Verify {
+        /// Validated engineering plan JSON file.
+        #[arg(long)]
+        plan: PathBuf,
+        /// Step ID within the validated plan to verify.
+        #[arg(long)]
+        step: String,
+        /// Local repository root to mount read-only in the sandbox.
+        #[arg(long)]
+        repository: PathBuf,
+        /// Explicitly approve verification for a high-risk plan step.
+        #[arg(long)]
+        approve_high_risk: bool,
+        /// Audit log path. The parent directory must already exist.
+        #[arg(long)]
+        audit_log: PathBuf,
+        /// Absolute path to bubblewrap.
+        #[arg(long, default_value = "/usr/bin/bwrap")]
+        bubblewrap_path: PathBuf,
+        /// Absolute path to prlimit.
+        #[arg(long, default_value = "/usr/bin/prlimit")]
+        prlimit_path: PathBuf,
+        /// Rust toolchain root containing cargo, rustc, rustfmt, rustdoc, cargo-fmt, and cargo-clippy.
+        #[arg(long, default_value = "/opt/rust-toolchain")]
+        toolchain_root: PathBuf,
+        /// Optional read-only Cargo registry cache directory for offline verification.
+        #[arg(long)]
+        cargo_registry: Option<PathBuf>,
+        /// Optional read-only Cargo git cache directory for offline verification.
+        #[arg(long)]
+        cargo_git: Option<PathBuf>,
+        /// Maximum execution time in seconds.
+        #[arg(long, default_value_t = 600)]
+        timeout_seconds: u64,
+        /// Maximum captured bytes per output stream.
+        #[arg(long, default_value_t = 256 * 1024)]
+        max_output_bytes: usize,
     },
 }
 
@@ -502,6 +543,87 @@ fn main() -> Result<()> {
                         "plan": proposal.plan,
                     }))?
                 );
+            }
+            PlanCommand::Verify {
+                plan: plan_path,
+                step: step_id,
+                repository,
+                approve_high_risk,
+                audit_log,
+                bubblewrap_path,
+                prlimit_path,
+                toolchain_root,
+                cargo_registry,
+                cargo_git,
+                timeout_seconds,
+                max_output_bytes,
+            } => {
+                let plan_input = read_bounded_file(&plan_path, MAX_PLAN_FILE_BYTES)?;
+                let plan: EngineeringPlan = serde_json::from_str(&plan_input)?;
+                plan.validate()?;
+                let step = plan
+                    .steps
+                    .iter()
+                    .find(|candidate| candidate.id == step_id)
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("step ID is not present in the validated plan")
+                    })?;
+
+                let worker = VerificationWorker::new(SandboxConfig {
+                    bubblewrap_path,
+                    prlimit_path,
+                    toolchain_root,
+                    cargo_registry,
+                    cargo_git,
+                    timeout: Duration::from_secs(timeout_seconds),
+                    max_output_bytes,
+                })?;
+                let mut policy = PolicySession::new(Policy::default())?;
+                let audit = AuditLog::open(&audit_log)?;
+                let mut all_success = true;
+                let mut results = Vec::with_capacity(step.verification.len());
+
+                for check in &step.verification {
+                    let authorization = policy.authorize(
+                        step,
+                        &AuthorizationRequest {
+                            action: ActionKind::RunVerification,
+                            target_path: None,
+                            patch_bytes: 0,
+                            high_risk_approved: approve_high_risk,
+                            patch_application_approved: false,
+                            verification: Some(*check),
+                        },
+                    )?;
+                    let result =
+                        worker.run_verification_audited(&repository, authorization, &audit)?;
+                    all_success &= result.success;
+                    results.push(serde_json::json!({
+                        "check": result.check,
+                        "success": result.success,
+                        "exit_code": result.exit_code,
+                        "timed_out": result.timed_out,
+                        "elapsed_ms": result.elapsed.as_millis(),
+                        "stdout": result.stdout,
+                        "stderr": result.stderr,
+                        "output_truncated": result.output_truncated,
+                    }));
+                }
+
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "step_id": &step.id,
+                        "repository": repository.display().to_string(),
+                        "sandboxed": true,
+                        "network_enabled": false,
+                        "repository_writable": false,
+                        "results": results,
+                    }))?
+                );
+                if !all_success {
+                    bail!("one or more policy-authorized verification checks failed");
+                }
             }
         },
         Command::Patch { command } => match command {
