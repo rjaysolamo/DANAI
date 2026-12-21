@@ -483,7 +483,7 @@ mod tests {
 
     #[test]
     fn requires_policy_authorization_for_a_typed_verification() {
-        use danai_planner::{PlanStep, RiskLevel};
+        use danai_planner::{PathScope, PlanStep, RiskLevel};
         use danai_policy::{AuthorizationRequest, Policy, PolicySession};
 
         let step = PlanStep {
@@ -491,7 +491,10 @@ mod tests {
             title: "Run verification".to_owned(),
             description: "Run tests.".to_owned(),
             dependencies: Vec::new(),
-            path_scopes: Vec::new(),
+            path_scopes: vec![PathScope {
+                path: "src".to_owned(),
+                include_descendants: true,
+            }],
             verification: vec![VerificationCheck::CargoTest],
             risk: RiskLevel::Low,
         };
