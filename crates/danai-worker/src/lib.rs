@@ -283,13 +283,19 @@ fn build_command_spec(
     if Path::new("/lib64").exists() {
         bwrap.extend([arg("--ro-bind"), arg("/lib64"), arg("/lib64")]);
     }
+    bwrap.extend([arg("--dir"), arg("/etc")]);
     if Path::new("/etc/ld.so.cache").is_file() {
         bwrap.extend([
-            arg("--dir"),
-            arg("/etc"),
             arg("--ro-bind"),
             arg("/etc/ld.so.cache"),
             arg("/etc/ld.so.cache"),
+        ]);
+    }
+    if Path::new("/etc/alternatives").is_dir() {
+        bwrap.extend([
+            arg("--ro-bind"),
+            arg("/etc/alternatives"),
+            arg("/etc/alternatives"),
         ]);
     }
 
