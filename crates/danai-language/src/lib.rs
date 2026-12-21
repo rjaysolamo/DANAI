@@ -353,6 +353,11 @@ pub mod api {
                 .count(),
             2
         );
+        assert!(analysis.symbols.iter().any(|symbol| {
+            symbol.name == "load"
+                && symbol.kind == SymbolKind::Method
+                && symbol.visibility == SymbolVisibility::Public
+        }));
     }
 
     #[test]
