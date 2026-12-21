@@ -127,10 +127,18 @@ impl AgentRuntime {
             .model_client
             .complete(&request)
             .map_err(RuntimeError::Model)?;
-        if response.finish_reason == FinishReason::Length {
-            return Err(RuntimeError::InvalidJson(
-                "model output was truncated by the provider".to_owned(),
-            ));
+        match response.finish_reason {
+            FinishReason::Length => {
+                return Err(RuntimeError::InvalidJson(
+                    "model output was truncated by the provider".to_owned(),
+                ));
+            }
+            FinishReason::ToolCall => {
+                return Err(RuntimeError::InvalidJson(
+                    "tool calls are not enabled in the planning runtime".to_owned(),
+                ));
+            }
+            FinishReason::Stop | FinishReason::Unknown => {}
         }
 
         let plan: EngineeringPlan = serde_json::from_str(&response.output)
@@ -278,6 +286,15 @@ mod tests {
         let error = runtime("{}".to_owned(), FinishReason::Length)
             .propose_plan("Add a feature")
             .expect_err("truncated output");
+        assert!(matches!(error, RuntimeError::InvalidJson(_)));
+    }
+
+    #[test]
+    fn rejects_tool_call_finish_reason_without_tool_support() {
+        let output = serde_json::to_string(&valid_plan()).expect("serialize plan");
+        let error = runtime(output, FinishReason::ToolCall)
+            .propose_plan("Add a feature")
+            .expect_err("tool call is not enabled");
         assert!(matches!(error, RuntimeError::InvalidJson(_)));
     }
 
