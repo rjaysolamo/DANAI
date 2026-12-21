@@ -12,6 +12,10 @@ use std::path::{Component, Path};
 
 pub const DEFAULT_MAX_PATCH_BYTES: usize = 256 * 1024;
 pub const DEFAULT_MAX_ACTIONS_PER_STEP: usize = 16;
+pub const HARD_MAX_PATCH_BYTES: usize = 1024 * 1024;
+pub const HARD_MAX_ACTIONS_PER_STEP: usize = 256;
+pub const MAX_DENIED_PATHS: usize = 256;
+pub const MAX_REPOSITORY_PATH_BYTES: usize = 4096;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -112,10 +116,15 @@ pub struct PolicySession {
 
 impl PolicySession {
     pub fn new(policy: Policy) -> Result<Self, PolicyError> {
-        if policy.max_patch_bytes == 0 || policy.max_actions_per_step == 0 {
+        if policy.max_patch_bytes == 0
+            || policy.max_patch_bytes > HARD_MAX_PATCH_BYTES
+            || policy.max_actions_per_step == 0
+            || policy.max_actions_per_step > HARD_MAX_ACTIONS_PER_STEP
+            || policy.denied_paths.len() > MAX_DENIED_PATHS
+        {
             return Err(PolicyError::new(
                 PolicyErrorKind::InvalidPolicy,
-                "patch and action limits must be greater than zero",
+                "patch, action, or denied-path limits are outside the supported range",
             ));
         }
         for denied_path in &policy.denied_paths {
@@ -282,6 +291,8 @@ impl PolicySession {
 fn normalize_repository_path(value: &str) -> Result<String, PolicyError> {
     let path = Path::new(value);
     if value.trim().is_empty()
+        || value.len() > MAX_REPOSITORY_PATH_BYTES
+        || value.chars().any(|character| matches!(character, '*' | '?' | '[' | ']'))
         || value.contains('\\')
         || value.contains(':')
         || value.contains('\0')
@@ -493,5 +504,8 @@ mod tests {
 
         let invalid = Policy { denied_paths: vec!["../outside".to_owned()], ..Policy::default() };
         assert_eq!(PolicySession::new(invalid).expect_err("invalid path").kind, PolicyErrorKind::InvalidPath);
+
+        let invalid = Policy { max_patch_bytes: HARD_MAX_PATCH_BYTES + 1, ..Policy::default() };
+        assert_eq!(PolicySession::new(invalid).expect_err("unbounded patch limit").kind, PolicyErrorKind::InvalidPolicy);
     }
 }
