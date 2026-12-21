@@ -330,6 +330,7 @@ dependencies = [
  "danai-worker",
  "libc",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]
