@@ -6,14 +6,14 @@ use danai_application::Application;
 use danai_audit::AuditLog;
 use danai_config::DanaiConfig;
 use danai_context::{ContextOptions, build_repository_context};
-use danai_core::{TaskEvent, TaskId};
+use danai_core::{TaskAuditEvent, TaskEvent, TaskId, TaskStatus};
 use danai_docs::{DEFAULT_MAX_DOCUMENT_BYTES, DEFAULT_MAX_SECTIONS, index_markdown};
 use danai_language::{DEFAULT_MAX_SOURCE_BYTES, analyze_rust_source};
 use danai_model::{ModelCapabilities, ModelClient, ModelDescriptor};
 use danai_patch::{
     PatchProposalRequest, proposal::MAX_PATCH_OUTPUT_TOKENS, propose_patch_from_repository_audited,
 };
-use danai_planner::EngineeringPlan;
+use danai_planner::{EngineeringPlan, RiskLevel};
 use danai_policy::{ActionKind, AuthorizationRequest, Policy, PolicySession};
 use danai_provider_openai::{http::OpenAiHttpTransport, responses::OpenAiResponsesProvider};
 use danai_repository::{RepositoryScanner, ScanOptions};
@@ -262,6 +262,57 @@ enum TaskCommand {
         /// Optional bounded correlation identifier.
         #[arg(long)]
         correlation_id: Option<String>,
+    },
+    /// Run the plan-declared verification checks for a running task.
+    RunVerification {
+        /// Path to the persistent task ledger.
+        #[arg(long)]
+        store: PathBuf,
+        /// Task UUID. The task must be running.
+        #[arg(long)]
+        task_id: String,
+        /// Validated engineering plan JSON file.
+        #[arg(long)]
+        plan: PathBuf,
+        /// Step ID within the validated plan.
+        #[arg(long)]
+        step: String,
+        /// Local repository root to mount read-only in the sandbox.
+        #[arg(long)]
+        repository: PathBuf,
+        /// Actor recorded for approval and completion events.
+        #[arg(long)]
+        actor: String,
+        /// Optional bounded correlation identifier.
+        #[arg(long)]
+        correlation_id: Option<String>,
+        /// Explicitly approve a pending high-risk verification request.
+        #[arg(long)]
+        approve_high_risk: bool,
+        /// Audit log path. The parent directory must already exist.
+        #[arg(long)]
+        audit_log: PathBuf,
+        /// Absolute path to bubblewrap.
+        #[arg(long, default_value = "/usr/bin/bwrap")]
+        bubblewrap_path: PathBuf,
+        /// Absolute path to prlimit.
+        #[arg(long, default_value = "/usr/bin/prlimit")]
+        prlimit_path: PathBuf,
+        /// Rust toolchain root containing cargo, rustc, rustfmt, rustdoc, cargo-fmt, and cargo-clippy.
+        #[arg(long, default_value = "/opt/rust-toolchain")]
+        toolchain_root: PathBuf,
+        /// Optional read-only Cargo registry cache directory for offline verification.
+        #[arg(long)]
+        cargo_registry: Option<PathBuf>,
+        /// Optional read-only Cargo git cache directory for offline verification.
+        #[arg(long)]
+        cargo_git: Option<PathBuf>,
+        /// Maximum execution time in seconds.
+        #[arg(long, default_value_t = 600)]
+        timeout_seconds: u64,
+        /// Maximum captured bytes per output stream.
+        #[arg(long, default_value_t = 256 * 1024)]
+        max_output_bytes: usize,
     },
     /// Verify the complete task ledger hash chain and lifecycle history.
     Verify {
@@ -570,6 +621,181 @@ fn main() -> Result<()> {
                 let task = store.transition(task_id, event.into(), actor, correlation_id)?;
                 println!("{}", serde_json::to_string_pretty(&task)?);
             }
+            TaskCommand::RunVerification {
+                store: store_path,
+                task_id,
+                plan: plan_path,
+                step: step_id,
+                repository,
+                actor,
+                correlation_id,
+                approve_high_risk,
+                audit_log,
+                bubblewrap_path,
+                prlimit_path,
+                toolchain_root,
+                cargo_registry,
+                cargo_git,
+                timeout_seconds,
+                max_output_bytes,
+            } => {
+                let task_id: TaskId = task_id
+                    .parse()
+                    .map_err(|_| anyhow::anyhow!("task_id must be a valid UUID"))?;
+                let store = TaskStore::open_existing(&store_path)?;
+                let task = store.get(task_id)?;
+
+                let plan_input = read_bounded_file(&plan_path, MAX_PLAN_FILE_BYTES)?;
+                let plan: EngineeringPlan = serde_json::from_slice(&plan_input)?;
+                plan.validate()?;
+                let step = plan
+                    .steps
+                    .iter()
+                    .find(|candidate| candidate.id == step_id)
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("step ID is not present in the validated plan")
+                    })?;
+
+                let mut task = task;
+                if step.risk == RiskLevel::High {
+                    match (task.status, approve_high_risk) {
+                        (TaskStatus::Running, false) => {
+                            task = store.transition(
+                                task_id,
+                                TaskEvent::RequireApproval,
+                                actor,
+                                correlation_id,
+                            )?;
+                            println!("{}", serde_json::to_string_pretty(&serde_json::json!({
+                                "task": task,
+                                "verification_started": false,
+                                "approval_required": true,
+                            }))?);
+                            return Ok(());
+                        }
+                        (TaskStatus::AwaitingApproval, false) => {
+                            println!("{}", serde_json::to_string_pretty(&serde_json::json!({
+                                "task": task,
+                                "verification_started": false,
+                                "approval_required": true,
+                            }))?);
+                            return Ok(());
+                        }
+                        (TaskStatus::AwaitingApproval, true) => {
+                            task = store.transition(
+                                task_id,
+                                TaskEvent::Approve,
+                                actor.clone(),
+                                correlation_id.clone(),
+                            )?;
+                        }
+                        (TaskStatus::Running, true) => {
+                            bail!(
+                                "high-risk verification must first enter awaiting_approval; rerun without --approve-high-risk to record the approval request"
+                            );
+                        }
+                        _ => bail!("task must be running before verification can be requested"),
+                    }
+                } else if task.status != TaskStatus::Running {
+                    bail!("task must be running before verification can execute");
+                }
+
+                let _validated_completion = TaskAuditEvent::new(
+                    task_id,
+                    TaskStatus::Running,
+                    TaskEvent::Succeed,
+                    actor.clone(),
+                    0,
+                    correlation_id.clone(),
+                )?;
+
+                let mut policy = PolicySession::new(Policy::default())?;
+                let mut authorizations = Vec::with_capacity(step.verification.len());
+                for check in &step.verification {
+                    let authorization = policy.authorize(
+                        step,
+                        &AuthorizationRequest {
+                            action: ActionKind::RunVerification,
+                            target_path: None,
+                            patch_bytes: 0,
+                            high_risk_approved: approve_high_risk,
+                            patch_application_approved: false,
+                            verification: Some(*check),
+                        },
+                    )?;
+                    authorizations.push(authorization);
+                }
+
+                let worker = VerificationWorker::new(SandboxConfig {
+                    bubblewrap_path,
+                    prlimit_path,
+                    toolchain_root,
+                    cargo_registry,
+                    cargo_git,
+                    timeout: Duration::from_secs(timeout_seconds),
+                    max_output_bytes,
+                })?;
+                let audit = AuditLog::open(&audit_log)?;
+                let mut all_success = true;
+                let mut results = Vec::with_capacity(authorizations.len());
+
+                for authorization in authorizations {
+                    let result = match worker.run_verification_audited(
+                        &repository,
+                        authorization,
+                        &audit,
+                    ) {
+                        Ok(result) => result,
+                        Err(error) => {
+                            if let Err(transition_error) = store.transition(
+                                task_id,
+                                TaskEvent::Fail,
+                                actor.clone(),
+                                correlation_id.clone(),
+                            ) {
+                                bail!(
+                                    "verification failed: {error}; task failure could not be recorded: {transition_error}"
+                                );
+                            }
+                            return Err(error.into());
+                        }
+                    };
+                    all_success &= result.success;
+                    results.push(serde_json::json!({
+                        "check": result.check,
+                        "success": result.success,
+                        "exit_code": result.exit_code,
+                        "timed_out": result.timed_out,
+                        "elapsed_ms": result.elapsed.as_millis(),
+                        "stdout": result.stdout,
+                        "stderr": result.stderr,
+                        "output_truncated": result.output_truncated,
+                    }));
+                }
+
+                let completed_task = store.transition(
+                    task_id,
+                    if all_success {
+                        TaskEvent::Succeed
+                    } else {
+                        TaskEvent::Fail
+                    },
+                    actor,
+                    correlation_id,
+                )?;
+                println!("{}", serde_json::to_string_pretty(&serde_json::json!({
+                    "task": completed_task,
+                    "step_id": step.id,
+                    "repository": repository.display().to_string(),
+                    "sandboxed": true,
+                    "network_enabled": false,
+                    "repository_writable": false,
+                    "results": results,
+                }))?);
+                if !all_success {
+                    bail!("one or more policy-authorized verification checks failed");
+                }
+            }
             TaskCommand::Verify { store: store_path } => {
                 let store = TaskStore::open_existing(&store_path)?;
                 let verification = store.verify()?;
@@ -714,20 +940,8 @@ fn main() -> Result<()> {
                         anyhow::anyhow!("step ID is not present in the validated plan")
                     })?;
 
-                let worker = VerificationWorker::new(SandboxConfig {
-                    bubblewrap_path,
-                    prlimit_path,
-                    toolchain_root,
-                    cargo_registry,
-                    cargo_git,
-                    timeout: Duration::from_secs(timeout_seconds),
-                    max_output_bytes,
-                })?;
                 let mut policy = PolicySession::new(Policy::default())?;
-                let audit = AuditLog::open(&audit_log)?;
-                let mut all_success = true;
-                let mut results = Vec::with_capacity(step.verification.len());
-
+                let mut authorizations = Vec::with_capacity(step.verification.len());
                 for check in &step.verification {
                     let authorization = policy.authorize(
                         step,
@@ -740,6 +954,23 @@ fn main() -> Result<()> {
                             verification: Some(*check),
                         },
                     )?;
+                    authorizations.push(authorization);
+                }
+
+                let worker = VerificationWorker::new(SandboxConfig {
+                    bubblewrap_path,
+                    prlimit_path,
+                    toolchain_root,
+                    cargo_registry,
+                    cargo_git,
+                    timeout: Duration::from_secs(timeout_seconds),
+                    max_output_bytes,
+                })?;
+                let audit = AuditLog::open(&audit_log)?;
+                let mut all_success = true;
+                let mut results = Vec::with_capacity(authorizations.len());
+
+                for authorization in authorizations {
                     let result =
                         worker.run_verification_audited(&repository, authorization, &audit)?;
                     all_success &= result.success;
