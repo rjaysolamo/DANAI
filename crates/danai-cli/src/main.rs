@@ -592,7 +592,7 @@ fn main() -> Result<()> {
                             "total_deletions": proposal.review.total_deletions,
                             "total_hunks": proposal.review.total_hunks,
                             "files": proposal.review.files.iter().map(|file| serde_json::json!({
-                                "path": file.path,
+                                "path": &file.path,
                                 "additions": file.additions,
                                 "deletions": file.deletions,
                                 "hunks": file.hunks,
