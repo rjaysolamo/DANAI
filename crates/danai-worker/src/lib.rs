@@ -512,11 +512,29 @@ fn wait_bounded(child: &mut Child, timeout: Duration) -> Result<(ExitStatus, boo
                 return Ok((status, true));
             }
             Err(error) => {
-                let _ = child.kill();
-                return Err(WorkerError::new(
-                    WorkerErrorKind::WaitFailed,
-                    error.to_string(),
-                ));
+                let message = error.to_string();
+                let kill_result = child.kill();
+                let wait_result = child.wait();
+
+                if let Err(wait_error) = wait_result {
+                    return Err(WorkerError::new(
+                        WorkerErrorKind::WaitFailed,
+                        format!(
+                            "wait failed: {message}; child cleanup failed: {wait_error}"
+                        ),
+                    ));
+                }
+
+                if let Err(kill_error) = kill_result
+                    && kill_error.kind() != std::io::ErrorKind::InvalidInput
+                {
+                    return Err(WorkerError::new(
+                        WorkerErrorKind::WaitFailed,
+                        format!("wait failed: {message}; child kill failed: {kill_error}"),
+                    ));
+                }
+
+                return Err(WorkerError::new(WorkerErrorKind::WaitFailed, message));
             }
         }
     }
