@@ -67,10 +67,28 @@ pub struct AuthorizationRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuthorizationDecision {
-    pub step_id: String,
-    pub action: ActionKind,
-    pub target_path: Option<String>,
-    pub verification: Option<VerificationCheck>,
+    step_id: String,
+    action: ActionKind,
+    target_path: Option<String>,
+    verification: Option<VerificationCheck>,
+}
+
+impl AuthorizationDecision {
+    pub fn step_id(&self) -> &str {
+        &self.step_id
+    }
+
+    pub fn action(&self) -> ActionKind {
+        self.action
+    }
+
+    pub fn target_path(&self) -> Option<&str> {
+        self.target_path.as_deref()
+    }
+
+    pub fn verification(&self) -> Option<VerificationCheck> {
+        self.verification
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
