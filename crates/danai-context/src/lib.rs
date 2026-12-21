@@ -235,7 +235,6 @@ pub fn redact_sensitive_content(source: &str) -> String {
             continue;
         }
 
-        let lower = line.to_ascii_lowercase();
         let mut redacted_line = String::with_capacity(line.len());
         let mut cursor = 0;
         while cursor < line.len() {
