@@ -53,8 +53,12 @@ impl Display for RuntimeError {
             }
             Self::InvalidGoal => write!(formatter, "goal is empty or exceeds the configured limit"),
             Self::Model(error) => write!(formatter, "model request failed: {error}"),
-            Self::InvalidJson(message) => write!(formatter, "model output is not valid plan JSON: {message}"),
-            Self::InvalidPlan(error) => write!(formatter, "model proposed an invalid plan: {error}"),
+            Self::InvalidJson(message) => {
+                write!(formatter, "model output is not valid plan JSON: {message}")
+            }
+            Self::InvalidPlan(error) => {
+                write!(formatter, "model proposed an invalid plan: {error}")
+            }
         }
     }
 }
@@ -175,12 +179,8 @@ fn developer_prompt() -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use danai_model::{
-        ModelCapabilities, ModelDescriptor, ModelProvider, ModelResponse,
-    };
-    use danai_planner::{
-        PathScope, PlanStep, RiskLevel, VerificationCheck,
-    };
+    use danai_model::{ModelCapabilities, ModelDescriptor, ModelProvider, ModelResponse};
+    use danai_planner::{PathScope, PlanStep, RiskLevel, VerificationCheck};
     use std::sync::Arc;
 
     struct FixedProvider {
@@ -231,10 +231,7 @@ mod tests {
                     path: "crates/danai-application".to_owned(),
                     include_descendants: true,
                 }],
-                verification: vec![
-                    VerificationCheck::CargoFmt,
-                    VerificationCheck::CargoTest,
-                ],
+                verification: vec![VerificationCheck::CargoFmt, VerificationCheck::CargoTest],
                 risk: RiskLevel::Low,
             }],
         }
@@ -245,8 +242,7 @@ mod tests {
             output,
             finish_reason,
         }));
-        AgentRuntime::new(client, "test-model", RuntimeLimits::default())
-            .expect("valid runtime")
+        AgentRuntime::new(client, "test-model", RuntimeLimits::default()).expect("valid runtime")
     }
 
     #[test]
@@ -319,7 +315,9 @@ mod tests {
         )
         .expect("valid runtime");
         assert_eq!(
-            runtime.propose_plan("a goal that is too long").expect_err("large goal"),
+            runtime
+                .propose_plan("a goal that is too long")
+                .expect_err("large goal"),
             RuntimeError::InvalidGoal
         );
     }
