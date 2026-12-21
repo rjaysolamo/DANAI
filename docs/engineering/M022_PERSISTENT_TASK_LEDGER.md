@@ -20,7 +20,7 @@ Supported events are `start`, `require-approval`, `approve`, `reject`, `succeed`
 
 Each JSONL record contains a monotonic sequence number, a typed task creation or transition event, the previous record hash, and a SHA-256 hash over the canonical serialized payload. The chain starts from a fixed genesis hash. Every open, read, transition, and verify operation validates the complete chain and replays the task state machine.
 
-The ledger is bounded to 64 MiB, with each record bounded to 64 KiB. Descriptions are limited to 4 KiB. Actor and correlation metadata use the domain's existing byte limits. Unknown JSON fields are rejected.
+The ledger is bounded to 64 MiB, with each record bounded to 64 KiB. Descriptions are limited to 4 KiB. Actor and correlation metadata use the domain's existing byte limits. Unknown JSON fields and non-canonical JSON encodings (including duplicate-key or whitespace variants) are rejected.
 
 ## File safety and concurrency
 
