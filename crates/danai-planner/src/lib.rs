@@ -220,7 +220,10 @@ impl EngineeringPlan {
             })
             .collect();
         ready.sort_by(|left, right| left.id.cmp(&right.id));
-        Ok(ready)
+        Ok(ready
+            .into_iter()
+            .take(self.max_parallel_steps)
+            .collect())
     }
 
     fn topological_order_unchecked(&self) -> Vec<String> {
@@ -362,6 +365,17 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["docs", "tests"]
         );
+    }
+
+    #[test]
+    fn limits_ready_steps_to_configured_parallelism() {
+        let mut plan = plan();
+        plan.max_parallel_steps = 1;
+        let completed = BTreeSet::from(["implementation".to_owned()]);
+        let ready = plan.ready_steps(&completed).expect("valid plan");
+
+        assert_eq!(ready.len(), 1);
+        assert_eq!(ready[0].id, "docs");
     }
 
     #[test]
