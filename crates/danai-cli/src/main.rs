@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use anyhow::{Result, bail};
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use danai_application::Application;
 use danai_audit::AuditLog;
 use danai_config::DanaiConfig;
@@ -265,62 +265,65 @@ enum TaskCommand {
         correlation_id: Option<String>,
     },
     /// Run the plan-declared verification checks for a running task.
-    RunVerification {
-        /// Path to the persistent task ledger.
-        #[arg(long)]
-        store: PathBuf,
-        /// Task UUID. The task must be running.
-        #[arg(long)]
-        task_id: String,
-        /// Validated engineering plan JSON file.
-        #[arg(long)]
-        plan: PathBuf,
-        /// Step ID within the validated plan.
-        #[arg(long)]
-        step: String,
-        /// Local repository root to mount read-only in the sandbox.
-        #[arg(long)]
-        repository: PathBuf,
-        /// Actor recorded for approval and completion events.
-        #[arg(long)]
-        actor: String,
-        /// Optional bounded correlation identifier.
-        #[arg(long)]
-        correlation_id: Option<String>,
-        /// Explicitly approve a pending high-risk verification request.
-        #[arg(long)]
-        approve_high_risk: bool,
-        /// Audit log path. The parent directory must already exist.
-        #[arg(long)]
-        audit_log: PathBuf,
-        /// Absolute path to bubblewrap.
-        #[arg(long, default_value = "/usr/bin/bwrap")]
-        bubblewrap_path: PathBuf,
-        /// Absolute path to prlimit.
-        #[arg(long, default_value = "/usr/bin/prlimit")]
-        prlimit_path: PathBuf,
-        /// Rust toolchain root containing cargo, rustc, rustfmt, rustdoc, cargo-fmt, and cargo-clippy.
-        #[arg(long, default_value = "/opt/rust-toolchain")]
-        toolchain_root: PathBuf,
-        /// Optional read-only Cargo registry cache directory for offline verification.
-        #[arg(long)]
-        cargo_registry: Option<PathBuf>,
-        /// Optional read-only Cargo git cache directory for offline verification.
-        #[arg(long)]
-        cargo_git: Option<PathBuf>,
-        /// Maximum execution time in seconds.
-        #[arg(long, default_value_t = 600)]
-        timeout_seconds: u64,
-        /// Maximum captured bytes per output stream.
-        #[arg(long, default_value_t = 256 * 1024)]
-        max_output_bytes: usize,
-    },
+    RunVerification(Box<TaskVerificationArgs>),
     /// Verify the complete task ledger hash chain and lifecycle history.
     Verify {
         /// Path to the persistent task ledger.
         #[arg(long)]
         store: PathBuf,
     },
+}
+
+#[derive(Debug, Args)]
+struct TaskVerificationArgs {
+    /// Path to the persistent task ledger.
+    #[arg(long)]
+    store: PathBuf,
+    /// Task UUID. The task must be running.
+    #[arg(long)]
+    task_id: String,
+    /// Validated engineering plan JSON file.
+    #[arg(long)]
+    plan: PathBuf,
+    /// Step ID within the validated plan.
+    #[arg(long)]
+    step: String,
+    /// Local repository root to mount read-only in the sandbox.
+    #[arg(long)]
+    repository: PathBuf,
+    /// Actor recorded for approval and completion events.
+    #[arg(long)]
+    actor: String,
+    /// Optional bounded correlation identifier.
+    #[arg(long)]
+    correlation_id: Option<String>,
+    /// Explicitly approve a pending high-risk verification request.
+    #[arg(long)]
+    approve_high_risk: bool,
+    /// Audit log path. The parent directory must already exist.
+    #[arg(long)]
+    audit_log: PathBuf,
+    /// Absolute path to bubblewrap.
+    #[arg(long, default_value = "/usr/bin/bwrap")]
+    bubblewrap_path: PathBuf,
+    /// Absolute path to prlimit.
+    #[arg(long, default_value = "/usr/bin/prlimit")]
+    prlimit_path: PathBuf,
+    /// Rust toolchain root containing cargo, rustc, rustfmt, rustdoc, cargo-fmt, and cargo-clippy.
+    #[arg(long, default_value = "/opt/rust-toolchain")]
+    toolchain_root: PathBuf,
+    /// Optional read-only Cargo registry cache directory for offline verification.
+    #[arg(long)]
+    cargo_registry: Option<PathBuf>,
+    /// Optional read-only Cargo git cache directory for offline verification.
+    #[arg(long)]
+    cargo_git: Option<PathBuf>,
+    /// Maximum execution time in seconds.
+    #[arg(long, default_value_t = 600)]
+    timeout_seconds: u64,
+    /// Maximum captured bytes per output stream.
+    #[arg(long, default_value_t = 256 * 1024)]
+    max_output_bytes: usize,
 }
 
 #[derive(Debug, Subcommand)]
@@ -639,24 +642,25 @@ fn main() -> Result<()> {
                 let task = store.transition(task_id, event.into(), actor, correlation_id)?;
                 println!("{}", serde_json::to_string_pretty(&task)?);
             }
-            TaskCommand::RunVerification {
-                store: store_path,
-                task_id,
-                plan: plan_path,
-                step: step_id,
-                repository,
-                actor,
-                correlation_id,
-                approve_high_risk,
-                audit_log,
-                bubblewrap_path,
-                prlimit_path,
-                toolchain_root,
-                cargo_registry,
-                cargo_git,
-                timeout_seconds,
-                max_output_bytes,
-            } => {
+            TaskCommand::RunVerification(args) => {
+                let TaskVerificationArgs {
+                    store: store_path,
+                    task_id,
+                    plan: plan_path,
+                    step: step_id,
+                    repository,
+                    actor,
+                    correlation_id,
+                    approve_high_risk,
+                    audit_log,
+                    bubblewrap_path,
+                    prlimit_path,
+                    toolchain_root,
+                    cargo_registry,
+                    cargo_git,
+                    timeout_seconds,
+                    max_output_bytes,
+                } = *args;
                 let task_id: TaskId = task_id
                     .parse()
                     .map_err(|_| anyhow::anyhow!("task_id must be a valid UUID"))?;
