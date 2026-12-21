@@ -216,12 +216,7 @@ fn main() -> Result<()> {
                     .take(read_limit)
                     .read_to_string(&mut markdown)?;
 
-                let index = index_markdown(
-                    &path,
-                    &markdown,
-                    max_document_bytes,
-                    max_sections,
-                )?;
+                let index = index_markdown(&path, &markdown, max_document_bytes, max_sections)?;
                 println!("Document: {}", index.path);
                 println!("Bytes: {}", index.byte_length);
                 println!("Sections: {}", index.sections.len());
@@ -232,11 +227,7 @@ fn main() -> Result<()> {
                         .map_or_else(|| "preamble".to_owned(), |value| format!("h{value}"));
                     println!(
                         "  {} [{}] lines {}-{}: {}",
-                        section.id,
-                        level,
-                        section.line_start,
-                        section.line_end,
-                        section.title
+                        section.id, level, section.line_start, section.line_end, section.title
                     );
                 }
             }
