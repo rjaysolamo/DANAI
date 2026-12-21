@@ -29,4 +29,4 @@ The CLI exposes `danai context build <PATH>` to inspect the resulting JSON conte
 
 ## Verification
 
-Tests cover deterministic ordering, provenance hashes, credential redaction, binary/oversized file omission, byte budgets, invalid limits, symlink exclusion, and rejection of oversized caller context before repository scanning. CI smoke-tests the context CLI and runs all existing locked Rust, sandbox, and CLI checks.
+Tests cover deterministic ordering, provenance hashes, credential redaction, binary/oversized file omission, byte budgets, invalid limits, symlink exclusion, rejection of oversized caller context before repository scanning, and metadata-only audit records for context assembly failures. CI smoke-tests the context CLI and runs all existing locked Rust, sandbox, and CLI checks.
