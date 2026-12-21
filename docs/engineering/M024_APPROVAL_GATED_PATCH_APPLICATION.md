@@ -2,7 +2,7 @@
 
 ## Status
 
-Design and implementation contract. This document does not claim patch application is implemented.
+Partially implemented: the pure in-memory snapshot transform and approval binding are implemented. Filesystem worktree creation, durable operator approval, filesystem-safe writes, sandbox integration, and CLI orchestration are not implemented.
 
 ## Objective
 
@@ -15,6 +15,19 @@ Add a narrowly scoped capability that applies a previously reviewed unified diff
 - `danai-task-store` persists task lifecycle events and a hash-chained ledger.
 - M023 binds high-risk verification approval to plan bytes, step identity, and canonical repository root. That approval is not reusable as patch-application approval.
 - Remote Git operations (commit, push, PR, merge, release, deployment) are not part of this milestone.
+
+## Implemented slice
+
+The `danai-patch::apply` module currently provides a pure in-memory snapshot transform:
+
+- Re-runs the bounded unified-diff review through a proposal policy session.
+- Requires a distinct opaque approval value bound to exact patch bytes, task ID, base revision, workspace ID, step metadata, declared path scopes, and the exact source snapshot.
+- Uses a separate application policy session; patch application remains disabled by default in `Policy::default()`.
+- Preflights each target file and hunk against LF-terminated UTF-8 text.
+- Computes all replacements before returning a new `BTreeMap`; the input snapshot is never mutated.
+- Enforces bounds on snapshot file count and aggregate bytes.
+
+This is not filesystem patch application. The module does not create a worktree, inspect symlinks, persist approvals, write files, run verification, or invoke Git. The approval constructor is a caller boundary: orchestration must call it only after explicit operator confirmation and must persist/authenticate that decision separately.
 
 ## Required lifecycle
 
