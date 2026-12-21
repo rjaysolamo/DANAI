@@ -10,8 +10,7 @@ use danai_docs::{DEFAULT_MAX_DOCUMENT_BYTES, DEFAULT_MAX_SECTIONS, index_markdow
 use danai_language::{DEFAULT_MAX_SOURCE_BYTES, analyze_rust_source};
 use danai_model::{ModelCapabilities, ModelClient, ModelDescriptor};
 use danai_patch::{
-    PatchProposalRequest, propose_patch_from_repository_audited,
-    proposal::MAX_PATCH_OUTPUT_TOKENS,
+    PatchProposalRequest, proposal::MAX_PATCH_OUTPUT_TOKENS, propose_patch_from_repository_audited,
 };
 use danai_planner::EngineeringPlan;
 use danai_policy::{Policy, PolicySession};
@@ -533,9 +532,7 @@ fn main() -> Result<()> {
                     || max_output_tokens > model_max_output_tokens
                     || max_output_tokens > MAX_PATCH_OUTPUT_TOKENS
                 {
-                    bail!(
-                        "max_output_tokens must be within the model and patch proposal limits"
-                    );
+                    bail!("max_output_tokens must be within the model and patch proposal limits");
                 }
 
                 let plan_input = read_bounded_file(&plan_path, MAX_PLAN_FILE_BYTES)?;
@@ -545,7 +542,9 @@ fn main() -> Result<()> {
                     .steps
                     .iter()
                     .find(|candidate| candidate.id == step_id)
-                    .ok_or_else(|| anyhow::anyhow!("step ID is not present in the validated plan"))?;
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("step ID is not present in the validated plan")
+                    })?;
 
                 let descriptor = ModelDescriptor {
                     id: model,
