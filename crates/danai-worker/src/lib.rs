@@ -496,6 +496,28 @@ fn join_capture(handle: JoinHandle<CapturedOutput>) -> Result<CapturedOutput, Wo
     })
 }
 
+fn terminate_and_reap(
+    child: &mut Child,
+    kill_result: std::io::Result<()>,
+    context: &str,
+) -> Result<ExitStatus, WorkerError> {
+    if let Err(error) = kill_result
+        && error.kind() != std::io::ErrorKind::InvalidInput
+    {
+        return Err(WorkerError::new(
+            WorkerErrorKind::WaitFailed,
+            format!("{context} could not be terminated; refusing an unbounded wait: {error}"),
+        ));
+    }
+
+    child.wait().map_err(|error| {
+        WorkerError::new(
+            WorkerErrorKind::WaitFailed,
+            format!("{context} could not be reaped: {error}"),
+        )
+    })
+}
+
 fn wait_bounded(child: &mut Child, timeout: Duration) -> Result<(ExitStatus, bool), WorkerError> {
     let started = Instant::now();
     loop {
@@ -503,46 +525,12 @@ fn wait_bounded(child: &mut Child, timeout: Duration) -> Result<(ExitStatus, boo
             Ok(Some(status)) => return Ok((status, false)),
             Ok(None) if started.elapsed() < timeout => thread::sleep(Duration::from_millis(25)),
             Ok(None) => {
-                let kill_result = child.kill();
-                let status = child.wait().map_err(|error| {
-                    WorkerError::new(
-                        WorkerErrorKind::WaitFailed,
-                        format!("timed-out child could not be reaped: {error}"),
-                    )
-                })?;
-
-                if let Err(error) = kill_result
-                    && error.kind() != std::io::ErrorKind::InvalidInput
-                {
-                    return Err(WorkerError::new(
-                        WorkerErrorKind::WaitFailed,
-                        format!("timed-out child was reaped but kill failed: {error}"),
-                    ));
-                }
-
+                let status = terminate_and_reap(child, child.kill(), "timed-out child")?;
                 return Ok((status, true));
             }
             Err(error) => {
                 let message = error.to_string();
-                let kill_result = child.kill();
-                let wait_result = child.wait();
-
-                if let Err(wait_error) = wait_result {
-                    return Err(WorkerError::new(
-                        WorkerErrorKind::WaitFailed,
-                        format!("wait failed: {message}; child cleanup failed: {wait_error}"),
-                    ));
-                }
-
-                if let Err(kill_error) = kill_result
-                    && kill_error.kind() != std::io::ErrorKind::InvalidInput
-                {
-                    return Err(WorkerError::new(
-                        WorkerErrorKind::WaitFailed,
-                        format!("wait failed: {message}; child kill failed: {kill_error}"),
-                    ));
-                }
-
+                terminate_and_reap(child, child.kill(), "child after wait failure")?;
                 return Err(WorkerError::new(WorkerErrorKind::WaitFailed, message));
             }
         }
@@ -730,6 +718,28 @@ mod tests {
             Some(status)
         );
         assert!(status.code().is_none() || status.signal().is_some());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_kill_does_not_enter_an_unbounded_wait() {
+        let mut child = Command::new("sleep")
+            .arg("5")
+            .spawn()
+            .expect("sleep command is available");
+        let started = Instant::now();
+        let error = terminate_and_reap(
+            &mut child,
+            Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied)),
+            "test child",
+        )
+        .expect_err("failed kill must return without waiting");
+        assert_eq!(error.kind, WorkerErrorKind::WaitFailed);
+        assert!(error.to_string().contains("refusing an unbounded wait"));
+        assert!(started.elapsed() < Duration::from_secs(1));
+
+        child.kill().expect("test cleanup kills child");
+        child.wait().expect("test cleanup reaps child");
     }
 
     #[test]
