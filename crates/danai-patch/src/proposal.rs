@@ -224,8 +224,32 @@ pub fn propose_patch_from_repository_audited(
     policy: &mut PolicySession,
     audit: &AuditLog,
 ) -> Result<PatchProposal, PatchProposalError> {
+    let started = Instant::now();
+    let step_id = request.step.id.clone();
+    let input_bytes = request
+        .goal
+        .len()
+        .saturating_add(request.repository_context.len());
     let serialized_context =
-        assemble_repository_context(repository_root, context_options, request.repository_context)?;
+        match assemble_repository_context(repository_root, context_options, request.repository_context)
+        {
+            Ok(context) => context,
+            Err(error) => {
+                let event = AuditEvent {
+                    kind: AuditEventKind::PatchReviewed,
+                    outcome: AuditOutcome::Failed,
+                    step_id: Some(step_id),
+                    resource_path: None,
+                    input_bytes: u64::try_from(input_bytes).unwrap_or(u64::MAX),
+                    output_bytes: 0,
+                    duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                };
+                audit
+                    .append(event)
+                    .map_err(|audit_error| PatchProposalError::Audit(audit_error.to_string()))?;
+                return Err(error);
+            }
+        };
     propose_patch_audited(
         client,
         PatchProposalRequest {
@@ -561,6 +585,48 @@ mod tests {
             "crates/danai-core/src/lib.rs"
         );
         fs::remove_dir_all(root).expect("remove temporary repository");
+    }
+
+    #[test]
+    fn audited_repository_context_failures_are_recorded_without_source_data() {
+        use danai_audit::AuditLog;
+        use std::fs;
+        use uuid::Uuid;
+
+        let path = std::env::temp_dir().join(format!("danai-context-failure-audit-{}.jsonl", Uuid::new_v4()));
+        let missing_root = std::env::temp_dir().join(format!("danai-missing-repository-{}", Uuid::new_v4()));
+        let audit = AuditLog::open(&path).expect("audit log");
+        let client = client(&patch(), FinishReason::Stop, usage(50));
+        let plan_step = step(RiskLevel::Low);
+        let mut policy = PolicySession::new(Policy::default()).expect("policy");
+        let error = propose_patch_from_repository_audited(
+            &client,
+            proposal_request(
+                &plan_step,
+                "Add a helper",
+                "private caller context",
+                false,
+            ),
+            missing_root,
+            ContextOptions::default(),
+            &mut policy,
+            &audit,
+        )
+        .expect_err("missing repository must fail");
+
+        assert!(matches!(error, PatchProposalError::InvalidInput(_)));
+        assert_eq!(
+            AuditLog::verify(&path)
+                .expect("audit chain")
+                .record_count,
+            1
+        );
+        let contents = fs::read_to_string(&path).expect("read audit log");
+        assert!(!contents.contains("private caller context"));
+        assert!(!contents.contains("Add a helper"));
+
+        drop(audit);
+        fs::remove_file(path).expect("remove audit log");
     }
 
     #[test]
