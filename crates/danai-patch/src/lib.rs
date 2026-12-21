@@ -80,7 +80,10 @@ pub fn review_unified_diff(
     high_risk_approved: bool,
 ) -> Result<PatchReview, PatchError> {
     if patch.trim().is_empty() {
-        return Err(PatchError::new(PatchErrorKind::EmptyPatch, "patch is empty"));
+        return Err(PatchError::new(
+            PatchErrorKind::EmptyPatch,
+            "patch is empty",
+        ));
     }
     if patch.len() > MAX_PATCH_BYTES {
         return Err(PatchError::new(
@@ -227,9 +230,7 @@ pub fn review_unified_diff(
                     verification: None,
                 },
             )
-            .map_err(|error| {
-                PatchError::new(PatchErrorKind::PolicyDenied, error.to_string())
-            })?;
+            .map_err(|error| PatchError::new(PatchErrorKind::PolicyDenied, error.to_string()))?;
 
         files.push(file);
         if files.len() > MAX_PATCH_FILES {
@@ -261,19 +262,21 @@ pub fn review_unified_diff(
 
 fn parse_diff_header(line: &str) -> Result<String, PatchError> {
     let rest = line.strip_prefix("diff --git ").ok_or_else(|| {
-        PatchError::new(PatchErrorKind::InvalidDiffHeader, "expected diff --git header")
+        PatchError::new(
+            PatchErrorKind::InvalidDiffHeader,
+            "expected diff --git header",
+        )
     })?;
     let (old, new) = rest.split_once(" b/").ok_or_else(|| {
         PatchError::new(PatchErrorKind::InvalidDiffHeader, "invalid diff path pair")
     })?;
     let old = old.strip_prefix("a/").ok_or_else(|| {
-        PatchError::new(PatchErrorKind::InvalidDiffHeader, "old path must use a/ prefix")
+        PatchError::new(
+            PatchErrorKind::InvalidDiffHeader,
+            "old path must use a/ prefix",
+        )
     })?;
-    if old != new
-        || old.is_empty()
-        || old.chars().any(char::is_whitespace)
-        || old.contains('"')
-    {
+    if old != new || old.is_empty() || old.chars().any(char::is_whitespace) || old.contains('"') {
         return Err(PatchError::new(
             PatchErrorKind::UnsupportedPatchFeature,
             "quoted, whitespace, renamed, and mismatched paths are not supported",
@@ -283,9 +286,9 @@ fn parse_diff_header(line: &str) -> Result<String, PatchError> {
 }
 
 fn parse_hunk_header(line: &str) -> Result<(usize, usize), PatchError> {
-    let rest = line.strip_prefix("@@ -").ok_or_else(|| {
-        PatchError::new(PatchErrorKind::InvalidHunkHeader, "invalid hunk prefix")
-    })?;
+    let rest = line
+        .strip_prefix("@@ -")
+        .ok_or_else(|| PatchError::new(PatchErrorKind::InvalidHunkHeader, "invalid hunk prefix"))?;
     let (old_range, rest) = rest.split_once(" +").ok_or_else(|| {
         PatchError::new(PatchErrorKind::InvalidHunkHeader, "missing new hunk range")
     })?;
@@ -301,9 +304,9 @@ fn parse_range_count(range: &str) -> Result<usize, PatchError> {
     start.parse::<usize>().map_err(|_| {
         PatchError::new(PatchErrorKind::InvalidHunkHeader, "invalid hunk start line")
     })?;
-    count.parse::<usize>().map_err(|_| {
-        PatchError::new(PatchErrorKind::InvalidHunkHeader, "invalid hunk line count")
-    })
+    count
+        .parse::<usize>()
+        .map_err(|_| PatchError::new(PatchErrorKind::InvalidHunkHeader, "invalid hunk line count"))
 }
 
 fn reject_unsupported_metadata(line: &str) -> Result<(), PatchError> {
@@ -410,13 +413,15 @@ mod tests {
         assert_eq!(error.kind, PatchErrorKind::PolicyDenied);
 
         let mut policy = PolicySession::new(Policy::default()).expect("policy");
-        assert!(review_unified_diff(
-            &patch("crates/danai-core/src/lib.rs"),
-            &step(RiskLevel::High),
-            &mut policy,
-            true,
-        )
-        .is_ok());
+        assert!(
+            review_unified_diff(
+                &patch("crates/danai-core/src/lib.rs"),
+                &step(RiskLevel::High),
+                &mut policy,
+                true,
+            )
+            .is_ok()
+        );
     }
 
     #[test]
@@ -440,7 +445,8 @@ mod tests {
         );
 
         let mut policy = PolicySession::new(Policy::default()).expect("policy");
-        let malformed = patch("crates/danai-core/src/lib.rs").replace("@@ -1,2 +1,3 @@", "@@ -1,9 +1,9 @@");
+        let malformed =
+            patch("crates/danai-core/src/lib.rs").replace("@@ -1,2 +1,3 @@", "@@ -1,9 +1,9 @@");
         assert_eq!(
             review_unified_diff(&malformed, &step(RiskLevel::Low), &mut policy, false)
                 .expect_err("bad hunk counts")
