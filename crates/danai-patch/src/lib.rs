@@ -106,6 +106,12 @@ pub fn review_unified_diff(
         }
         let header = lines[index];
         let path = parse_diff_header(header)?;
+        if files.iter().any(|file: &PatchFileReview| file.path == path) {
+            return Err(PatchError::new(
+                PatchErrorKind::InvalidDiffHeader,
+                "a patch cannot contain duplicate file sections",
+            ));
+        }
         index += 1;
 
         while index < lines.len() && !lines[index].starts_with("--- ") {
@@ -217,10 +223,10 @@ pub fn review_unified_diff(
             }
         }
 
-        if file.hunks == 0 {
+        if file.hunks == 0 || (file.additions == 0 && file.deletions == 0) {
             return Err(PatchError::new(
                 PatchErrorKind::NoChanges,
-                "file diff contains no text hunks",
+                "file diff contains no text changes",
             ));
         }
 
