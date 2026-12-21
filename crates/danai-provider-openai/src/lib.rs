@@ -57,7 +57,11 @@ impl OpenAiProvider {
         transport: Arc<dyn OpenAiTransport>,
     ) -> Result<Self, ModelError> {
         let api_key = api_key.into();
-        if api_key.trim().is_empty() || !api_key.bytes().all(|byte| (0x21..=0x7e).contains(&byte)) {
+        if api_key.trim().is_empty()
+            || !api_key
+                .bytes()
+                .all(|byte| (0x21..=0x7e).contains(&byte))
+        {
             return Err(ModelError::new(
                 ModelErrorKind::Authentication,
                 "OpenAI API key is missing or malformed",
@@ -68,9 +72,15 @@ impl OpenAiProvider {
             || descriptor.context_window_tokens == 0
             || descriptor.max_output_tokens == 0
         {
-            return Err(ModelError::invalid_request("invalid OpenAI model descriptor"));
+            return Err(ModelError::invalid_request(
+                "invalid OpenAI model descriptor",
+            ));
         }
-        Ok(Self { api_key, descriptor, transport })
+        Ok(Self {
+            api_key,
+            descriptor,
+            transport,
+        })
     }
 
     pub fn from_env(
@@ -89,15 +99,19 @@ impl OpenAiProvider {
 
     fn encode_request(&self, request: &ModelRequest) -> Result<Vec<u8>, ModelError> {
         request.validate(&self.descriptor)?;
-        let messages: Vec<Value> = request.messages.iter().map(|message| {
-            let role = match message.role {
-                ModelRole::System => "system",
-                ModelRole::Developer => "developer",
-                ModelRole::User => "user",
-                ModelRole::Assistant => "assistant",
-            };
-            json!({"role": role, "content": message.content})
-        }).collect();
+        let messages: Vec<Value> = request
+            .messages
+            .iter()
+            .map(|message| {
+                let role = match message.role {
+                    ModelRole::System => "system",
+                    ModelRole::Developer => "developer",
+                    ModelRole::User => "user",
+                    ModelRole::Assistant => "assistant",
+                };
+                json!({"role": role, "content": message.content})
+            })
+            .collect();
         let payload = json!({
             "model": request.model,
             "messages": messages,
@@ -106,7 +120,11 @@ impl OpenAiProvider {
             "stream": false
         });
         let body = serde_json::to_vec(&payload).map_err(|_| {
-            ModelError::new(ModelErrorKind::InvalidRequest, "failed to encode OpenAI request", false)
+            ModelError::new(
+                ModelErrorKind::InvalidRequest,
+                "failed to encode OpenAI request",
+                false,
+            )
         })?;
         if body.len() > MAX_REQUEST_BYTES {
             return Err(ModelError::new(
@@ -120,33 +138,42 @@ impl OpenAiProvider {
 }
 
 impl ModelProvider for OpenAiProvider {
-    fn provider_id(&self) -> &str { "openai" }
+    fn provider_id(&self) -> &str {
+        "openai"
+    }
 
-    fn descriptor(&self) -> ModelDescriptor { self.descriptor.clone() }
+    fn descriptor(&self) -> ModelDescriptor {
+        self.descriptor.clone()
+    }
 
     fn complete(&self, request: &ModelRequest) -> Result<ModelResponse, ModelError> {
         let body = self.encode_request(request)?;
-        let response = self.transport.post_json(
-            OPENAI_CHAT_COMPLETIONS_URL,
-            &self.api_key,
-            &body,
-        ).map_err(|_| ModelError::new(
-            ModelErrorKind::Transport,
-            "OpenAI transport request failed",
-            true,
-        ))?;
+        let response = self
+            .transport
+            .post_json(OPENAI_CHAT_COMPLETIONS_URL, &self.api_key, &body)
+            .map_err(|_| {
+                ModelError::new(
+                    ModelErrorKind::Transport,
+                    "OpenAI transport request failed",
+                    true,
+                )
+            })?;
         if !(200..300).contains(&response.status) {
             return Err(map_status(response.status));
         }
 
         let mut bytes = Vec::new();
-        response.body.take((MAX_RESPONSE_BYTES + 1) as u64)
+        response
+            .body
+            .take((MAX_RESPONSE_BYTES + 1) as u64)
             .read_to_end(&mut bytes)
-            .map_err(|_| ModelError::new(
-                ModelErrorKind::Transport,
-                "failed to read OpenAI response body",
-                true,
-            ))?;
+            .map_err(|_| {
+                ModelError::new(
+                    ModelErrorKind::Transport,
+                    "failed to read OpenAI response body",
+                    true,
+                )
+            })?;
         if bytes.len() > MAX_RESPONSE_BYTES {
             return Err(malformed("OpenAI response exceeded the byte limit"));
         }
@@ -156,29 +183,49 @@ impl ModelProvider for OpenAiProvider {
 
 fn map_status(status: u16) -> ModelError {
     let (kind, retryable, message) = match status {
-        401 | 403 => (ModelErrorKind::Authentication, false, "OpenAI rejected credentials"),
+        401 | 403 => (
+            ModelErrorKind::Authentication,
+            false,
+            "OpenAI rejected credentials",
+        ),
         408 | 504 => (ModelErrorKind::Timeout, true, "OpenAI request timed out"),
         429 => (ModelErrorKind::RateLimited, true, "OpenAI rate limit reached"),
-        500..=599 => (ModelErrorKind::ProviderUnavailable, true, "OpenAI service unavailable"),
-        _ => (ModelErrorKind::Transport, false, "OpenAI rejected the request"),
+        500..=599 => (
+            ModelErrorKind::ProviderUnavailable,
+            true,
+            "OpenAI service unavailable",
+        ),
+        _ => (
+            ModelErrorKind::Transport,
+            false,
+            "OpenAI rejected the request",
+        ),
     };
     ModelError::new(kind, message, retryable)
 }
 
 fn decode_response(body: &[u8], requested_model: &str) -> Result<ModelResponse, ModelError> {
-    let value: Value = serde_json::from_slice(body)
-        .map_err(|_| malformed("OpenAI returned invalid JSON"))?;
-    let model = value.get("model").and_then(Value::as_str)
+    let value: Value =
+        serde_json::from_slice(body).map_err(|_| malformed("OpenAI returned invalid JSON"))?;
+    let model = value
+        .get("model")
+        .and_then(Value::as_str)
         .filter(|value| !value.is_empty())
         .ok_or_else(|| malformed("OpenAI response is missing model identity"))?;
     if model != requested_model {
-        return Err(malformed("OpenAI returned a different model than requested"));
+        return Err(malformed(
+            "OpenAI returned a different model than requested",
+        ));
     }
 
-    let choice = value.get("choices").and_then(Value::as_array)
+    let choice = value
+        .get("choices")
+        .and_then(Value::as_array)
         .and_then(|choices| choices.first())
         .ok_or_else(|| malformed("OpenAI response contains no completion choice"))?;
-    let output = choice.get("message").and_then(|message| message.get("content"))
+    let output = choice
+        .get("message")
+        .and_then(|message| message.get("content"))
         .and_then(Value::as_str)
         .ok_or_else(|| malformed("OpenAI completion content is missing or not text"))?;
     let finish_reason = match choice.get("finish_reason").and_then(Value::as_str) {
@@ -188,11 +235,14 @@ fn decode_response(body: &[u8], requested_model: &str) -> Result<ModelResponse, 
         _ => FinishReason::Unknown,
     };
 
-    let usage = value.get("usage").ok_or_else(|| malformed("OpenAI response is missing usage"))?;
+    let usage = value
+        .get("usage")
+        .ok_or_else(|| malformed("OpenAI response is missing usage"))?;
     let input_tokens = token_count(usage, "prompt_tokens")?;
     let output_tokens = token_count(usage, "completion_tokens")?;
     let total_tokens = token_count(usage, "total_tokens")?;
-    let expected = input_tokens.checked_add(output_tokens)
+    let expected = input_tokens
+        .checked_add(output_tokens)
         .ok_or_else(|| malformed("OpenAI token usage overflow"))?;
     if total_tokens != expected {
         return Err(malformed("OpenAI token usage totals are inconsistent"));
@@ -202,13 +252,19 @@ fn decode_response(body: &[u8], requested_model: &str) -> Result<ModelResponse, 
         provider: "openai".to_owned(),
         model: model.to_owned(),
         output: output.to_owned(),
-        usage: TokenUsage { input_tokens, output_tokens, total_tokens },
+        usage: TokenUsage {
+            input_tokens,
+            output_tokens,
+            total_tokens,
+        },
         finish_reason,
     })
 }
 
 fn token_count(value: &Value, field: &str) -> Result<u32, ModelError> {
-    value.get(field).and_then(Value::as_u64)
+    value
+        .get(field)
+        .and_then(Value::as_u64)
         .and_then(|count| u32::try_from(count).ok())
         .ok_or_else(|| malformed("OpenAI response contains invalid token usage"))
 }
@@ -231,12 +287,15 @@ mod tests {
     }
 
     impl OpenAiTransport for StubTransport {
-        fn post_json(&self, url: &str, token: &str, body: &[u8])
-            -> Result<HttpResponse, ModelError>
-        {
-            *self.captured.lock().map_err(|_| ModelError::new(
-                ModelErrorKind::Transport, "test lock poisoned", false
-            ))? = Some((url.to_owned(), token.to_owned(), body.to_vec()));
+        fn post_json(
+            &self,
+            url: &str,
+            token: &str,
+            body: &[u8],
+        ) -> Result<HttpResponse, ModelError> {
+            *self.captured.lock().map_err(|_| {
+                ModelError::new(ModelErrorKind::Transport, "test lock poisoned", false)
+            })? = Some((url.to_owned(), token.to_owned(), body.to_vec()));
             Ok(HttpResponse {
                 status: self.status,
                 body: Box::new(Cursor::new(self.response.clone())),
@@ -250,7 +309,10 @@ mod tests {
             context_window_tokens: 128_000,
             max_output_tokens: 16_384,
             capabilities: ModelCapabilities {
-                streaming: false, tool_calling: false, vision: false, json_mode: false,
+                streaming: false,
+                tool_calling: false,
+                vision: false,
+                json_mode: false,
             },
         }
     }
@@ -259,8 +321,14 @@ mod tests {
         ModelRequest {
             model: "gpt-4.1-mini".to_owned(),
             messages: vec![
-                ModelMessage { role: ModelRole::System, content: "You review code.".to_owned() },
-                ModelMessage { role: ModelRole::User, content: "Review this.".to_owned() },
+                ModelMessage {
+                    role: ModelRole::System,
+                    content: "You review code.".to_owned(),
+                },
+                ModelMessage {
+                    role: ModelRole::User,
+                    content: "Review this.".to_owned(),
+                },
             ],
             max_output_tokens: 512,
             temperature: 0.2,
@@ -272,14 +340,21 @@ mod tests {
     }
 
     fn transport(status: u16, response: Vec<u8>) -> Arc<StubTransport> {
-        Arc::new(StubTransport { status, response, captured: Mutex::new(None) })
+        Arc::new(StubTransport {
+            status,
+            response,
+            captured: Mutex::new(None),
+        })
     }
 
     #[test]
     fn maps_completion_through_model_client() {
         let transport = transport(200, response());
-        let provider = OpenAiProvider::new("test-secret", descriptor(), transport.clone()).expect("provider");
-        let result = ModelClient::new(Arc::new(provider)).complete(&request()).expect("completion");
+        let provider =
+            OpenAiProvider::new("test-secret", descriptor(), transport.clone()).expect("provider");
+        let result = ModelClient::new(Arc::new(provider))
+            .complete(&request())
+            .expect("completion");
         assert_eq!(result.provider, "openai");
         assert_eq!(result.output, "Looks good.");
         assert_eq!(result.usage.total_tokens, 16);
@@ -295,9 +370,9 @@ mod tests {
 
     #[test]
     fn debug_redacts_api_key() {
-        let provider = OpenAiProvider::new(
-            "do-not-print", descriptor(), transport(200, response())
-        ).expect("provider");
+        let provider =
+            OpenAiProvider::new("do-not-print", descriptor(), transport(200, response()))
+                .expect("provider");
         let debug = format!("{provider:?}");
         assert!(!debug.contains("do-not-print"));
         assert!(debug.contains("[REDACTED]"));
@@ -310,9 +385,11 @@ mod tests {
             (429, ModelErrorKind::RateLimited, true),
         ] {
             let provider = OpenAiProvider::new(
-                "test-secret", descriptor(),
-                transport(status, b"secret response body".to_vec())
-            ).expect("provider");
+                "test-secret",
+                descriptor(),
+                transport(status, b"secret response body".to_vec()),
+            )
+            .expect("provider");
             let error = provider.complete(&request()).expect_err("status error");
             assert_eq!(error.kind, kind);
             assert_eq!(error.retryable, retryable);
@@ -323,26 +400,40 @@ mod tests {
     #[test]
     fn rejects_bad_usage_and_model_mismatch() {
         let invalid = br#"{"model":"gpt-4.1-mini","choices":[{"message":{"content":"x"},"finish_reason":"stop"}],"usage":{"prompt_tokens":2,"completion_tokens":3,"total_tokens":99}}"#.to_vec();
-        let provider = OpenAiProvider::new("k", descriptor(), transport(200, invalid)).expect("provider");
-        assert_eq!(provider.complete(&request()).expect_err("usage").kind, ModelErrorKind::MalformedResponse);
+        let provider =
+            OpenAiProvider::new("k", descriptor(), transport(200, invalid)).expect("provider");
+        assert_eq!(
+            provider.complete(&request()).expect_err("usage").kind,
+            ModelErrorKind::MalformedResponse
+        );
         let mismatch = br#"{"model":"other","choices":[{"message":{"content":"x"},"finish_reason":"stop"}],"usage":{"prompt_tokens":2,"completion_tokens":3,"total_tokens":5}}"#.to_vec();
-        let provider = OpenAiProvider::new("k", descriptor(), transport(200, mismatch)).expect("provider");
-        assert_eq!(provider.complete(&request()).expect_err("model").kind, ModelErrorKind::MalformedResponse);
+        let provider =
+            OpenAiProvider::new("k", descriptor(), transport(200, mismatch)).expect("provider");
+        assert_eq!(
+            provider.complete(&request()).expect_err("model").kind,
+            ModelErrorKind::MalformedResponse
+        );
     }
 
     #[test]
     fn rejects_oversized_response() {
         let provider = OpenAiProvider::new(
-            "k", descriptor(), transport(200, vec![b'x'; MAX_RESPONSE_BYTES + 1])
-        ).expect("provider");
-        assert_eq!(provider.complete(&request()).expect_err("size").kind, ModelErrorKind::MalformedResponse);
+            "k",
+            descriptor(),
+            transport(200, vec![b'x'; MAX_RESPONSE_BYTES + 1]),
+        )
+        .expect("provider");
+        assert_eq!(
+            provider.complete(&request()).expect_err("size").kind,
+            ModelErrorKind::MalformedResponse
+        );
     }
 
     #[test]
     fn rejects_newline_in_key() {
-        let error = OpenAiProvider::new(
-            "bad\nkey", descriptor(), transport(200, response())
-        ).expect_err("invalid key");
+        let error =
+            OpenAiProvider::new("bad\nkey", descriptor(), transport(200, response()))
+                .expect_err("invalid key");
         assert_eq!(error.kind, ModelErrorKind::Authentication);
     }
 }
