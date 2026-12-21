@@ -23,6 +23,16 @@ ATX and Setext headings are recognized by the Markdown parser. Heading-like text
 - Preserve source text as untrusted data; it never becomes an instruction or policy input.
 - No HTML rendering, script execution, link fetching, or external resource resolution occurs.
 
+## CLI usage
+
+The indexer can consume Markdown from standard input without opening the source path:
+
+```bash
+cat docs/architecture/SYSTEM_ARCHITECTURE.md | cargo run -p danai -- docs index-markdown --path docs/architecture/SYSTEM_ARCHITECTURE.md
+```
+
+Use `--max-document-bytes` and `--max-sections` to lower the default limits.
+
 ## Known limitations
 
 This is a structural Markdown index, not semantic documentation retrieval. It does not resolve links, ingest remote sites, interpret MDX components, extract code semantics, or rank evidence for a task. Section IDs depend on document ordering and are not content hashes.
