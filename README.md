@@ -164,9 +164,9 @@ CI runs RustSec checks against the committed dependency graph using `cargo audit
 
 See [M014 Dependency advisory gate](docs/engineering/M014_DEPENDENCY_ADVISORY_GATE.md).
 
-### OpenAI provider adapter boundary
+### OpenAI provider adapters
 
-The `danai-provider-openai` crate maps the provider-neutral model contract to OpenAI Chat Completions. Its HTTP transport is injected by the host; DANAI does not yet ship a production transport implementation. See [M016 OpenAI provider adapter](docs/engineering/M016_OPENAI_PROVIDER_ADAPTER.md) for the transport security requirements and limitations.
+The `danai-provider-openai` crate provides adapters for both Chat Completions and the newer Responses API. The Responses API adapter is available under `danai_provider_openai::responses`. Both adapters use an injected HTTP transport; DANAI does not yet ship a production network transport. See [M016 Chat Completions adapter](docs/engineering/M016_OPENAI_PROVIDER_ADAPTER.md) and [M017 Responses API adapter](docs/engineering/M017_OPENAI_RESPONSES_ADAPTER.md) for supported behavior and transport security requirements.
 
 ### Bounded repository context
 
