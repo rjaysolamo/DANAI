@@ -1,5 +1,7 @@
 //! Application-level use cases and startup validation.
 
+#![forbid(unsafe_code)]
+
 use anyhow::Result;
 use danai_config::DanaiConfig;
 
