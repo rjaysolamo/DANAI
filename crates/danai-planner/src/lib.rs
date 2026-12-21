@@ -285,11 +285,15 @@ fn validate_path_scope(scope: &PathScope) -> Result<(), PlanError> {
     if scope.path.trim().is_empty()
         || scope.path.contains('\\')
         || scope.path.contains(':')
+        || scope.path.contains(['*', '?', '[', ']'])
         || path.is_absolute()
         || path.components().any(|component| {
             matches!(
                 component,
-                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+                Component::CurDir
+                    | Component::ParentDir
+                    | Component::RootDir
+                    | Component::Prefix(_)
             )
         })
     {
@@ -390,6 +394,22 @@ mod tests {
         plan.steps[0].path_scopes[0].path = "/etc".to_owned();
         assert_eq!(
             plan.validate().expect_err("absolute path").kind,
+            PlanErrorKind::InvalidPath
+        );
+    }
+
+    #[test]
+    fn rejects_repository_root_and_wildcard_scopes() {
+        let mut plan = plan();
+        plan.steps[0].path_scopes[0].path = ".".to_owned();
+        assert_eq!(
+            plan.validate().expect_err("repository root").kind,
+            PlanErrorKind::InvalidPath
+        );
+
+        plan.steps[0].path_scopes[0].path = "src/**".to_owned();
+        assert_eq!(
+            plan.validate().expect_err("wildcard path").kind,
             PlanErrorKind::InvalidPath
         );
     }
