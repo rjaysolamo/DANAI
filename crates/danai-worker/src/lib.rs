@@ -124,20 +124,7 @@ impl VerificationWorker {
                 "bubblewrap verification workers are supported on Linux only",
             ));
         }
-        if authorization.action != ActionKind::RunVerification
-            || authorization.target_path.is_some()
-        {
-            return Err(WorkerError::new(
-                WorkerErrorKind::Unauthorized,
-                "worker requires a path-free RunVerification authorization",
-            ));
-        }
-        let check = authorization.verification.ok_or_else(|| {
-            WorkerError::new(
-                WorkerErrorKind::Unauthorized,
-                "authorization does not contain a typed verification check",
-            )
-        })?;
+        let check = authorized_check(authorization)?;
 
         let repository_root = repository_root.as_ref().canonicalize().map_err(|error| {
             WorkerError::new(WorkerErrorKind::InvalidRepository, error.to_string())
@@ -184,6 +171,23 @@ impl VerificationWorker {
             output_truncated: stdout.truncated || stderr.truncated,
         })
     }
+}
+
+fn authorized_check(
+    authorization: &AuthorizationDecision,
+) -> Result<VerificationCheck, WorkerError> {
+    if authorization.action != ActionKind::RunVerification || authorization.target_path.is_some() {
+        return Err(WorkerError::new(
+            WorkerErrorKind::Unauthorized,
+            "worker requires a path-free RunVerification authorization",
+        ));
+    }
+    authorization.verification.ok_or_else(|| {
+        WorkerError::new(
+            WorkerErrorKind::Unauthorized,
+            "authorization does not contain a typed verification check",
+        )
+    })
 }
 
 fn validate_config(config: &SandboxConfig) -> Result<(), WorkerError> {
@@ -395,6 +399,27 @@ mod tests {
             timeout: DEFAULT_TIMEOUT,
             max_output_bytes: DEFAULT_MAX_OUTPUT_BYTES,
         }
+    }
+
+    #[test]
+    fn requires_policy_authorization_for_a_typed_verification() {
+        let decision = AuthorizationDecision {
+            step_id: "verify".to_owned(),
+            action: ActionKind::RunVerification,
+            target_path: None,
+            verification: Some(VerificationCheck::CargoTest),
+        };
+        assert_eq!(authorized_check(&decision).expect("authorized"), VerificationCheck::CargoTest);
+
+        let missing = AuthorizationDecision { verification: None, ..decision.clone() };
+        assert_eq!(authorized_check(&missing).expect_err("missing check").kind, WorkerErrorKind::Unauthorized);
+
+        let wrong_action = AuthorizationDecision {
+            action: ActionKind::ReadFile,
+            target_path: Some("src/lib.rs".to_owned()),
+            ..decision
+        };
+        assert_eq!(authorized_check(&wrong_action).expect_err("wrong action").kind, WorkerErrorKind::Unauthorized);
     }
 
     #[test]
