@@ -6,7 +6,17 @@ It combines repository intelligence, official documentation retrieval, model-pro
 
 ## Project status
 
-Early implementation. The Rust workspace, configuration layer, application shell, CLI, and read-only local repository inventory are implemented. AI planning, source-content indexing, model integrations, code execution, and patch generation are not implemented yet.
+DANAI is an early-stage engineering agent foundation. The current Rust workspace includes:
+
+- Read-only repository inventory, Rust source analysis, and Markdown indexing.
+- Provider-neutral model contracts with a deterministic local stub provider (no production provider transport yet).
+- Bounded engineering-plan validation and a single-call plan-proposal runtime.
+- Task lifecycle and audit contracts, explicit policy authorization, and typed verification checks.
+- A Linux bubblewrap worker for approved Cargo verification only; no arbitrary shell execution.
+- Bounded unified-diff review and model-assisted patch proposals; proposals are not applied automatically.
+- Tamper-evident audit logging, locked dependency verification, and a RustSec advisory gate.
+
+The full autonomous workflow is not yet complete. Production model-provider integrations and credential handling, persistent task orchestration, general language workers, controlled patch application, and end-to-end agent scheduling remain future work. The verification worker is limited to typed Cargo checks and is not a general-purpose code execution service.
 
 ## Design principles
 
