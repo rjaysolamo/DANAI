@@ -57,7 +57,7 @@ impl OpenAiProvider {
         transport: Arc<dyn OpenAiTransport>,
     ) -> Result<Self, ModelError> {
         let api_key = api_key.into();
-        if api_key.trim().is_empty() || api_key.contains(['\r', '\n']) {
+        if api_key.trim().is_empty() || api_key.chars().any(|character| matches!(character, '\r' | '\n')) {
             return Err(ModelError::new(
                 ModelErrorKind::Authentication,
                 "OpenAI API key is missing or malformed",
