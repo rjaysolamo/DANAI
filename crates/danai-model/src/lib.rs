@@ -52,7 +52,11 @@ impl ModelRequest {
                 "message count is outside the supported range",
             ));
         }
-        if !self.messages.iter().any(|message| message.role == ModelRole::User) {
+        if !self
+            .messages
+            .iter()
+            .any(|message| message.role == ModelRole::User)
+        {
             return Err(ModelError::invalid_request(
                 "at least one user message is required",
             ));
@@ -66,16 +70,12 @@ impl ModelRequest {
                 "a message exceeds the configured byte limit",
             ));
         }
-        if self.max_output_tokens == 0
-            || self.max_output_tokens > descriptor.max_output_tokens
-        {
+        if self.max_output_tokens == 0 || self.max_output_tokens > descriptor.max_output_tokens {
             return Err(ModelError::invalid_request(
                 "requested output token limit is unsupported",
             ));
         }
-        if !self.temperature.is_finite()
-            || !(0.0..=MAX_TEMPERATURE).contains(&self.temperature)
-        {
+        if !self.temperature.is_finite() || !(0.0..=MAX_TEMPERATURE).contains(&self.temperature) {
             return Err(ModelError::invalid_request(
                 "temperature must be finite and between 0 and 2",
             ));
@@ -317,7 +317,9 @@ mod tests {
         let mut request = request();
         request.temperature = f32::NAN;
 
-        let error = client().complete(&request).expect_err("invalid temperature");
+        let error = client()
+            .complete(&request)
+            .expect_err("invalid temperature");
         assert_eq!(error.kind, ModelErrorKind::InvalidRequest);
     }
 
@@ -326,7 +328,9 @@ mod tests {
         let mut request = request();
         request.max_output_tokens = 1_025;
 
-        let error = client().complete(&request).expect_err("unsupported output size");
+        let error = client()
+            .complete(&request)
+            .expect_err("unsupported output size");
         assert_eq!(error.kind, ModelErrorKind::InvalidRequest);
     }
 
@@ -349,14 +353,20 @@ mod tests {
             })
             .collect();
         assert_eq!(
-            client().complete(&too_many).expect_err("too many messages").kind,
+            client()
+                .complete(&too_many)
+                .expect_err("too many messages")
+                .kind,
             ModelErrorKind::InvalidRequest
         );
 
         let mut too_large = request();
         too_large.messages[0].content = "x".repeat(MAX_MESSAGE_BYTES + 1);
         assert_eq!(
-            client().complete(&too_large).expect_err("message too large").kind,
+            client()
+                .complete(&too_large)
+                .expect_err("message too large")
+                .kind,
             ModelErrorKind::InvalidRequest
         );
     }
