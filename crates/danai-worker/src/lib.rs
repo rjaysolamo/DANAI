@@ -186,7 +186,9 @@ impl VerificationWorker {
 fn authorized_check(
     authorization: &AuthorizationDecision,
 ) -> Result<VerificationCheck, WorkerError> {
-    if authorization.action() != ActionKind::RunVerification || authorization.target_path().is_some() {
+    if authorization.action() != ActionKind::RunVerification
+        || authorization.target_path().is_some()
+    {
         return Err(WorkerError::new(
             WorkerErrorKind::Unauthorized,
             "worker requires a path-free RunVerification authorization",
@@ -526,7 +528,9 @@ mod tests {
             )
             .expect("read authorization");
         assert_eq!(
-            authorized_check(&wrong_action).expect_err("wrong action").kind,
+            authorized_check(&wrong_action)
+                .expect_err("wrong action")
+                .kind,
             WorkerErrorKind::Unauthorized
         );
     }
