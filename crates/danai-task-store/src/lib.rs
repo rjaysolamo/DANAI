@@ -130,7 +130,16 @@ pub struct TaskStore {
 impl TaskStore {
     /// Opens or creates a private ledger and verifies its complete hash chain.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, TaskStoreError> {
-        let (path, file) = open_ledger(path.as_ref())?;
+        Self::open_with_mode(path.as_ref(), true)
+    }
+
+    /// Opens an existing ledger without creating a file when the path is missing.
+    pub fn open_existing(path: impl AsRef<Path>) -> Result<Self, TaskStoreError> {
+        Self::open_with_mode(path.as_ref(), false)
+    }
+
+    fn open_with_mode(path: &Path, create: bool) -> Result<Self, TaskStoreError> {
+        let (path, file) = open_ledger(path, create)?;
         FileExt::lock_exclusive(&file)
             .map_err(|error| TaskStoreError::new(TaskStoreErrorKind::Lock, error.to_string()))?;
         let mut file = file;
@@ -303,7 +312,7 @@ impl TaskStore {
     }
 }
 
-fn open_ledger(path: &Path) -> Result<(PathBuf, File), TaskStoreError> {
+fn open_ledger(path: &Path, create: bool) -> Result<(PathBuf, File), TaskStoreError> {
     let file_name = path.file_name().ok_or_else(|| {
         TaskStoreError::new(TaskStoreErrorKind::InvalidPath, "ledger path has no file name")
     })?;
@@ -333,7 +342,7 @@ fn open_ledger(path: &Path) -> Result<(PathBuf, File), TaskStoreError> {
     }
 
     let mut options = OpenOptions::new();
-    options.read(true).write(true).create(true);
+    options.read(true).write(true).create(create);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -682,6 +691,13 @@ mod tests {
         let error = TaskStore::open(&path).expect_err("corrupt ledger must fail");
         assert_eq!(error.kind, TaskStoreErrorKind::CorruptLedger);
         let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn opening_existing_store_does_not_create_missing_path() {
+        let path = temp_path("missing");
+        assert!(TaskStore::open_existing(&path).is_err());
+        assert!(!path.exists());
     }
 
     #[test]
