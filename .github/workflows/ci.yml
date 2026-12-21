@@ -33,3 +33,8 @@ jobs:
         run: echo '# Smoke test' | cargo run -p danai -- docs index-markdown --path README.md
       - name: Smoke test plan validation CLI
         run: printf '%s' '{"goal":"CI smoke plan","max_parallel_steps":1,"steps":[{"id":"verify","title":"Verify plan","description":"Run the CI plan validation smoke test.","dependencies":[],"path_scopes":[],"verification":["cargo_test"],"risk":"low"}]}' | cargo run -p danai -- plan validate
+      - name: Smoke test audit log verification CLI
+        run: |
+          audit_file="$RUNNER_TEMP/danai-audit-smoke.jsonl"
+          : > "$audit_file"
+          cargo run -p danai -- audit verify "$audit_file"
