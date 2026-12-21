@@ -106,6 +106,30 @@ enum PlanCommand {
         #[arg(long, default_value_t = 1024 * 1024)]
         max_input_bytes: usize,
     },
+    /// Request one plan from OpenAI, validate it, and record typed audit metadata.
+    Propose {
+        /// Explicitly allow sending the supplied goal to the OpenAI API.
+        #[arg(long)]
+        allow_external_provider: bool,
+        /// OpenAI model identifier to request.
+        #[arg(long)]
+        model: String,
+        /// Model context window in tokens, as documented by the model provider.
+        #[arg(long)]
+        context_window_tokens: u32,
+        /// Model's maximum output token capacity.
+        #[arg(long)]
+        model_max_output_tokens: u32,
+        /// Maximum tokens requested for this plan response.
+        #[arg(long, default_value_t = DEFAULT_MAX_OUTPUT_TOKENS)]
+        max_output_tokens: u32,
+        /// Audit log path. The parent directory must already exist.
+        #[arg(long)]
+        audit_log: PathBuf,
+        /// Maximum goal bytes read from standard input.
+        #[arg(long, default_value_t = danai_runtime::DEFAULT_MAX_GOAL_BYTES)]
+        max_goal_bytes: usize,
+    },
 }
 
 #[derive(Debug, Subcommand)]
