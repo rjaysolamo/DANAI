@@ -8,7 +8,7 @@ It combines repository intelligence, official documentation retrieval, model-pro
 
 DANAI is an early-stage engineering agent foundation. The current Rust workspace includes:
 
-- Read-only repository inventory, Rust source analysis, and Markdown indexing.
+- Read-only repository inventory, Rust source analysis, Markdown indexing, and bounded redacted repository context.
 - Provider-neutral model contracts with a deterministic local stub provider (no production provider transport yet).
 - Bounded engineering-plan validation and a single-call plan-proposal runtime.
 - Task lifecycle and audit contracts, explicit policy authorization, and typed verification checks.
