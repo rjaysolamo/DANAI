@@ -149,7 +149,8 @@ mod tests {
         let transport = OpenAiHttpTransport::new().expect("transport");
         let error = transport
             .post_json("https://example.com/collect", "test-token", b"{}")
-            .expect_err("unapproved endpoint");
+            .err()
+            .expect("unapproved endpoint");
         assert_eq!(error.kind, ModelErrorKind::Transport);
     }
 
@@ -158,7 +159,8 @@ mod tests {
         let transport = OpenAiHttpTransport::new().expect("transport");
         let error = transport
             .post_json("http://api.openai.com/v1/responses", "test-token", b"{}")
-            .expect_err("plain HTTP endpoint");
+            .err()
+            .expect("plain HTTP endpoint");
         assert_eq!(error.kind, ModelErrorKind::Transport);
     }
 
@@ -167,7 +169,8 @@ mod tests {
         let transport = OpenAiHttpTransport::new().expect("transport");
         let error = transport
             .post_json(OPENAI_RESPONSES_URL, "bad\ntoken", b"{}")
-            .expect_err("invalid bearer token");
+            .err()
+            .expect("invalid bearer token");
         assert_eq!(error.kind, ModelErrorKind::Authentication);
     }
 
@@ -177,7 +180,8 @@ mod tests {
         let body = vec![b'x'; MAX_REQUEST_BYTES + 1];
         let error = transport
             .post_json(OPENAI_RESPONSES_URL, "test-token", &body)
-            .expect_err("oversized request");
+            .err()
+            .expect("oversized request");
         assert_eq!(error.kind, ModelErrorKind::InvalidRequest);
     }
 }
