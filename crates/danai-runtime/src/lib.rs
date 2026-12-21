@@ -404,7 +404,13 @@ mod tests {
         let error = runtime
             .propose_plan("Add a feature")
             .expect_err("oversized response");
-        assert!(matches!(error, RuntimeError::InvalidModelResponse(_)));
+        assert!(matches!(
+            error,
+            RuntimeError::Model(ModelError {
+                kind: danai_model::ModelErrorKind::MalformedResponse,
+                ..
+            })
+        ));
     }
 
     #[test]
