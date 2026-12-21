@@ -12,6 +12,7 @@ use std::fmt::{Display, Formatter};
 
 pub const DEFAULT_MAX_GOAL_BYTES: usize = 4_096;
 pub const DEFAULT_MAX_OUTPUT_TOKENS: u32 = 2_048;
+pub const MAX_MODEL_OUTPUT_BYTES: usize = 256 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RuntimeLimits {
@@ -40,6 +41,7 @@ pub struct PlanProposal {
 pub enum RuntimeError {
     InvalidConfiguration(String),
     InvalidGoal,
+    InvalidModelResponse(String),
     Model(ModelError),
     InvalidJson(String),
     InvalidPlan(PlanError),
@@ -52,6 +54,7 @@ impl Display for RuntimeError {
                 write!(formatter, "invalid runtime configuration: {message}")
             }
             Self::InvalidGoal => write!(formatter, "goal is empty or exceeds the configured limit"),
+            Self::InvalidModelResponse(message) => write!(formatter, "invalid model response: {message}"),
             Self::Model(error) => write!(formatter, "model request failed: {error}"),
             Self::InvalidJson(message) => {
                 write!(formatter, "model output is not valid plan JSON: {message}")
@@ -142,7 +145,17 @@ impl AgentRuntime {
                     "tool calls are not enabled in the planning runtime".to_owned(),
                 ));
             }
-            FinishReason::Stop | FinishReason::Unknown => {}
+            FinishReason::Stop => {}
+            FinishReason::Unknown => {
+                return Err(RuntimeError::InvalidModelResponse(
+                    "provider did not report a successful stop condition".to_owned(),
+                ));
+            }
+        }
+        if response.output.len() > MAX_MODEL_OUTPUT_BYTES {
+            return Err(RuntimeError::InvalidModelResponse(
+                "model output exceeded the configured byte limit".to_owned(),
+            ));
         }
 
         let plan: EngineeringPlan = serde_json::from_str(&response.output)
