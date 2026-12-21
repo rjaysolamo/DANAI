@@ -4,6 +4,9 @@
 //! every affected path. It never reads or writes repository files and never
 //! applies a patch.
 
+pub mod proposal;
+pub use proposal::{PatchProposal, PatchProposalError, PatchProposalRequest, propose_patch};
+
 use danai_planner::PlanStep;
 use danai_policy::{ActionKind, AuthorizationRequest, PolicySession};
 use std::error::Error;
