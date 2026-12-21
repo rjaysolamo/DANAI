@@ -519,9 +519,7 @@ fn wait_bounded(child: &mut Child, timeout: Duration) -> Result<(ExitStatus, boo
                 if let Err(wait_error) = wait_result {
                     return Err(WorkerError::new(
                         WorkerErrorKind::WaitFailed,
-                        format!(
-                            "wait failed: {message}; child cleanup failed: {wait_error}"
-                        ),
+                        format!("wait failed: {message}; child cleanup failed: {wait_error}"),
                     ));
                 }
 
@@ -716,7 +714,10 @@ mod tests {
 
         assert!(timed_out);
         assert!(!status.success());
-        assert_eq!(child.try_wait().expect("child state is readable"), Some(status));
+        assert_eq!(
+            child.try_wait().expect("child state is readable"),
+            Some(status)
+        );
         assert!(status.code().is_none() || status.signal().is_some());
     }
 
