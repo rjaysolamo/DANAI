@@ -293,13 +293,13 @@ fn validate_config(config: &SandboxConfig) -> Result<(), WorkerError> {
         ("Cargo registry cache", config.cargo_registry.as_ref()),
         ("Cargo git cache", config.cargo_git.as_ref()),
     ] {
-        if let Some(path) = path
-            && (!path.is_absolute() || !path.is_dir())
-        {
-            return Err(WorkerError::new(
-                WorkerErrorKind::InvalidConfiguration,
-                format!("{name} must be an existing absolute directory"),
-            ));
+        if let Some(path) = path {
+            if !path.is_absolute() || !path.is_dir() {
+                return Err(WorkerError::new(
+                    WorkerErrorKind::InvalidConfiguration,
+                    format!("{name} must be an existing absolute directory"),
+                ));
+            }
         }
     }
     Ok(())
@@ -496,6 +496,62 @@ fn join_capture(handle: JoinHandle<CapturedOutput>) -> Result<CapturedOutput, Wo
     })
 }
 
+const CHILD_REAP_TIMEOUT: Duration = Duration::from_secs(5);
+
+fn wait_for_child_exit<F>(
+    mut try_wait: F,
+    child_id: u32,
+    timeout: Duration,
+    context: &str,
+) -> Result<ExitStatus, WorkerError>
+where
+    F: FnMut() -> std::io::Result<Option<ExitStatus>>,
+{
+    let started = Instant::now();
+    loop {
+        match try_wait() {
+            Ok(Some(status)) => return Ok(status),
+            Ok(None) if started.elapsed() < timeout => {
+                thread::sleep(Duration::from_millis(10));
+            }
+            Ok(None) => {
+                return Err(WorkerError::new(
+                    WorkerErrorKind::WaitFailed,
+                    format!(
+                        "{context} (pid {child_id}) did not exit within {timeout:?} after termination",
+                    ),
+                ));
+            }
+            Err(error) => {
+                return Err(WorkerError::new(
+                    WorkerErrorKind::WaitFailed,
+                    format!("{context} (pid {child_id}) could not be reaped: {error}"),
+                ));
+            }
+        }
+    }
+}
+
+fn terminate_and_reap(
+    child: &mut Child,
+    kill_result: std::io::Result<()>,
+    context: &str,
+) -> Result<ExitStatus, WorkerError> {
+    let child_id = child.id();
+    if let Err(error) = kill_result {
+        if error.kind() != std::io::ErrorKind::InvalidInput {
+            return Err(WorkerError::new(
+                WorkerErrorKind::WaitFailed,
+                format!(
+                    "{context} (pid {child_id}) could not be terminated; refusing an unbounded wait: {error}",
+                ),
+            ));
+        }
+    }
+
+    wait_for_child_exit(|| child.try_wait(), child_id, CHILD_REAP_TIMEOUT, context)
+}
+
 fn wait_bounded(child: &mut Child, timeout: Duration) -> Result<(ExitStatus, bool), WorkerError> {
     let started = Instant::now();
     loop {
@@ -503,20 +559,16 @@ fn wait_bounded(child: &mut Child, timeout: Duration) -> Result<(ExitStatus, boo
             Ok(Some(status)) => return Ok((status, false)),
             Ok(None) if started.elapsed() < timeout => thread::sleep(Duration::from_millis(25)),
             Ok(None) => {
-                child.kill().map_err(|error| {
-                    WorkerError::new(WorkerErrorKind::WaitFailed, error.to_string())
-                })?;
-                let status = child.wait().map_err(|error| {
-                    WorkerError::new(WorkerErrorKind::WaitFailed, error.to_string())
-                })?;
+                let kill_result = child.kill();
+                let status = terminate_and_reap(child, kill_result, "timed-out child")?;
                 return Ok((status, true));
             }
             Err(error) => {
-                let _ = child.kill();
-                return Err(WorkerError::new(
-                    WorkerErrorKind::WaitFailed,
-                    error.to_string(),
-                ));
+                let message = error.to_string();
+                let kill_result = child.kill();
+                let cleanup_context = format!("wait failed: {message}; child after wait failure");
+                terminate_and_reap(child, kill_result, &cleanup_context)?;
+                return Err(WorkerError::new(WorkerErrorKind::WaitFailed, message));
             }
         }
     }
@@ -682,6 +734,70 @@ mod tests {
                 .kind,
             WorkerErrorKind::InvalidConfiguration
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn wait_timeout_kills_and_reaps_child() {
+        use std::os::unix::process::ExitStatusExt;
+
+        let mut child = Command::new("sleep")
+            .arg("5")
+            .spawn()
+            .expect("sleep command is available");
+        let (status, timed_out) =
+            wait_bounded(&mut child, Duration::from_millis(10)).expect("timeout cleanup");
+
+        assert!(timed_out);
+        assert!(!status.success());
+        assert_eq!(
+            child.try_wait().expect("child state is readable"),
+            Some(status)
+        );
+        assert!(status.code().is_none() || status.signal().is_some());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reap_timeout_is_bounded_when_child_does_not_exit() {
+        let child_id = 42;
+        let started = Instant::now();
+        let error = wait_for_child_exit(
+            || Ok(None),
+            child_id,
+            Duration::from_millis(20),
+            "test child",
+        )
+        .expect_err("child that never exits must time out");
+
+        assert_eq!(error.kind, WorkerErrorKind::WaitFailed);
+        assert!(error.to_string().contains("did not exit"));
+        assert!(error.to_string().contains(&child_id.to_string()));
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_kill_does_not_enter_an_unbounded_wait() {
+        let mut child = Command::new("sleep")
+            .arg("5")
+            .spawn()
+            .expect("sleep command is available");
+        let pid = child.id();
+        let started = Instant::now();
+        let error = terminate_and_reap(
+            &mut child,
+            Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied)),
+            "test child",
+        )
+        .expect_err("failed kill must return without waiting");
+        assert_eq!(error.kind, WorkerErrorKind::WaitFailed);
+        assert!(error.to_string().contains("refusing an unbounded wait"));
+        assert!(error.to_string().contains(&pid.to_string()));
+        assert!(started.elapsed() < Duration::from_secs(1));
+
+        child.kill().expect("test cleanup kills child");
+        child.wait().expect("test cleanup reaps child");
     }
 
     #[test]
