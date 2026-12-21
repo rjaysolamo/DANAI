@@ -14,6 +14,8 @@ use std::error::Error;
 use std::fmt::{Display, Formatter};
 
 pub const MAX_BINDING_FIELD_BYTES: usize = 256;
+pub const MAX_SNAPSHOT_FILES: usize = 4_096;
+pub const MAX_SNAPSHOT_BYTES: usize = 64 * 1024 * 1024;
 const APPROVAL_DOMAIN: &[u8] = b"DANAI_PATCH_APPLICATION_APPROVAL_V1";
 
 /// Immutable identifiers that bind an approval to one task and workspace.
@@ -55,11 +57,13 @@ pub fn confirm_patch_application(
     patch: &str,
     binding: &PatchApplicationBinding,
     step: &PlanStep,
+    source_files: &BTreeMap<String, String>,
 ) -> Result<PatchApplicationApproval, PatchApplicationError> {
     binding.validate()?;
     validate_patch_and_step_bounds(patch, step)?;
+    validate_snapshot_bounds(source_files)?;
     Ok(PatchApplicationApproval {
-        digest: approval_digest(patch, binding, step),
+        digest: approval_digest(patch, binding, step, source_files),
     })
 }
 
@@ -124,7 +128,8 @@ pub fn apply_reviewed_patch_to_snapshot(
 ) -> Result<PatchApplicationResult, PatchApplicationError> {
     binding.validate()?;
     validate_patch_and_step_bounds(patch, step)?;
-    if approval.digest != approval_digest(patch, binding, step) {
+    validate_snapshot_bounds(source_files)?;
+    if approval.digest != approval_digest(patch, binding, step, source_files) {
         return Err(PatchApplicationError::ApprovalMismatch);
     }
 
@@ -188,6 +193,7 @@ fn approval_digest(
     patch: &str,
     binding: &PatchApplicationBinding,
     step: &PlanStep,
+    source_files: &BTreeMap<String, String>,
 ) -> [u8; 32] {
     let mut hasher = Sha256::new();
     hasher.update(APPROVAL_DOMAIN);
@@ -196,11 +202,37 @@ fn approval_digest(
     hash_field(&mut hasher, binding.base_revision.as_bytes());
     hash_field(&mut hasher, binding.workspace_id.as_bytes());
     hash_field(&mut hasher, step.id.as_bytes());
+    hash_field(&mut hasher, step.title.as_bytes());
+    hash_field(&mut hasher, step.description.as_bytes());
     for scope in &step.path_scopes {
         hash_field(&mut hasher, scope.path.as_bytes());
         hasher.update([u8::from(scope.include_descendants)]);
     }
+    for (path, contents) in source_files {
+        hash_field(&mut hasher, path.as_bytes());
+        hash_field(&mut hasher, contents.as_bytes());
+    }
     hasher.finalize().into()
+}
+
+fn validate_snapshot_bounds(
+    source_files: &BTreeMap<String, String>,
+) -> Result<(), PatchApplicationError> {
+    let total = source_files.values().try_fold(0usize, |total, contents| {
+        total.checked_add(contents.len())
+    });
+    if source_files.len() > MAX_SNAPSHOT_FILES
+        || total.is_none_or(|bytes| bytes > MAX_SNAPSHOT_BYTES)
+        || source_files.iter().any(|(path, contents)| {
+            path.is_empty()
+                || path.len() > crate::proposal::MAX_STEP_PATH_BYTES
+                || path.chars().any(char::is_control)
+                || contents.len() > MAX_SNAPSHOT_BYTES
+        })
+    {
+        return Err(PatchApplicationError::InvalidStep);
+    }
+    Ok(())
 }
 
 fn hash_field(hasher: &mut Sha256, value: &[u8]) {
@@ -264,10 +296,14 @@ fn apply_file_patch(
         while index < patch_lines.len() && !patch_lines[index].starts_with("diff --git ") {
             let (old_start, old_count, new_count) = parse_hunk_ranges(patch_lines[index])
                 .ok_or_else(|| PatchApplicationError::HunkMismatch(target_path.to_owned()))?;
-            if old_count == 0 || new_count == 0 {
+            if old_count == 0 && new_count == 0 {
                 return Err(PatchApplicationError::HunkMismatch(target_path.to_owned()));
             }
-            let hunk_start = old_start.saturating_sub(1);
+            let hunk_start = if old_count == 0 {
+                old_start
+            } else {
+                old_start.saturating_sub(1)
+            };
             if hunk_start < source_cursor || hunk_start > source_lines.len() {
                 return Err(PatchApplicationError::HunkMismatch(target_path.to_owned()));
             }
@@ -395,7 +431,7 @@ mod tests {
             "crates/danai-core/src/lib.rs".to_owned(),
             original.to_owned(),
         )]);
-        let approval = confirm_patch_application(patch(), &binding(), &step()).expect("approval");
+        let approval = confirm_patch_application(patch(), &binding(), &step(), &source).expect("approval");
         let (mut review, mut apply) = policies();
         let result = apply_reviewed_patch_to_snapshot(
             patch(), &step(), &mut review, &mut apply, false, &binding(), &approval, &source,
@@ -412,11 +448,11 @@ mod tests {
 
     #[test]
     fn rejects_approval_replay_for_changed_patch_or_workspace() {
-        let approval = confirm_patch_application(patch(), &binding(), &step()).expect("approval");
         let source = BTreeMap::from([(
             "crates/danai-core/src/lib.rs".to_owned(),
             "pub fn old() {}\npub fn tail() {}\n".to_owned(),
         )]);
+        let approval = confirm_patch_application(patch(), &binding(), &step(), &source).expect("approval");
         let mut changed_binding = binding();
         changed_binding.workspace_id = "another-workspace".to_owned();
         let (mut review, mut apply) = policies();
@@ -431,8 +467,8 @@ mod tests {
 
     #[test]
     fn rejects_missing_file_and_hunk_mismatch_without_returning_partial_result() {
-        let approval = confirm_patch_application(patch(), &binding(), &step()).expect("approval");
         let empty = BTreeMap::new();
+        let approval = confirm_patch_application(patch(), &binding(), &step(), &empty).expect("approval");
         let (mut review, mut apply) = policies();
         assert!(matches!(
             apply_reviewed_patch_to_snapshot(
@@ -456,11 +492,11 @@ mod tests {
 
     #[test]
     fn rejects_when_application_is_disabled_by_policy() {
-        let approval = confirm_patch_application(patch(), &binding(), &step()).expect("approval");
         let source = BTreeMap::from([(
             "crates/danai-core/src/lib.rs".to_owned(),
             "pub fn old() {}\npub fn tail() {}\n".to_owned(),
         )]);
+        let approval = confirm_patch_application(patch(), &binding(), &step(), &source).expect("approval");
         let mut review = PolicySession::new(Policy::default()).expect("review");
         let mut apply = PolicySession::new(Policy::default()).expect("apply");
         assert!(matches!(
