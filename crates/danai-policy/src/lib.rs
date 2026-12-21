@@ -95,7 +95,10 @@ pub struct PolicyError {
 
 impl PolicyError {
     fn new(kind: PolicyErrorKind, message: impl Into<String>) -> Self {
-        Self { kind, message: message.into() }
+        Self {
+            kind,
+            message: message.into(),
+        }
     }
 }
 
@@ -132,7 +135,10 @@ impl PolicySession {
             normalize_repository_path(denied_path)?;
         }
 
-        Ok(Self { policy, actions_by_step: BTreeMap::new() })
+        Ok(Self {
+            policy,
+            actions_by_step: BTreeMap::new(),
+        })
     }
 
     /// Authorizes one proposed action and consumes one per-step action slot.
@@ -143,7 +149,11 @@ impl PolicySession {
         step: &PlanStep,
         request: &AuthorizationRequest,
     ) -> Result<AuthorizationDecision, PolicyError> {
-        let used = self.actions_by_step.get(&step.id).copied().unwrap_or_default();
+        let used = self
+            .actions_by_step
+            .get(&step.id)
+            .copied()
+            .unwrap_or_default();
         if used >= self.policy.max_actions_per_step {
             return Err(PolicyError::new(
                 PolicyErrorKind::ActionLimitReached,
@@ -232,7 +242,10 @@ impl PolicySession {
             _ => {}
         }
 
-        if matches!(request.action, ActionKind::ProposePatch | ActionKind::ApplyPatch) {
+        if matches!(
+            request.action,
+            ActionKind::ProposePatch | ActionKind::ApplyPatch
+        ) {
             if request.patch_bytes == 0 || request.patch_bytes > self.policy.max_patch_bytes {
                 return Err(PolicyError::new(
                     PolicyErrorKind::PatchTooLarge,
@@ -256,7 +269,10 @@ impl PolicySession {
     }
 
     pub fn actions_used(&self, step_id: &str) -> usize {
-        self.actions_by_step.get(step_id).copied().unwrap_or_default()
+        self.actions_by_step
+            .get(step_id)
+            .copied()
+            .unwrap_or_default()
     }
 
     fn ensure_not_denied(&self, target: &str) -> Result<(), PolicyError> {
@@ -276,9 +292,8 @@ impl PolicySession {
 
     fn ensure_in_scope(&self, step: &PlanStep, target: &str) -> Result<(), PolicyError> {
         if step.path_scopes.iter().any(|scope| {
-            normalize_repository_path(&scope.path).is_ok_and(|prefix| {
-                path_matches(&prefix, target, scope.include_descendants)
-            })
+            normalize_repository_path(&scope.path)
+                .is_ok_and(|prefix| path_matches(&prefix, target, scope.include_descendants))
         }) {
             return Ok(());
         }
@@ -294,7 +309,9 @@ fn normalize_repository_path(value: &str) -> Result<String, PolicyError> {
     let path = Path::new(value);
     if value.trim().is_empty()
         || value.len() > MAX_REPOSITORY_PATH_BYTES
-        || value.chars().any(|character| matches!(character, '*' | '?' | '[' | ']'))
+        || value
+            .chars()
+            .any(|character| matches!(character, '*' | '?' | '[' | ']'))
         || value.contains('\\')
         || value.contains(':')
         || value.contains('\0')
@@ -331,7 +348,10 @@ fn path_matches(scope: &str, target: &str, descendants: bool) -> bool {
     if scope == target {
         return true;
     }
-    descendants && target.strip_prefix(scope).is_some_and(|suffix| suffix.starts_with('/'))
+    descendants
+        && target
+            .strip_prefix(scope)
+            .is_some_and(|suffix| suffix.starts_with('/'))
 }
 
 fn is_intrinsically_denied(path: &str) -> bool {
@@ -392,14 +412,27 @@ mod tests {
     fn allows_scoped_read_and_patch_proposal_but_not_application_by_default() {
         let mut session = PolicySession::new(Policy::default()).expect("valid policy");
         let read = request(ActionKind::ReadFile, Some("crates/danai-core/src/lib.rs"));
-        assert_eq!(session.authorize(&step(RiskLevel::Low), &read).expect("read").target_path.as_deref(), Some("crates/danai-core/src/lib.rs"));
+        assert_eq!(
+            session
+                .authorize(&step(RiskLevel::Low), &read)
+                .expect("read")
+                .target_path
+                .as_deref(),
+            Some("crates/danai-core/src/lib.rs")
+        );
 
-        let proposal = request(ActionKind::ProposePatch, Some("crates/danai-core/src/lib.rs"));
+        let proposal = request(
+            ActionKind::ProposePatch,
+            Some("crates/danai-core/src/lib.rs"),
+        );
         assert!(session.authorize(&step(RiskLevel::Low), &proposal).is_ok());
 
         let apply = request(ActionKind::ApplyPatch, Some("crates/danai-core/src/lib.rs"));
         assert_eq!(
-            session.authorize(&step(RiskLevel::Low), &apply).expect_err("apply disabled").kind,
+            session
+                .authorize(&step(RiskLevel::Low), &apply)
+                .expect_err("apply disabled")
+                .kind,
             PolicyErrorKind::ActionDisabled
         );
     }
@@ -407,7 +440,11 @@ mod tests {
     #[test]
     fn rejects_paths_outside_scope_and_prefix_confusion() {
         let mut session = PolicySession::new(Policy::default()).expect("valid policy");
-        for path in ["crates/danai-core2/src/lib.rs", "../danai-core/src/lib.rs", "/etc/passwd"] {
+        for path in [
+            "crates/danai-core2/src/lib.rs",
+            "../danai-core/src/lib.rs",
+            "/etc/passwd",
+        ] {
             let req = request(ActionKind::ReadFile, Some(path));
             assert!(session.authorize(&step(RiskLevel::Low), &req).is_err());
         }
@@ -425,7 +462,10 @@ mod tests {
         ] {
             let req = request(ActionKind::ReadFile, Some(path));
             assert_eq!(
-                session.authorize(&step(RiskLevel::Low), &req).expect_err("denied path").kind,
+                session
+                    .authorize(&step(RiskLevel::Low), &req)
+                    .expect_err("denied path")
+                    .kind,
                 PolicyErrorKind::DeniedPath
             );
         }
@@ -433,46 +473,79 @@ mod tests {
 
     #[test]
     fn patch_application_requires_separate_explicit_approval() {
-        let policy = Policy { allow_patch_application: true, ..Policy::default() };
+        let policy = Policy {
+            allow_patch_application: true,
+            ..Policy::default()
+        };
         let mut session = PolicySession::new(policy).expect("valid policy");
         let req = request(ActionKind::ApplyPatch, Some("crates/danai-core/src/lib.rs"));
         assert_eq!(
-            session.authorize(&step(RiskLevel::Low), &req).expect_err("approval required").kind,
+            session
+                .authorize(&step(RiskLevel::Low), &req)
+                .expect_err("approval required")
+                .kind,
             PolicyErrorKind::ApprovalRequired
         );
 
-        let approved = AuthorizationRequest { patch_application_approved: true, ..req };
+        let approved = AuthorizationRequest {
+            patch_application_approved: true,
+            ..req
+        };
         assert!(session.authorize(&step(RiskLevel::Low), &approved).is_ok());
     }
 
     #[test]
     fn requires_approval_for_high_risk_actions() {
         let mut session = PolicySession::new(Policy::default()).expect("valid policy");
-        let req = request(ActionKind::ProposePatch, Some("crates/danai-core/src/lib.rs"));
+        let req = request(
+            ActionKind::ProposePatch,
+            Some("crates/danai-core/src/lib.rs"),
+        );
         assert_eq!(
-            session.authorize(&step(RiskLevel::High), &req).expect_err("approval required").kind,
+            session
+                .authorize(&step(RiskLevel::High), &req)
+                .expect_err("approval required")
+                .kind,
             PolicyErrorKind::ApprovalRequired
         );
 
-        let approved = AuthorizationRequest { high_risk_approved: true, ..req };
+        let approved = AuthorizationRequest {
+            high_risk_approved: true,
+            ..req
+        };
         assert!(session.authorize(&step(RiskLevel::High), &approved).is_ok());
     }
 
     #[test]
     fn enforces_patch_size_and_per_step_action_budget() {
-        let policy = Policy { max_patch_bytes: 64, max_actions_per_step: 1, ..Policy::default() };
+        let policy = Policy {
+            max_patch_bytes: 64,
+            max_actions_per_step: 1,
+            ..Policy::default()
+        };
         let mut session = PolicySession::new(policy).expect("valid policy");
-        let oversized = request(ActionKind::ProposePatch, Some("crates/danai-core/src/lib.rs"));
+        let oversized = request(
+            ActionKind::ProposePatch,
+            Some("crates/danai-core/src/lib.rs"),
+        );
         assert_eq!(
-            session.authorize(&step(RiskLevel::Low), &oversized).expect_err("patch too large").kind,
+            session
+                .authorize(&step(RiskLevel::Low), &oversized)
+                .expect_err("patch too large")
+                .kind,
             PolicyErrorKind::PatchTooLarge
         );
         assert_eq!(session.actions_used("edit-core"), 0);
 
         let read = request(ActionKind::ReadFile, Some("crates/danai-core/src/lib.rs"));
-        session.authorize(&step(RiskLevel::Low), &read).expect("first action");
+        session
+            .authorize(&step(RiskLevel::Low), &read)
+            .expect("first action");
         assert_eq!(
-            session.authorize(&step(RiskLevel::Low), &read).expect_err("budget exhausted").kind,
+            session
+                .authorize(&step(RiskLevel::Low), &read)
+                .expect_err("budget exhausted")
+                .kind,
             PolicyErrorKind::ActionLimitReached
         );
     }
@@ -489,7 +562,10 @@ mod tests {
             verification: Some(VerificationCheck::CargoClippy),
         };
         assert_eq!(
-            session.authorize(&step(RiskLevel::Low), &req).expect_err("not declared").kind,
+            session
+                .authorize(&step(RiskLevel::Low), &req)
+                .expect_err("not declared")
+                .kind,
             PolicyErrorKind::VerificationNotDeclared
         );
         let allowed = AuthorizationRequest {
@@ -501,13 +577,33 @@ mod tests {
 
     #[test]
     fn rejects_invalid_policy_and_denied_path_configuration() {
-        let invalid = Policy { max_actions_per_step: 0, ..Policy::default() };
-        assert_eq!(PolicySession::new(invalid).expect_err("invalid").kind, PolicyErrorKind::InvalidPolicy);
+        let invalid = Policy {
+            max_actions_per_step: 0,
+            ..Policy::default()
+        };
+        assert_eq!(
+            PolicySession::new(invalid).expect_err("invalid").kind,
+            PolicyErrorKind::InvalidPolicy
+        );
 
-        let invalid = Policy { denied_paths: vec!["../outside".to_owned()], ..Policy::default() };
-        assert_eq!(PolicySession::new(invalid).expect_err("invalid path").kind, PolicyErrorKind::InvalidPath);
+        let invalid = Policy {
+            denied_paths: vec!["../outside".to_owned()],
+            ..Policy::default()
+        };
+        assert_eq!(
+            PolicySession::new(invalid).expect_err("invalid path").kind,
+            PolicyErrorKind::InvalidPath
+        );
 
-        let invalid = Policy { max_patch_bytes: HARD_MAX_PATCH_BYTES + 1, ..Policy::default() };
-        assert_eq!(PolicySession::new(invalid).expect_err("unbounded patch limit").kind, PolicyErrorKind::InvalidPolicy);
+        let invalid = Policy {
+            max_patch_bytes: HARD_MAX_PATCH_BYTES + 1,
+            ..Policy::default()
+        };
+        assert_eq!(
+            PolicySession::new(invalid)
+                .expect_err("unbounded patch limit")
+                .kind,
+            PolicyErrorKind::InvalidPolicy
+        );
     }
 }
