@@ -15,3 +15,4 @@ danai-application = { path = "../danai-application" }
 danai-config = { path = "../danai-config" }
 danai-repository = { path = "../danai-repository" }
 danai-language = { path = "../danai-language" }
+danai-docs = { path = "../danai-docs" }
