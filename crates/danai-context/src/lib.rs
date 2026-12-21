@@ -197,7 +197,7 @@ fn read_inventoried_file(
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        if before.dev() != opened.dev() || before.ino() != opened.ino() {
+        if before.dev() != opened.dev() || before.ino() != opened.ino() || opened.nlink() > 1 {
             return Ok(None);
         }
     }
@@ -469,6 +469,28 @@ mod tests {
         assert!(context.files.is_empty());
         assert_eq!(context.omitted_files, 2);
         assert!(context.truncated);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn excludes_hard_links_to_files_outside_repository() {
+        let root = tempfile::tempdir().expect("temporary repository");
+        let outside = tempfile::tempdir().expect("outside directory");
+        fs::write(
+            outside.path().join("secret.rs"),
+            "const API_KEY: &str = \"outside-hardlink-secret\";",
+        )
+        .expect("outside secret");
+        fs::hard_link(
+            outside.path().join("secret.rs"),
+            root.path().join("linked.rs"),
+        )
+        .expect("create hard link");
+
+        let context = build_repository_context(root.path(), ContextOptions::default())
+            .expect("context assembly");
+        assert!(context.files.is_empty());
+        assert_eq!(context.omitted_files, 1);
     }
 
     #[test]
