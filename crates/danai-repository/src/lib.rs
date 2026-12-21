@@ -123,6 +123,7 @@ impl RepositoryScanner {
             .hidden(false)
             .git_ignore(true)
             .git_exclude(true)
+            .require_git(false)
             .parents(false)
             .follow_links(false)
             .filter_entry(move |entry| {
