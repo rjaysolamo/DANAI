@@ -703,7 +703,7 @@ mod tests {
             .windows("Task".len())
             .position(|window| window == b"Task")
             .expect("description bytes");
-        bytes[position] = b"X";
+        bytes[position] = b'X';
         fs::write(&path, bytes).expect("corrupt ledger");
 
         let error = TaskStore::open(&path).expect_err("corrupt ledger must fail");
