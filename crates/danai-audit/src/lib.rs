@@ -160,9 +160,11 @@ impl AuditLog {
         let result = append_locked(&mut file, event);
         let unlock = FileExt::unlock(&*file)
             .map_err(|error| AuditError::new(AuditErrorKind::Lock, error.to_string()));
-        let record = result?;
-        unlock?;
-        Ok(record)
+        match (result, unlock) {
+            (Ok(record), Ok(())) => Ok(record),
+            (Err(error), _) => Err(error),
+            (Ok(_), Err(error)) => Err(error),
+        }
     }
 
     /// Re-verifies the complete chain from disk.
@@ -480,6 +482,47 @@ mod tests {
             AuditErrorKind::CorruptChain
         );
 
+        fs::remove_file(path).expect("remove test log");
+    }
+
+    #[test]
+    fn releases_file_lock_after_append_validation_failure() {
+        let path = path();
+        let log = AuditLog::open(&path).expect("open audit log");
+        log.append(event(
+            AuditEventKind::PlanValidated,
+            AuditOutcome::Succeeded,
+        ))
+        .expect("append initial record");
+
+        let original = fs::read(&path).expect("read original audit log");
+        let mut tampered = original.clone();
+        tampered[0] ^= 1;
+        fs::write(&path, tampered).expect("tamper audit log");
+        assert_eq!(
+            log.append(event(
+                AuditEventKind::PatchReviewed,
+                AuditOutcome::Succeeded,
+            ))
+            .expect_err("corrupt chain must reject append")
+            .kind,
+            AuditErrorKind::Serialization
+        );
+
+        fs::write(&path, original).expect("restore audit log");
+        log.append(event(
+            AuditEventKind::PatchReviewed,
+            AuditOutcome::Succeeded,
+        ))
+        .expect("append succeeds after restoring chain and releasing lock");
+
+        assert_eq!(
+            AuditLog::verify(&path)
+                .expect("valid restored chain")
+                .record_count,
+            2
+        );
+        drop(log);
         fs::remove_file(path).expect("remove test log");
     }
 
