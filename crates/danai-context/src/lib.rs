@@ -191,6 +191,13 @@ fn read_inventoried_file(
     if !opened.is_file() || opened.len() != before.len() {
         return Ok(None);
     }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if before.dev() != opened.dev() || before.ino() != opened.ino() {
+            return Ok(None);
+        }
+    }
     let canonical_after = fs::canonicalize(&candidate)?;
     if canonical_after != canonical || !canonical_after.starts_with(root) {
         return Ok(None);
