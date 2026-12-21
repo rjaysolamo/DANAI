@@ -332,7 +332,13 @@ fn calculate_hash(
     };
     let serialized = serde_json::to_vec(&payload)?;
     let digest = Sha256::digest(serialized);
-    Ok(digest.iter().map(|byte| format!("{byte:02x}")).collect())
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut encoded = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        encoded.push(HEX[(byte >> 4) as usize] as char);
+        encoded.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    Ok(encoded)
 }
 
 fn validate_event(event: &AuditEvent) -> Result<(), AuditError> {
@@ -386,8 +392,8 @@ fn validate_event(event: &AuditEvent) -> Result<(), AuditError> {
 }
 
 fn open_file(path: &Path, read: bool, create: bool) -> Result<File, AuditError> {
-    if let Ok(metadata) = fs::symlink_metadata(path)
-        && metadata.file_type().is_symlink()
+    if fs::symlink_metadata(path)
+        .is_ok_and(|metadata| metadata.file_type().is_symlink())
     {
         return Err(AuditError::new(
             AuditErrorKind::InvalidPath,
