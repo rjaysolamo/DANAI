@@ -503,12 +503,23 @@ fn wait_bounded(child: &mut Child, timeout: Duration) -> Result<(ExitStatus, boo
             Ok(Some(status)) => return Ok((status, false)),
             Ok(None) if started.elapsed() < timeout => thread::sleep(Duration::from_millis(25)),
             Ok(None) => {
-                child.kill().map_err(|error| {
-                    WorkerError::new(WorkerErrorKind::WaitFailed, error.to_string())
-                })?;
+                let kill_result = child.kill();
                 let status = child.wait().map_err(|error| {
-                    WorkerError::new(WorkerErrorKind::WaitFailed, error.to_string())
+                    WorkerError::new(
+                        WorkerErrorKind::WaitFailed,
+                        format!("timed-out child could not be reaped: {error}"),
+                    )
                 })?;
+
+                if let Err(error) = kill_result
+                    && error.kind() != std::io::ErrorKind::InvalidInput
+                {
+                    return Err(WorkerError::new(
+                        WorkerErrorKind::WaitFailed,
+                        format!("timed-out child was reaped but kill failed: {error}"),
+                    ));
+                }
+
                 return Ok((status, true));
             }
             Err(error) => {
