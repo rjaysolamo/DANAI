@@ -8,10 +8,17 @@ use danai_config::DanaiConfig;
 use danai_context::{ContextOptions, build_repository_context};
 use danai_docs::{DEFAULT_MAX_DOCUMENT_BYTES, DEFAULT_MAX_SECTIONS, index_markdown};
 use danai_language::{DEFAULT_MAX_SOURCE_BYTES, analyze_rust_source};
+use danai_model::{ModelCapabilities, ModelClient, ModelDescriptor};
 use danai_planner::EngineeringPlan;
+use danai_provider_openai::{
+    http::OpenAiHttpTransport,
+    responses::OpenAiResponsesProvider,
+};
 use danai_repository::{RepositoryScanner, ScanOptions};
+use danai_runtime::{AgentRuntime, RuntimeLimits, DEFAULT_MAX_OUTPUT_TOKENS};
 use std::io::Read;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 #[derive(Debug, Parser)]
 #[command(name = "danai", version, about = "Autonomous AI engineering agent")]
