@@ -18,7 +18,8 @@ On Linux, it constructs a bubblewrap command with:
 - read-only Rust toolchain and optional Cargo registry/git cache mounts;
 - a temporary writable HOME, Cargo home, and target directory;
 - no host HOME or Cargo config mount;
-- 300 seconds of CPU time, address-space, process-count, file-size, and open-file limits via prlimit;
+- 300 seconds of CPU time, address-space, process-count (512), file-size, and open-file limits via prlimit;
+- Cargo verification parallelism limited to two jobs;
 - a 4 GiB cap on the writable tmpfs used for HOME, Cargo state, and build artifacts;
 - an overall wall-clock timeout and bounded stdout/stderr capture.
 
