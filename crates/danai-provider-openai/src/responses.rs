@@ -5,7 +5,7 @@
 //! finite timeouts, redirect refusal, and secret-safe logging.
 
 use super::{
-    HttpResponse, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, OpenAiTransport, map_status, malformed,
+    HttpResponse, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, OpenAiTransport, malformed, map_status,
 };
 use danai_model::{
     FinishReason, ModelDescriptor, ModelError, ModelErrorKind, ModelProvider, ModelRequest,
@@ -43,11 +43,7 @@ impl OpenAiResponsesProvider {
         transport: Arc<dyn OpenAiTransport>,
     ) -> Result<Self, ModelError> {
         let api_key = api_key.into();
-        if api_key.trim().is_empty()
-            || !api_key
-                .bytes()
-                .all(|byte| (0x21..=0x7e).contains(&byte))
-        {
+        if api_key.trim().is_empty() || !api_key.bytes().all(|byte| (0x21..=0x7e).contains(&byte)) {
             return Err(ModelError::new(
                 ModelErrorKind::Authentication,
                 "OpenAI API key is missing or malformed",
@@ -167,9 +163,7 @@ impl ModelProvider for OpenAiResponsesProvider {
                 )
             })?;
         if bytes.len() > MAX_RESPONSE_BYTES {
-            return Err(malformed(
-                "OpenAI Responses body exceeded the byte limit",
-            ));
+            return Err(malformed("OpenAI Responses body exceeded the byte limit"));
         }
         decode_response(&bytes, &self.descriptor.id)
     }
@@ -230,10 +224,8 @@ fn decode_response(body: &[u8], requested_model: &str) -> Result<ModelResponse, 
                 for part in content {
                     match part.get("type").and_then(Value::as_str) {
                         Some("output_text") => {
-                            let text = part
-                                .get("text")
-                                .and_then(Value::as_str)
-                                .ok_or_else(|| {
+                            let text =
+                                part.get("text").and_then(Value::as_str).ok_or_else(|| {
                                     malformed("OpenAI Responses output text is malformed")
                                 })?;
                             output.push_str(text);
@@ -257,7 +249,11 @@ fn decode_response(body: &[u8], requested_model: &str) -> Result<ModelResponse, 
                     "OpenAI Responses returned an unsupported tool call",
                 ));
             }
-            _ => return Err(malformed("OpenAI Responses returned an unknown output item")),
+            _ => {
+                return Err(malformed(
+                    "OpenAI Responses returned an unknown output item",
+                ));
+            }
         }
     }
     if output.trim().is_empty() {
@@ -377,9 +373,8 @@ mod tests {
     #[test]
     fn maps_responses_api_completion_through_model_client() {
         let transport = transport(200, response());
-        let provider =
-            OpenAiResponsesProvider::new("test-secret", descriptor(), transport.clone())
-                .expect("provider");
+        let provider = OpenAiResponsesProvider::new("test-secret", descriptor(), transport.clone())
+            .expect("provider");
         let result = ModelClient::new(Arc::new(provider))
             .complete(&request())
             .expect("completion");
@@ -409,8 +404,8 @@ mod tests {
     #[test]
     fn maps_token_limit_incomplete_status() {
         let body = br#"{"model":"gpt-6-luna","status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"partial"}]}],"usage":{"input_tokens":2,"output_tokens":3,"total_tokens":5}}"#.to_vec();
-        let provider =
-            OpenAiResponsesProvider::new("k", descriptor(), transport(200, body)).expect("provider");
+        let provider = OpenAiResponsesProvider::new("k", descriptor(), transport(200, body))
+            .expect("provider");
         let response = provider.complete(&request()).expect("partial response");
         assert_eq!(response.finish_reason, FinishReason::Length);
     }
@@ -418,21 +413,16 @@ mod tests {
     #[test]
     fn rejects_tool_calls_and_unknown_incomplete_reasons() {
         let tool_call = br#"{"model":"gpt-6-luna","status":"completed","output":[{"type":"function_call","name":"run"}],"usage":{"input_tokens":2,"output_tokens":1,"total_tokens":3}}"#.to_vec();
-        let provider = OpenAiResponsesProvider::new(
-            "k",
-            descriptor(),
-            transport(200, tool_call),
-        )
-        .expect("provider");
+        let provider = OpenAiResponsesProvider::new("k", descriptor(), transport(200, tool_call))
+            .expect("provider");
         assert_eq!(
             provider.complete(&request()).expect_err("tool call").kind,
             ModelErrorKind::MalformedResponse
         );
 
         let incomplete = br#"{"model":"gpt-6-luna","status":"incomplete","incomplete_details":{"reason":"content_filter"},"output":[],"usage":{"input_tokens":2,"output_tokens":0,"total_tokens":2}}"#.to_vec();
-        let provider =
-            OpenAiResponsesProvider::new("k", descriptor(), transport(200, incomplete))
-                .expect("provider");
+        let provider = OpenAiResponsesProvider::new("k", descriptor(), transport(200, incomplete))
+            .expect("provider");
         assert_eq!(
             provider.complete(&request()).expect_err("incomplete").kind,
             ModelErrorKind::MalformedResponse
@@ -442,18 +432,16 @@ mod tests {
     #[test]
     fn rejects_inconsistent_usage_and_wrong_model() {
         let invalid = br#"{"model":"gpt-6-luna","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"x"}]}],"usage":{"input_tokens":2,"output_tokens":3,"total_tokens":99}}"#.to_vec();
-        let provider =
-            OpenAiResponsesProvider::new("k", descriptor(), transport(200, invalid))
-                .expect("provider");
+        let provider = OpenAiResponsesProvider::new("k", descriptor(), transport(200, invalid))
+            .expect("provider");
         assert_eq!(
             provider.complete(&request()).expect_err("usage").kind,
             ModelErrorKind::MalformedResponse
         );
 
         let mismatch = br#"{"model":"other","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"x"}]}],"usage":{"input_tokens":2,"output_tokens":1,"total_tokens":3}}"#.to_vec();
-        let provider =
-            OpenAiResponsesProvider::new("k", descriptor(), transport(200, mismatch))
-                .expect("provider");
+        let provider = OpenAiResponsesProvider::new("k", descriptor(), transport(200, mismatch))
+            .expect("provider");
         assert_eq!(
             provider.complete(&request()).expect_err("model").kind,
             ModelErrorKind::MalformedResponse
@@ -479,13 +467,11 @@ mod tests {
             }
         }
 
-        let provider = OpenAiResponsesProvider::new(
-            "k",
-            descriptor(),
-            Arc::new(FailingTransport),
-        )
-        .expect("provider");
-        let error = provider.complete(&request()).expect_err("transport failure");
+        let provider = OpenAiResponsesProvider::new("k", descriptor(), Arc::new(FailingTransport))
+            .expect("provider");
+        let error = provider
+            .complete(&request())
+            .expect_err("transport failure");
         assert_eq!(error.kind, ModelErrorKind::Transport);
         assert!(!error.to_string().contains("bearer-token-value"));
     }
