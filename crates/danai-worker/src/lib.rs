@@ -703,10 +703,7 @@ mod tests {
         assert!(
             result.success,
             "sandboxed Cargo check failed (timed_out={} exit_code={:?})\nstdout:\n{}\nstderr:\n{}",
-            result.timed_out,
-            result.exit_code,
-            result.stdout,
-            result.stderr
+            result.timed_out, result.exit_code, result.stdout, result.stderr
         );
     }
 
