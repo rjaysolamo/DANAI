@@ -14,7 +14,7 @@ danai task transition --store <PATH> --task-id <UUID> --event <EVENT> --actor <A
 danai task verify --store <PATH>
 ```
 
-Supported events are `start`, `require-approval`, `approve`, `reject`, `succeed`, `fail`, and `cancel`. The domain state machine validates every transition. A transition from an invalid state is rejected without appending a record. Approval and rejection remain explicit actor-driven events.
+Supported events are `start`, `require-approval`, `approve`, `reject`, `succeed`, `fail`, and `cancel`. The domain state machine validates every transition. A transition from an invalid state is rejected without appending a record. Ledger corruption, an incomplete trailing record, or an invalid transition history causes the store to fail closed; it never repairs or skips records automatically. Approval and rejection remain explicit actor-driven events.
 
 ## Ledger format and integrity
 
