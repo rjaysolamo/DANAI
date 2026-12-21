@@ -235,10 +235,13 @@ fn validate_config(config: &SandboxConfig) -> Result<(), WorkerError> {
         || !config.toolchain_root.join("bin/cargo").is_file()
         || !config.toolchain_root.join("bin/rustc").is_file()
         || !config.toolchain_root.join("bin/rustfmt").is_file()
+        || !config.toolchain_root.join("bin/rustdoc").is_file()
+        || !config.toolchain_root.join("bin/cargo-fmt").is_file()
+        || !config.toolchain_root.join("bin/cargo-clippy").is_file()
     {
         return Err(WorkerError::new(
             WorkerErrorKind::InvalidConfiguration,
-            "toolchain_root must contain bin/cargo, bin/rustc, and bin/rustfmt",
+            "toolchain_root must contain cargo, rustc, rustfmt, rustdoc, cargo-fmt, and cargo-clippy",
         ));
     }
     for (name, path) in [
