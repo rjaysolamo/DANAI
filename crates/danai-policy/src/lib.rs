@@ -103,6 +103,7 @@ impl Error for PolicyError {}
 
 /// Stateful per-plan authorization budget. Instantiate a new session for each
 /// plan execution; persist its policy and counters in a future audit store.
+#[derive(Debug)]
 pub struct PolicySession {
     policy: Policy,
     actions_by_step: BTreeMap<String, usize>,
