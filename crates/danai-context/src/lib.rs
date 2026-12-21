@@ -87,7 +87,8 @@ pub fn build_repository_context(
             continue;
         }
 
-        let Some(source) = read_inventoried_file(&inventory.root, record, options.max_file_bytes)? else {
+        let Some(source) = read_inventoried_file(&inventory.root, record, options.max_file_bytes)?
+        else {
             omitted_files = omitted_files.saturating_add(1);
             continue;
         };
@@ -147,7 +148,9 @@ fn read_inventoried_file(
 ) -> Result<Option<Vec<u8>>> {
     let relative = Path::new(&record.path);
     if relative.is_absolute()
-        || relative.components().any(|component| !matches!(component, Component::Normal(_)))
+        || relative
+            .components()
+            .any(|component| !matches!(component, Component::Normal(_)))
     {
         return Ok(None);
     }
@@ -424,8 +427,11 @@ mod tests {
 
         let root = tempfile::tempdir().expect("temporary repository");
         let outside = tempfile::tempdir().expect("outside directory");
-        fs::write(outside.path().join("secret.rs"), "const SECRET: &str = \"outside\";")
-            .expect("outside secret");
+        fs::write(
+            outside.path().join("secret.rs"),
+            "const SECRET: &str = \"outside\";",
+        )
+        .expect("outside secret");
         symlink(
             outside.path().join("secret.rs"),
             root.path().join("linked.rs"),
