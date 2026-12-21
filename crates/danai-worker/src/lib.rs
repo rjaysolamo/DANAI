@@ -505,7 +505,10 @@ fn terminate_and_reap(
         if error.kind() != std::io::ErrorKind::InvalidInput {
             return Err(WorkerError::new(
                 WorkerErrorKind::WaitFailed,
-                format!("{context} could not be terminated; refusing an unbounded wait: {error}"),
+                format!(
+                "{context} (pid {}) could not be terminated; refusing an unbounded wait: {error}",
+                child.id()
+            ),
             ));
         }
     }
@@ -730,6 +733,7 @@ mod tests {
             .arg("5")
             .spawn()
             .expect("sleep command is available");
+        let pid = child.id();
         let started = Instant::now();
         let error = terminate_and_reap(
             &mut child,
@@ -739,6 +743,7 @@ mod tests {
         .expect_err("failed kill must return without waiting");
         assert_eq!(error.kind, WorkerErrorKind::WaitFailed);
         assert!(error.to_string().contains("refusing an unbounded wait"));
+        assert!(error.to_string().contains(&pid.to_string()));
         assert!(started.elapsed() < Duration::from_secs(1));
 
         child.kill().expect("test cleanup kills child");
