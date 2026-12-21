@@ -6,7 +6,7 @@ Check the exact committed Cargo dependency graph against the RustSec advisory da
 
 ## Implementation
 
-The CI workflow installs the Rust-native `cargo-audit` tool and runs `cargo audit` against the committed workspace lockfile. This is separate from compilation and tests: code can compile and pass tests while still depending on a crate version with a published security advisory.
+The CI workflow uses the RustSec `audit-check` action to run a Cargo advisory audit against the committed workspace lockfile. This is separate from compilation and tests: code can compile and pass tests while still depending on a crate version with a published security advisory.
 
 The gate does not silently ignore advisories. If a locked dependency is affected, CI fails and the dependency must be upgraded, replaced, or the finding must be explicitly reviewed with a documented exception.
 
@@ -21,7 +21,7 @@ The gate does not silently ignore advisories. If a locked dependency is affected
 
 CI must pass:
 - `cargo metadata --locked --format-version 1`
-- `cargo audit`
+- RustSec `audit-check` against the committed `Cargo.lock`
 - locked formatting, Clippy, and workspace tests;
 - bubblewrap sandbox integration;
 - CLI smoke tests.
