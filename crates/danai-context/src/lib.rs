@@ -240,8 +240,7 @@ pub fn redact_sensitive_content(source: &str) -> String {
         while cursor < line.len() {
             let remaining = &line[cursor..];
             let lower_remaining = remaining.to_ascii_lowercase();
-            let Some((value_start, value_end)) =
-                credential_assignment(&lower_remaining, remaining)
+            let Some((value_start, value_end)) = credential_assignment(&lower_remaining, remaining)
             else {
                 redacted_line.push_str(remaining);
                 break;
@@ -308,8 +307,7 @@ fn credential_assignment(lower: &str, original: &str) -> Option<(usize, usize)> 
     let candidate = &remainder[leading..];
     let delimiter_offset = candidate.find(['=', ':'])?;
     let after_delimiter = after_marker + leading + delimiter_offset + 1;
-    let value_start = after_delimiter
-        + original[after_delimiter..].len()
+    let value_start = after_delimiter + original[after_delimiter..].len()
         - original[after_delimiter..].trim_start().len();
     let line_end = original.trim_end_matches(['\r', '\n']).len();
 
