@@ -3,7 +3,7 @@
 
 use crate::{MAX_PATCH_BYTES, PatchError, PatchReview, review_unified_diff};
 use danai_model::{
-    FinishReason, ModelClient, ModelMessage, ModelRequest, ModelResponse, ModelRole, TokenUsage,
+    FinishReason, ModelClient, ModelErrorKind, ModelMessage, ModelRequest, ModelResponse, ModelRole, TokenUsage,
 };
 use danai_planner::PlanStep;
 use danai_policy::PolicySession;
@@ -145,9 +145,13 @@ pub fn propose_patch(
         temperature: 0.0,
     };
 
-    let response = client
-        .complete(&request)
-        .map_err(|error| PatchProposalError::Model(error.to_string()))?;
+    let response = client.complete(&request).map_err(|error| {
+        if error.kind == ModelErrorKind::MalformedResponse {
+            PatchProposalError::InvalidResponse(error.to_string())
+        } else {
+            PatchProposalError::Model(error.to_string())
+        }
+    })?;
     validate_response(&response, max_output_tokens)?;
 
     let review = review_unified_diff(&response.output, step, policy, high_risk_approved)?;
