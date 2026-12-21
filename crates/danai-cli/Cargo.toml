@@ -9,6 +9,7 @@ name = "danai"
 path = "src/main.rs"
 
 [dependencies]
+danai-audit = { path = "../danai-audit" }
 anyhow.workspace = true
 clap.workspace = true
 danai-application = { path = "../danai-application" }
