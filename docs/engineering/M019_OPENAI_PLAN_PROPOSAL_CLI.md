@@ -21,7 +21,7 @@ The goal is read from standard input. The audit log's parent directory must exis
 
 ## External data consent
 
-The command refuses to call the provider unless `--allow-external-provider` is present. This is an explicit per-invocation consent gate for transmitting the supplied goal to OpenAI. The command does not scan a repository, attach local files, or collect source code automatically. If the caller places private source material in the goal input, that text is sent to the provider and must be covered by the caller's applicable authorization and data policy.
+The command checks `--allow-external-provider` before reading standard input, initializing the network client, or looking up the API key. This is an explicit per-invocation consent gate for transmitting the supplied goal to OpenAI. The command does not scan a repository, attach local files, or collect source code automatically. If the caller places private source material in the goal input, that text is sent to the provider and must be covered by the caller's applicable authorization and data policy.
 
 The API key is read from the process environment and is never printed or written to the audit log. Do not put the key in command-line arguments, config files, or shell history.
 
