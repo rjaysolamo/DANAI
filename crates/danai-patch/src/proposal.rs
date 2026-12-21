@@ -599,22 +599,15 @@ mod tests {
             "danai-context-failure-audit-{}.jsonl",
             Uuid::new_v4()
         ));
-        let missing_root = std::env::temp_dir().join(format!(
-            "danai-missing-repository-{}",
-            Uuid::new_v4()
-        ));
+        let missing_root =
+            std::env::temp_dir().join(format!("danai-missing-repository-{}", Uuid::new_v4()));
         let audit = AuditLog::open(&path).expect("audit log");
         let client = client(&patch(), FinishReason::Stop, usage(50));
         let plan_step = step(RiskLevel::Low);
         let mut policy = PolicySession::new(Policy::default()).expect("policy");
         let error = propose_patch_from_repository_audited(
             &client,
-            proposal_request(
-                &plan_step,
-                "Add a helper",
-                "private caller context",
-                false,
-            ),
+            proposal_request(&plan_step, "Add a helper", "private caller context", false),
             missing_root,
             ContextOptions::default(),
             &mut policy,
@@ -624,9 +617,7 @@ mod tests {
 
         assert!(matches!(error, PatchProposalError::InvalidInput(_)));
         assert_eq!(
-            AuditLog::verify(&path)
-                .expect("audit chain")
-                .record_count,
+            AuditLog::verify(&path).expect("audit chain").record_count,
             1
         );
         let contents = fs::read_to_string(&path).expect("read audit log");
