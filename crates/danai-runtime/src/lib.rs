@@ -184,7 +184,12 @@ impl AgentRuntime {
                     "tool calls are not enabled in the planning runtime".to_owned(),
                 ));
             }
-            FinishReason::Stop | FinishReason::Unknown => {}
+            FinishReason::Stop => {}
+            FinishReason::Unknown => {
+                return Err(RuntimeError::InvalidJson(
+                    "model returned an unknown finish reason".to_owned(),
+                ));
+            }
         }
 
         let plan: EngineeringPlan = serde_json::from_str(&response.output)
@@ -358,6 +363,15 @@ mod tests {
         let error = runtime(output, FinishReason::ToolCall)
             .propose_plan("Add a feature")
             .expect_err("tool call is not enabled");
+        assert!(matches!(error, RuntimeError::InvalidJson(_)));
+    }
+
+    #[test]
+    fn rejects_unknown_finish_reason() {
+        let output = serde_json::to_string(&valid_plan()).expect("serialize plan");
+        let error = runtime(output, FinishReason::Unknown)
+            .propose_plan("Add a feature")
+            .expect_err("unknown finish reason must not be trusted");
         assert!(matches!(error, RuntimeError::InvalidJson(_)));
     }
 
