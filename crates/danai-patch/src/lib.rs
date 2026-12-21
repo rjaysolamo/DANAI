@@ -1,11 +1,11 @@
-pub mod proposal;
-pub use proposal::{PatchProposal, PatchProposalError, propose_patch};
-
 //! Strict, bounded review of text-only unified Git diffs.
 //!
 //! This crate validates patch structure and asks the policy layer to authorize
 //! every affected path. It never reads or writes repository files and never
 //! applies a patch.
+
+pub mod proposal;
+pub use proposal::{PatchProposal, PatchProposalError, propose_patch};
 
 use danai_planner::PlanStep;
 use danai_policy::{ActionKind, AuthorizationRequest, PolicySession};
