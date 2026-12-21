@@ -599,7 +599,10 @@ mod tests {
             "danai-context-failure-audit-{}.jsonl",
             Uuid::new_v4()
         ));
-        let missing_root = std::env::temp_dir().join(format!("danai-missing-repository-{}", Uuid::new_v4()));
+        let missing_root = std::env::temp_dir().join(format!(
+            "danai-missing-repository-{}",
+            Uuid::new_v4()
+        ));
         let audit = AuditLog::open(&path).expect("audit log");
         let client = client(&patch(), FinishReason::Stop, usage(50));
         let plan_step = step(RiskLevel::Low);
