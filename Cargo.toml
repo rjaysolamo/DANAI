@@ -11,7 +11,7 @@ anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 ignore = "0.4"
 serde = { version = "1", features = ["derive"] }
-syn = { version = "2", features = ["full", "visit", "extra-traits", "clone-impls", "parsing", "printing", "proc-macro", "visit-mut", "fold", "derive", "test", "visit", "span-locations"] }
+syn = { version = "2", features = ["full", "visit", "span-locations"] }
 toml = "0.8"
 uuid = { version = "1", features = ["serde", "v4"] }
 
