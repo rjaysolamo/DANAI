@@ -352,14 +352,7 @@ mod tests {
 
     fn patch(path: &str) -> String {
         format!(
-            "diff --git a/{path} b/{path}\n\
-             index 1234567..abcdef0 100644\n\
-             --- a/{path}\n\
-             +++ b/{path}\n\
-             @@ -1,2 +1,3 @@\n\
-              pub fn old() {{}}\n\
-             +// added\n\
-              pub fn tail() {{}}\n"
+            "diff --git a/{path} b/{path}\nindex 1234567..abcdef0 100644\n--- a/{path}\n+++ b/{path}\n@@ -1,2 +1,3 @@\n pub fn old() {{}}\n+// added\n pub fn tail() {{}}\n"
         )
     }
 
