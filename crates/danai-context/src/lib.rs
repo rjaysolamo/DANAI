@@ -294,7 +294,7 @@ fn credential_assignment(lower: &str, original: &str) -> Option<usize> {
     let leading = remainder.len() - remainder.trim_start().len();
     let candidate = &remainder[leading..];
     let candidate = candidate.strip_prefix('"').unwrap_or(candidate);
-    let candidate = candidate.strip_prefix('\\'').unwrap_or(candidate);
+    let candidate = candidate.strip_prefix("'").unwrap_or(candidate);
     let delimiter_offset = candidate.find(['=', ':'])?;
     let value_start = after_marker + leading + delimiter_offset + 1;
     Some(value_start)
