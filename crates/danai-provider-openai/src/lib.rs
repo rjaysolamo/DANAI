@@ -67,6 +67,10 @@ impl OpenAiProvider {
         if descriptor.id.trim().is_empty()
             || descriptor.context_window_tokens == 0
             || descriptor.max_output_tokens == 0
+            || descriptor.capabilities.streaming
+            || descriptor.capabilities.tool_calling
+            || descriptor.capabilities.vision
+            || descriptor.capabilities.json_mode
         {
             return Err(ModelError::invalid_request(
                 "invalid OpenAI model descriptor",
@@ -232,7 +236,7 @@ fn decode_response(body: &[u8], requested_model: &str) -> Result<ModelResponse, 
         Some("stop") => FinishReason::Stop,
         Some("length") => FinishReason::Length,
         Some("tool_calls" | "function_call") => FinishReason::ToolCall,
-        _ => FinishReason::Unknown,
+        _ => return Err(malformed("OpenAI returned an unsupported finish reason")),
     };
 
     let usage = value
@@ -425,6 +429,26 @@ mod tests {
         .expect("provider");
         assert_eq!(
             provider.complete(&request()).expect_err("size").kind,
+            ModelErrorKind::MalformedResponse
+        );
+    }
+
+    #[test]
+    fn rejects_unsupported_descriptor_capabilities() {
+        let mut descriptor = descriptor();
+        descriptor.capabilities.streaming = true;
+        let error = OpenAiProvider::new("k", descriptor, transport(200, response()))
+            .expect_err("unsupported capability");
+        assert_eq!(error.kind, ModelErrorKind::InvalidRequest);
+    }
+
+    #[test]
+    fn rejects_unknown_finish_reason() {
+        let body = br#"{"model":"gpt-4.1-mini","choices":[{"message":{"content":"x"},"finish_reason":"content_filter"}],"usage":{"prompt_tokens":2,"completion_tokens":1,"total_tokens":3}}"#.to_vec();
+        let provider =
+            OpenAiProvider::new("k", descriptor(), transport(200, body)).expect("provider");
+        assert_eq!(
+            provider.complete(&request()).expect_err("unknown finish reason").kind,
             ModelErrorKind::MalformedResponse
         );
     }
