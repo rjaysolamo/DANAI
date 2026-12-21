@@ -206,6 +206,9 @@ fn main() -> Result<()> {
                 if max_document_bytes == 0 {
                     bail!("max_document_bytes must be greater than zero");
                 }
+                if max_sections == 0 {
+                    bail!("max_sections must be greater than zero");
+                }
 
                 let read_limit = max_document_bytes.saturating_add(1) as u64;
                 let mut markdown = String::new();
