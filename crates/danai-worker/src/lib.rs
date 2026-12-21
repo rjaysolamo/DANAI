@@ -21,7 +21,7 @@ pub const DEFAULT_MAX_OUTPUT_BYTES: usize = 256 * 1024;
 pub const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
 const MAX_CPU_SECONDS: u64 = 300;
 const MAX_ADDRESS_SPACE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
-const MAX_PROCESSES: u64 = 64;
+const MAX_PROCESSES: u64 = 512;
 const MAX_FILE_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_OPEN_FILES: u64 = 256;
 const MAX_TMPFS_BYTES: u64 = 4 * 1024 * 1024 * 1024;
@@ -377,6 +377,7 @@ fn cargo_arguments(check: VerificationCheck) -> Vec<OsString> {
         VerificationCheck::CargoFmt => vec![arg("fmt"), arg("--all"), arg("--"), arg("--check")],
         VerificationCheck::CargoCheck => vec![
             arg("check"),
+            arg("--jobs=2"),
             arg("--workspace"),
             arg("--all-targets"),
             arg("--offline"),
@@ -384,6 +385,7 @@ fn cargo_arguments(check: VerificationCheck) -> Vec<OsString> {
         ],
         VerificationCheck::CargoClippy => vec![
             arg("clippy"),
+            arg("--jobs=2"),
             arg("--workspace"),
             arg("--all-targets"),
             arg("--offline"),
@@ -394,6 +396,7 @@ fn cargo_arguments(check: VerificationCheck) -> Vec<OsString> {
         ],
         VerificationCheck::CargoTest => vec![
             arg("test"),
+            arg("--jobs=2"),
             arg("--workspace"),
             arg("--all-targets"),
             arg("--offline"),
@@ -551,6 +554,7 @@ mod tests {
             cargo_arguments(VerificationCheck::CargoClippy),
             vec![
                 arg("clippy"),
+                arg("--jobs=2"),
                 arg("--workspace"),
                 arg("--all-targets"),
                 arg("--offline"),
@@ -564,6 +568,7 @@ mod tests {
             cargo_arguments(VerificationCheck::CargoTest),
             vec![
                 arg("test"),
+                arg("--jobs=2"),
                 arg("--workspace"),
                 arg("--all-targets"),
                 arg("--offline"),
