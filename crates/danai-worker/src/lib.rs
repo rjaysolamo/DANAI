@@ -24,6 +24,7 @@ const MAX_ADDRESS_SPACE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const MAX_PROCESSES: u64 = 64;
 const MAX_FILE_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_OPEN_FILES: u64 = 256;
+const MAX_TMPFS_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 /// Trusted host paths required to construct the isolated environment.
 /// The toolchain root must contain bin/cargo, bin/rustc, and bin/rustfmt.
@@ -294,6 +295,8 @@ fn build_command_spec(
         arg("--ro-bind"),
         repository_root.as_os_str().to_owned(),
         arg("/workspace"),
+        arg("--size"),
+        arg(MAX_TMPFS_BYTES.to_string()),
         arg("--tmpfs"),
         arg("/tmp"),
         arg("--dir"),
