@@ -15,7 +15,7 @@ The `danai-context` crate:
 - records a SHA-256 hash of the original file bytes as provenance metadata;
 - returns files in deterministic inventory order.
 
-The patch proposer exposes a repository-backed entry point that builds this context and passes it through the existing model-response validation, unified-diff parser, and policy authorization path.
+The patch proposer exposes repository-backed and audited repository-backed entry points that build this context and pass it through the existing model-response validation, unified-diff parser, policy authorization, and audit path. Absolute host repository paths are omitted from model context, and additional caller context is also passed through the credential redactor.
 
 The CLI exposes `danai context build <PATH>` to inspect the resulting JSON context.
 
