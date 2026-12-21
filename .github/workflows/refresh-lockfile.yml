@@ -1,4 +1,4 @@
-name: Refresh Cargo lockfile
+name: Format Rust workspace and refresh lockfile
 
 on:
   push:
@@ -9,21 +9,25 @@ permissions:
   contents: write
 
 jobs:
-  refresh:
+  format-and-lock:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Format Rust workspace
+        run: cargo fmt --all
       - name: Resolve workspace and update lockfile
         run: cargo metadata --format-version 1 > /dev/null
-      - name: Commit lockfile changes
+      - name: Commit formatting and lockfile changes
         run: |
-          if git diff --quiet -- Cargo.lock; then
-            echo "Cargo.lock is up to date"
+          if git diff --quiet; then
+            echo "Rust formatting and Cargo.lock are up to date"
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Cargo.lock
-          git commit -m "chore: update Cargo.lock for audit dependencies"
+          git add -u
+          git commit -m "style: format Rust workspace and update lockfile"
           git push
