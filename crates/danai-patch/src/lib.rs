@@ -7,7 +7,7 @@
 #![forbid(unsafe_code)]
 
 pub mod proposal;
-pub use proposal::{PatchProposal, PatchProposalError, PatchProposalRequest, propose_patch, propose_patch_from_repository};
+pub use proposal::{PatchProposal, PatchProposalError, PatchProposalRequest, propose_patch, propose_patch_from_repository, propose_patch_from_repository_audited};
 
 use danai_planner::PlanStep;
 use danai_policy::{ActionKind, AuthorizationRequest, PolicySession};
