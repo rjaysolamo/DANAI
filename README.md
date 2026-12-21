@@ -154,6 +154,12 @@ CI runs RustSec checks against the committed dependency graph using `cargo audit
 
 See [M014 Dependency advisory gate](docs/engineering/M014_DEPENDENCY_ADVISORY_GATE.md).
 
+### Bounded repository context
+
+The `danai-context` crate assembles deterministic, byte-bounded, redacted source context from the repository inventory. The patch proposer can use this context directly.
+
+See [M015 Bounded repository context](docs/engineering/M015_BOUNDED_REPOSITORY_CONTEXT.md).
+
 ## Security
 
 Do not run untrusted repository code with ambient host permissions. Review [SECURITY.md](SECURITY.md) and the [security model](docs/security/SECURITY_MODEL.md).
