@@ -238,7 +238,7 @@ pub fn propose_patch_from_repository_audited(
         Ok(context) => context,
         Err(error) => {
             let event = AuditEvent {
-                kind: AuditEventKind::PatchReviewed,
+                kind: AuditEventKind::PatchProposed,
                 outcome: AuditOutcome::Failed,
                 step_id: Some(step_id),
                 resource_path: None,
