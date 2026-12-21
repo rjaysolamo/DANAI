@@ -72,6 +72,8 @@ jobs:
         run: printf '%s' '{"goal":"CI smoke plan","max_parallel_steps":1,"steps":[{"id":"verify","title":"Verify plan","description":"Run the CI plan validation smoke test.","dependencies":[],"path_scopes":[],"verification":["cargo_test"],"risk":"low"}]}' | cargo run --locked -p danai -- plan validate
       - name: Smoke test OpenAI plan proposal CLI help
         run: cargo run --locked -p danai -- plan propose --help
+      - name: Smoke test sandboxed plan verification CLI help
+        run: cargo run --locked -p danai -- plan verify --help
       - name: Verify OpenAI plan proposal requires explicit external-data consent
         run: |
           if printf '%s' 'consent-gate-smoke' | cargo run --locked -p danai -- plan propose --model smoke-model --context-window-tokens 8192 --model-max-output-tokens 1024 --audit-log "$RUNNER_TEMP/danai-consent-smoke.jsonl"; then
