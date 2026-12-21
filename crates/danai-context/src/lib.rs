@@ -270,6 +270,15 @@ fn credential_assignment(lower: &str, original: &str) -> Option<usize> {
         "access-key",
         "client_secret",
         "authorization",
+        "database_url",
+        "db_url",
+        "connection_string",
+        "connection_uri",
+        "mongodb_uri",
+        "mongo_uri",
+        "redis_url",
+        "postgres_url",
+        "dsn",
     ];
     let (marker_at, marker) = markers
         .iter()
@@ -396,6 +405,8 @@ mod tests {
             "const MY_API_KEY = \"compound-api-secret\";\n",
             "const DATABASE_PASSWORD = \"compound-db-secret\";\n",
             "const AWS_SECRET_ACCESS_KEY = \"compound-aws-secret\";\n",
+            "const DATABASE_URL = \"postgres://db-user:db-password@db.example/app\";\n",
+            "const REDIS_URL = \"redis://cache-user:cache-password@cache.example\";\n",
         );
 
         let redacted = redact_sensitive_content(source);
@@ -404,6 +415,10 @@ mod tests {
         assert!(!redacted.contains("compound-api-secret"));
         assert!(!redacted.contains("compound-db-secret"));
         assert!(!redacted.contains("compound-aws-secret"));
+        assert!(!redacted.contains("db-user"));
+        assert!(!redacted.contains("db-password"));
+        assert!(!redacted.contains("cache-user"));
+        assert!(!redacted.contains("cache-password"));
         assert!(redacted.contains("\"status\": \"active\""));
         assert!(redacted.contains("not-a-secret-value"));
         assert!(redacted.contains("not-a-secret-either"));
