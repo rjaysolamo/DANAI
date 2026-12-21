@@ -17,6 +17,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub const MAX_AUDIT_RECORD_BYTES: usize = 64 * 1024;
 pub const MAX_AUDIT_PATH_BYTES: usize = 4 * 1024;
 pub const MAX_AUDIT_STEP_ID_BYTES: usize = 64;
+pub const MAX_AUDIT_FILE_BYTES: u64 = 1024 * 1024 * 1024;
 const GENESIS_HASH: &str =
     "0000000000000000000000000000000000000000000000000000000000000000";
 
@@ -219,6 +220,13 @@ fn append_locked(file: &mut File, event: AuditEvent) -> Result<AuditRecord, Audi
         ));
     }
 
+    let current_size = file.metadata()?.len();
+    if current_size.saturating_add(serialized.len() as u64) > MAX_AUDIT_FILE_BYTES {
+        return Err(AuditError::new(
+            AuditErrorKind::RecordTooLarge,
+            "audit file would exceed the configured size limit",
+        ));
+    }
     file.seek(SeekFrom::End(0))?;
     file.write_all(&serialized)?;
     file.sync_data()?;
@@ -226,6 +234,12 @@ fn append_locked(file: &mut File, event: AuditEvent) -> Result<AuditRecord, Audi
 }
 
 fn verify_file(file: &mut File) -> Result<AuditVerification, AuditError> {
+    if file.metadata()?.len() > MAX_AUDIT_FILE_BYTES {
+        return Err(AuditError::new(
+            AuditErrorKind::RecordTooLarge,
+            "audit file exceeds the configured size limit",
+        ));
+    }
     file.seek(SeekFrom::Start(0))?;
     let mut reader = BufReader::new(&mut *file);
     let mut sequence = 0_u64;
@@ -322,17 +336,28 @@ fn calculate_hash(
 }
 
 fn validate_event(event: &AuditEvent) -> Result<(), AuditError> {
-    if let Some(step_id) = &event.step_id
-        && (step_id.is_empty()
-            || step_id.len() > MAX_AUDIT_STEP_ID_BYTES
-            || !step_id
-                .chars()
-                .all(|character| character.is_ascii_lowercase() || character.is_ascii_digit() || character == '-'))
-    {
-        return Err(AuditError::new(
-            AuditErrorKind::InvalidEvent,
-            "step ID is empty, too long, or not kebab-case",
-        ));
+    if let Some(step_id) = &event.step_id {
+        let mut previous_hyphen = true;
+        let valid = !step_id.is_empty()
+            && step_id.len() <= MAX_AUDIT_STEP_ID_BYTES
+            && step_id.chars().all(|character| match character {
+                'a'..='z' | '0'..='9' => {
+                    previous_hyphen = false;
+                    true
+                }
+                '-' if !previous_hyphen => {
+                    previous_hyphen = true;
+                    true
+                }
+                _ => false,
+            })
+            && !previous_hyphen;
+        if !valid {
+            return Err(AuditError::new(
+                AuditErrorKind::InvalidEvent,
+                "step ID is empty, too long, or not kebab-case",
+            ));
+        }
     }
 
     if let Some(resource_path) = &event.resource_path {
@@ -342,6 +367,7 @@ fn validate_event(event: &AuditEvent) -> Result<(), AuditError> {
             || resource_path.contains('\\')
             || resource_path.contains(':')
             || resource_path.contains('\0')
+            || resource_path.chars().any(|character| matches!(character, '*' | '?' | '[' | ']'))
             || path.is_absolute()
             || path.components().any(|component| {
                 !matches!(component, Component::Normal(_))
