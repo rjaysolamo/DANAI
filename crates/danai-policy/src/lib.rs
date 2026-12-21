@@ -70,6 +70,7 @@ pub struct AuthorizationDecision {
     pub step_id: String,
     pub action: ActionKind,
     pub target_path: Option<String>,
+    pub verification: Option<VerificationCheck>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -250,6 +251,7 @@ impl PolicySession {
             step_id: step.id.clone(),
             action: request.action,
             target_path,
+            verification: request.verification,
         })
     }
 
