@@ -451,6 +451,63 @@ mod tests {
     }
 
     #[test]
+    fn supports_insertion_at_file_start_and_deletion_to_empty_file() {
+        let path = "crates/danai-core/src/lib.rs";
+        let insertion = format!(
+            "diff --git a/{path} b/{path}\\nindex 1234567..abcdef0 100644\\n--- a/{path}\\n+++ b/{path}\\n@@ -0,0 +1,1 @@\\n+pub fn first() {{}}\\n"
+        );
+        let source = BTreeMap::from([(path.to_owned(), "pub fn tail() {}\\n".to_owned())]);
+        let approval =
+            confirm_patch_application(&insertion, &binding(), &step(), &source).expect("approval");
+        let (mut review, mut apply) = policies();
+        let result = apply_reviewed_patch_to_snapshot(
+            &insertion, &step(), &mut review, &mut apply, false, &binding(), &approval, &source,
+        )
+        .expect("insertion");
+        assert_eq!(
+            result.files[path],
+            "pub fn first() {}\\npub fn tail() {}\\n"
+        );
+
+        let deletion = format!(
+            "diff --git a/{path} b/{path}\\nindex 1234567..abcdef0 100644\\n--- a/{path}\\n+++ b/{path}\\n@@ -1,1 +0,0 @@\\n-pub fn tail() {{}}\\n"
+        );
+        let source = BTreeMap::from([(path.to_owned(), "pub fn tail() {}\\n".to_owned())]);
+        let approval =
+            confirm_patch_application(&deletion, &binding(), &step(), &source).expect("approval");
+        let (mut review, mut apply) = policies();
+        let result = apply_reviewed_patch_to_snapshot(
+            &deletion, &step(), &mut review, &mut apply, false, &binding(), &approval, &source,
+        )
+        .expect("deletion");
+        assert_eq!(result.files[path], "");
+    }
+
+    #[test]
+    fn approval_is_bound_to_exact_source_snapshot() {
+        let path = "crates/danai-core/src/lib.rs";
+        let approved_source = BTreeMap::from([(
+            path.to_owned(),
+            "pub fn old() {}\\npub fn tail() {}\\n".to_owned(),
+        )]);
+        let changed_source = BTreeMap::from([(
+            path.to_owned(),
+            "pub fn old() {}\\npub fn changed() {}\\n".to_owned(),
+        )]);
+        let approval =
+            confirm_patch_application(patch(), &binding(), &step(), &approved_source)
+                .expect("approval");
+        let (mut review, mut apply) = policies();
+        assert_eq!(
+            apply_reviewed_patch_to_snapshot(
+                patch(), &step(), &mut review, &mut apply, false, &binding(), &approval, &changed_source,
+            )
+            .expect_err("changed snapshot"),
+            PatchApplicationError::ApprovalMismatch
+        );
+    }
+
+    #[test]
     fn rejects_approval_replay_for_changed_patch_or_workspace() {
         let source = BTreeMap::from([(
             "crates/danai-core/src/lib.rs".to_owned(),
