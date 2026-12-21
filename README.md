@@ -91,6 +91,12 @@ The `danai-planner` crate validates bounded task plans, dependency graphs, repos
 
 See [M006 Engineering plan validation](docs/engineering/M006_ENGINEERING_PLAN_VALIDATION.md).
 
+### Bounded planning runtime
+
+The `danai-runtime` crate makes one bounded model call, parses JSON into an engineering plan, and validates the result before returning it. It exposes no repository tools, shell execution, file writes, or network access.
+
+See [M007 Bounded planning runtime](docs/engineering/M007_BOUNDED_PLANNING_RUNTIME.md).
+
 ## Security
 
 Do not run untrusted repository code with ambient host permissions. Review [SECURITY.md](SECURITY.md) and the [security model](docs/security/SECURITY_MODEL.md).
