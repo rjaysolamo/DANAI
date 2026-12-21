@@ -138,7 +138,8 @@ enum PlanCommand {
         /// Maximum goal bytes read from standard input.
         #[arg(long, default_value_t = danai_runtime::DEFAULT_MAX_GOAL_BYTES)]
         max_goal_bytes: usize,
-    },    /// Run only the typed verification checks declared by a validated plan step.
+    },
+    /// Run only the typed verification checks declared by a validated plan step.
     Verify {
         /// Validated engineering plan JSON file.
         #[arg(long)]
