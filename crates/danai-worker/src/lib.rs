@@ -749,9 +749,24 @@ mod tests {
                     .is_ok_and(|manifest| manifest.contains("[workspace]"))
             })
             .expect("workspace root exists");
+        let audit_path = std::env::temp_dir().join(format!(
+            "danai-worker-audit-{}.jsonl",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&audit_path);
+        let audit = AuditLog::open(&audit_path).expect("audit log");
         let result = worker
-            .run_verification(repository_root, authorization)
-            .expect("sandbox worker starts");
+            .run_verification_audited(repository_root, authorization, &audit)
+            .expect("sandbox worker starts and audit record is persisted");
+
+        assert_eq!(
+            AuditLog::verify(&audit_path)
+                .expect("audit chain")
+                .record_count,
+            1
+        );
+        drop(audit);
+        std::fs::remove_file(audit_path).expect("remove audit log");
 
         assert!(
             result.success,
