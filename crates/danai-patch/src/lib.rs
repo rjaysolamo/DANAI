@@ -1,12 +1,18 @@
-//! Strict, bounded review of text-only unified Git diffs.
+//! Strict, bounded review and approval-bound snapshot application of text-only unified Git diffs.
 //!
-//! This crate validates patch structure and asks the policy layer to authorize
-//! every affected path. It never reads or writes repository files and never
-//! applies a patch.
+//! The review layer authorizes every affected path. The application layer
+//! computes replacement files in memory and never performs filesystem I/O.
+//! A future filesystem adapter must independently enforce disposable
+//! workspaces and no-follow path handling.
 
 #![forbid(unsafe_code)]
 
+pub mod apply;
 pub mod proposal;
+pub use apply::{
+    PatchApplicationApproval, PatchApplicationBinding, PatchApplicationError,
+    PatchApplicationResult, apply_reviewed_patch_to_snapshot, confirm_patch_application,
+};
 pub use proposal::{
     PatchProposal, PatchProposalError, PatchProposalRequest, propose_patch,
     propose_patch_from_repository, propose_patch_from_repository_audited,
