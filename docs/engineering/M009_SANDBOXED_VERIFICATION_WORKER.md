@@ -43,4 +43,4 @@ This initial runner is Linux-only and requires a host-provisioned toolchain and 
 
 ## Verification
 
-Unit tests validate authorization gating, fixed command argument mapping, sandbox namespace/mount/environment construction, resource bounds, and output truncation. CI runs formatting, Clippy, workspace tests, and CLI smoke checks. CI unit tests do not claim that bubblewrap execution itself has been exercised.
+Unit tests validate authorization gating, fixed command argument mapping, sandbox namespace/mount/environment construction, resource bounds, and output truncation. CI runs formatting, Clippy, workspace tests, and CLI smoke checks. CI installs bubblewrap and runs an integration test that executes a locked, offline workspace Cargo check inside the sandbox.
