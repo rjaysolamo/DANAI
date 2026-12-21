@@ -5,7 +5,7 @@
 //! finite timeouts, redirect refusal, and secret-safe logging.
 
 use super::{
-    HttpResponse, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, OpenAiTransport, malformed, map_status,
+    MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, OpenAiTransport, malformed, map_status,
 };
 use danai_model::{
     FinishReason, ModelDescriptor, ModelError, ModelErrorKind, ModelProvider, ModelRequest,
@@ -299,6 +299,7 @@ fn token_count(value: &Value, field: &str) -> Result<u32, ModelError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::HttpResponse;
     use danai_model::{ModelCapabilities, ModelClient, ModelMessage};
     use std::io::Cursor;
     use std::sync::Mutex;
