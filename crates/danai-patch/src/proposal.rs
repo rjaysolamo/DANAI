@@ -3,6 +3,7 @@
 
 use crate::{MAX_PATCH_BYTES, PatchError, PatchReview, review_unified_diff};
 use danai_audit::{AuditEvent, AuditEventKind, AuditLog, AuditOutcome};
+use danai_context::{ContextOptions, build_repository_context};
 use danai_model::{
     FinishReason, ModelClient, ModelErrorKind, ModelMessage, ModelRequest, ModelResponse,
     ModelRole, TokenUsage,
@@ -11,6 +12,7 @@ use danai_planner::PlanStep;
 use danai_policy::PolicySession;
 use std::error::Error;
 use std::fmt::{Display, Formatter};
+use std::path::Path;
 use std::time::Instant;
 
 pub const MAX_PATCH_GOAL_BYTES: usize = 4 * 1024;
@@ -188,6 +190,46 @@ pub fn propose_patch(
         model: response.model,
         usage: response.usage,
     })
+}
+
+/// Builds bounded, redacted repository context and proposes a patch from it.
+///
+/// Context is serialized as structured evidence, then passed through the same
+/// provider and policy checks as a caller-supplied proposal.
+pub fn propose_patch_from_repository(
+    client: &ModelClient,
+    request: PatchProposalRequest<'_>,
+    repository_root: impl AsRef<Path>,
+    mut context_options: ContextOptions,
+    policy: &mut PolicySession,
+) -> Result<PatchProposal, PatchProposalError> {
+    context_options.max_total_bytes = context_options
+        .max_total_bytes
+        .min(MAX_PATCH_CONTEXT_BYTES / 2);
+    context_options.max_files = context_options.max_files.min(32);
+
+    let context = build_repository_context(repository_root, context_options)
+        .map_err(|error| PatchProposalError::InvalidInput(error.to_string()))?;
+    let mut serialized_context = serde_json::to_string(&context)
+        .map_err(|error| PatchProposalError::InvalidInput(error.to_string()))?;
+    if !request.repository_context.is_empty() {
+        serialized_context.push_str("\nAdditional caller context:\n");
+        serialized_context.push_str(request.repository_context);
+    }
+    if serialized_context.len() > MAX_PATCH_CONTEXT_BYTES {
+        return Err(PatchProposalError::InvalidInput(
+            "assembled repository context exceeds the patch proposal byte limit".to_owned(),
+        ));
+    }
+
+    propose_patch(
+        client,
+        PatchProposalRequest {
+            repository_context: &serialized_context,
+            ..request
+        },
+        policy,
+    )
 }
 
 /// Proposes and reviews a patch, then records only typed metadata.
