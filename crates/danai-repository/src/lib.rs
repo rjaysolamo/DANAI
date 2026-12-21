@@ -263,12 +263,18 @@ fn is_sensitive_name(name: &OsStr) -> bool {
     };
     let lower = name.to_ascii_lowercase();
 
+    let contains_sensitive_component = lower.split(['.', '_', '-']).any(|component| {
+        matches!(
+            component,
+            "secret" | "secrets" | "credential" | "credentials"
+        )
+    });
+
     lower == ".env"
         || lower.starts_with(".env.")
         || lower == ".npmrc"
         || lower == ".pypirc"
-        || lower == "credentials"
-        || lower == "secrets"
+        || contains_sensitive_component
         || lower.ends_with(".pem")
         || lower.ends_with(".key")
         || lower.ends_with(".p12")
@@ -403,6 +409,10 @@ mod tests {
         fs::write(root.path().join(".gitignore"), "ignored.txt\n").expect("gitignore");
         fs::write(root.path().join("ignored.txt"), "ignored").expect("ignored file");
         fs::write(root.path().join(".env"), "SECRET=value").expect("secret file");
+        fs::write(root.path().join("secrets.yaml"), "token: value").expect("secrets file");
+        fs::write(root.path().join("credentials.json"), "{}").expect("credentials file");
+        fs::write(root.path().join("client_secret.toml"), "secret = \"value\"")
+            .expect("secret config");
         fs::write(root.path().join("server.pem"), "private key").expect("key file");
         fs::create_dir(root.path().join("target")).expect("target directory");
         fs::write(root.path().join("target/output.rs"), "generated").expect("generated file");

@@ -5,6 +5,7 @@ use clap::{Parser, Subcommand};
 use danai_application::Application;
 use danai_audit::AuditLog;
 use danai_config::DanaiConfig;
+use danai_context::{ContextOptions, build_repository_context};
 use danai_docs::{DEFAULT_MAX_DOCUMENT_BYTES, DEFAULT_MAX_SECTIONS, index_markdown};
 use danai_language::{DEFAULT_MAX_SOURCE_BYTES, analyze_rust_source};
 use danai_planner::EngineeringPlan;
@@ -43,6 +44,11 @@ enum Command {
         #[command(subcommand)]
         command: DocsCommand,
     },
+    /// Build bounded, redacted repository context as JSON.
+    Context {
+        #[command(subcommand)]
+        command: ContextCommand,
+    },
     /// Inspect and verify the append-only audit log.
     Audit {
         #[command(subcommand)]
@@ -52,6 +58,27 @@ enum Command {
     Plan {
         #[command(subcommand)]
         command: PlanCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum ContextCommand {
+    /// Assemble a deterministic, redacted context snapshot from a local repository.
+    Build {
+        /// Repository directory to inspect.
+        path: PathBuf,
+        /// Maximum number of files to include.
+        #[arg(long, default_value_t = 64)]
+        max_files: usize,
+        /// Maximum bytes to read from any one file.
+        #[arg(long, default_value_t = 16 * 1024)]
+        max_file_bytes: usize,
+        /// Maximum total context bytes after redaction.
+        #[arg(long, default_value_t = 128 * 1024)]
+        max_total_bytes: usize,
+        /// Maximum directory depth.
+        #[arg(long, default_value_t = 64)]
+        max_depth: usize,
     },
 }
 
@@ -228,6 +255,26 @@ fn main() -> Result<()> {
                         );
                     }
                 }
+            }
+        },
+        Command::Context { command } => match command {
+            ContextCommand::Build {
+                path,
+                max_files,
+                max_file_bytes,
+                max_total_bytes,
+                max_depth,
+            } => {
+                let context = build_repository_context(
+                    &path,
+                    ContextOptions {
+                        max_files,
+                        max_file_bytes,
+                        max_total_bytes,
+                        max_depth,
+                    },
+                )?;
+                println!("{}", serde_json::to_string_pretty(&context)?);
             }
         },
         Command::Audit { command } => match command {

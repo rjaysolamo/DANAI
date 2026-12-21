@@ -1,14 +1,14 @@
 # DANAI
 
-DANAI is an autonomous AI engineering agent designed to understand, build, debug, review, and verify software across programming languages and engineering domains.
+DANAI is an early-stage AI engineering agent project intended to help engineers understand, build, debug, review, and verify software across programming languages and engineering domains.
 
-It combines repository intelligence, official documentation retrieval, model-provider integrations, controlled tool execution, and verifiable engineering workflows. Its goal is to help engineers move from a task to a tested, explainable result while keeping humans in control of consequential changes.
+Its target architecture combines repository intelligence, authoritative documentation retrieval, model-provider integrations, controlled tool execution, and verifiable engineering workflows. The current implementation provides a growing subset of these capabilities, with the goal of moving from an engineering task to a tested, explainable result while keeping humans in control of consequential changes.
 
 ## Project status
 
 DANAI is an early-stage engineering agent foundation. The current Rust workspace includes:
 
-- Read-only repository inventory, Rust source analysis, and Markdown indexing.
+- Read-only repository inventory, Rust source analysis, Markdown indexing, and bounded redacted repository context.
 - Provider-neutral model contracts with a deterministic local stub provider (no production provider transport yet).
 - Bounded engineering-plan validation and a single-call plan-proposal runtime.
 - Task lifecycle and audit contracts, explicit policy authorization, and typed verification checks.
@@ -163,6 +163,12 @@ See [M013 Production hardening](docs/engineering/M013_PRODUCTION_HARDENING.md).
 CI runs RustSec checks against the committed dependency graph using `cargo audit`.
 
 See [M014 Dependency advisory gate](docs/engineering/M014_DEPENDENCY_ADVISORY_GATE.md).
+
+### Bounded repository context
+
+The `danai-context` crate assembles deterministic, byte-bounded, redacted source context from the repository inventory. The patch proposer can use this context directly.
+
+See [M015 Bounded repository context](docs/engineering/M015_BOUNDED_REPOSITORY_CONTEXT.md).
 
 ## Security
 

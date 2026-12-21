@@ -1,0 +1,15 @@
+[package]
+name = "danai-context"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+danai-repository = { path = "../danai-repository" }
+serde.workspace = true
+sha2.workspace = true
+libc.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

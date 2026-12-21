@@ -3,6 +3,7 @@
 
 use crate::{MAX_PATCH_BYTES, PatchError, PatchReview, review_unified_diff};
 use danai_audit::{AuditEvent, AuditEventKind, AuditLog, AuditOutcome};
+use danai_context::{ContextOptions, build_repository_context, redact_sensitive_content};
 use danai_model::{
     FinishReason, ModelClient, ModelErrorKind, ModelMessage, ModelRequest, ModelResponse,
     ModelRole, TokenUsage,
@@ -11,6 +12,7 @@ use danai_planner::PlanStep;
 use danai_policy::PolicySession;
 use std::error::Error;
 use std::fmt::{Display, Formatter};
+use std::path::Path;
 use std::time::Instant;
 
 pub const MAX_PATCH_GOAL_BYTES: usize = 4 * 1024;
@@ -188,6 +190,110 @@ pub fn propose_patch(
         model: response.model,
         usage: response.usage,
     })
+}
+
+/// Builds bounded, redacted repository context and proposes a patch from it.
+///
+/// Context is serialized as structured evidence, then passed through the same
+/// provider and policy checks as a caller-supplied proposal.
+pub fn propose_patch_from_repository(
+    client: &ModelClient,
+    request: PatchProposalRequest<'_>,
+    repository_root: impl AsRef<Path>,
+    context_options: ContextOptions,
+    policy: &mut PolicySession,
+) -> Result<PatchProposal, PatchProposalError> {
+    let serialized_context =
+        assemble_repository_context(repository_root, context_options, request.repository_context)?;
+    propose_patch(
+        client,
+        PatchProposalRequest {
+            repository_context: &serialized_context,
+            ..request
+        },
+        policy,
+    )
+}
+
+/// Repository-backed proposal with metadata-only audit logging.
+pub fn propose_patch_from_repository_audited(
+    client: &ModelClient,
+    request: PatchProposalRequest<'_>,
+    repository_root: impl AsRef<Path>,
+    context_options: ContextOptions,
+    policy: &mut PolicySession,
+    audit: &AuditLog,
+) -> Result<PatchProposal, PatchProposalError> {
+    let started = Instant::now();
+    let step_id = request.step.id.clone();
+    let input_bytes = request
+        .goal
+        .len()
+        .saturating_add(request.repository_context.len());
+    let serialized_context = match assemble_repository_context(
+        repository_root,
+        context_options,
+        request.repository_context,
+    ) {
+        Ok(context) => context,
+        Err(error) => {
+            let event = AuditEvent {
+                kind: AuditEventKind::PatchProposed,
+                outcome: AuditOutcome::Failed,
+                step_id: Some(step_id),
+                resource_path: None,
+                input_bytes: u64::try_from(input_bytes).unwrap_or(u64::MAX),
+                output_bytes: 0,
+                duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            };
+            audit
+                .append(event)
+                .map_err(|audit_error| PatchProposalError::Audit(audit_error.to_string()))?;
+            return Err(error);
+        }
+    };
+    propose_patch_audited(
+        client,
+        PatchProposalRequest {
+            repository_context: &serialized_context,
+            ..request
+        },
+        policy,
+        audit,
+    )
+}
+
+fn assemble_repository_context(
+    repository_root: impl AsRef<Path>,
+    mut context_options: ContextOptions,
+    additional_context: &str,
+) -> Result<String, PatchProposalError> {
+    if additional_context.len() > MAX_PATCH_CONTEXT_BYTES {
+        return Err(PatchProposalError::InvalidInput(
+            "additional caller context exceeds the patch proposal byte limit".to_owned(),
+        ));
+    }
+
+    context_options.max_total_bytes = context_options
+        .max_total_bytes
+        .min(MAX_PATCH_CONTEXT_BYTES / 2);
+    context_options.max_files = context_options.max_files.min(32);
+
+    let mut context = build_repository_context(repository_root, context_options)
+        .map_err(|error| PatchProposalError::InvalidInput(error.to_string()))?;
+    context.root = std::path::PathBuf::from(".");
+    let mut serialized_context = serde_json::to_string(&context)
+        .map_err(|error| PatchProposalError::InvalidInput(error.to_string()))?;
+    if !additional_context.is_empty() {
+        serialized_context.push_str("\nAdditional caller context:\n");
+        serialized_context.push_str(&redact_sensitive_content(additional_context));
+    }
+    if serialized_context.len() > MAX_PATCH_CONTEXT_BYTES {
+        return Err(PatchProposalError::InvalidInput(
+            "assembled repository context exceeds the patch proposal byte limit".to_owned(),
+        ));
+    }
+    Ok(serialized_context)
 }
 
 /// Proposes and reviews a patch, then records only typed metadata.
@@ -439,6 +545,91 @@ mod tests {
         )
         .expect_err("invalid diff");
         assert!(matches!(error, PatchProposalError::Review(_)));
+    }
+
+    #[test]
+    fn rejects_oversized_additional_context_before_repository_scan() {
+        let large_context = "x".repeat(MAX_PATCH_CONTEXT_BYTES + 1);
+        let error = assemble_repository_context(
+            "/repository-that-does-not-exist",
+            ContextOptions::default(),
+            &large_context,
+        )
+        .expect_err("oversized caller context");
+        assert!(error.to_string().contains("additional caller context"));
+    }
+
+    #[test]
+    fn proposes_patch_from_bounded_repository_context() {
+        use std::fs;
+        use uuid::Uuid;
+
+        let root = std::env::temp_dir().join(format!("danai-patch-context-{}", Uuid::new_v4()));
+        let source_dir = root.join("crates/danai-core/src");
+        fs::create_dir_all(&source_dir).expect("create source directory");
+        fs::write(source_dir.join("lib.rs"), "pub fn old() {}\n").expect("write repository source");
+
+        let client = client(&patch(), FinishReason::Stop, usage(50));
+        let plan_step = step(RiskLevel::Low);
+        let mut policy = PolicySession::new(Policy::default()).expect("policy");
+        let proposal = propose_patch_from_repository(
+            &client,
+            proposal_request(&plan_step, "Add a small helper", "", false),
+            &root,
+            ContextOptions::default(),
+            &mut policy,
+        )
+        .expect("repository-backed proposal");
+
+        assert_eq!(proposal.review.total_additions, 1);
+        assert_eq!(
+            proposal.review.files[0].path,
+            "crates/danai-core/src/lib.rs"
+        );
+        fs::remove_dir_all(root).expect("remove temporary repository");
+    }
+
+    #[test]
+    fn audited_repository_context_failures_are_recorded_without_source_data() {
+        use danai_audit::AuditLog;
+        use std::fs;
+        use uuid::Uuid;
+
+        let path = std::env::temp_dir().join(format!(
+            "danai-context-failure-audit-{}.jsonl",
+            Uuid::new_v4()
+        ));
+        let missing_root =
+            std::env::temp_dir().join(format!("danai-missing-repository-{}", Uuid::new_v4()));
+        let audit = AuditLog::open(&path).expect("audit log");
+        let client = client(&patch(), FinishReason::Stop, usage(50));
+        let plan_step = step(RiskLevel::Low);
+        let mut policy = PolicySession::new(Policy::default()).expect("policy");
+        let error = propose_patch_from_repository_audited(
+            &client,
+            proposal_request(&plan_step, "Add a helper", "private caller context", false),
+            missing_root,
+            ContextOptions::default(),
+            &mut policy,
+            &audit,
+        )
+        .expect_err("missing repository must fail");
+
+        assert!(matches!(error, PatchProposalError::InvalidInput(_)));
+        assert_eq!(
+            AuditLog::verify(&path).expect("audit chain").record_count,
+            1
+        );
+        let contents = fs::read_to_string(&path).expect("read audit log");
+        let record: serde_json::Value =
+            serde_json::from_str(contents.trim()).expect("parse audit record");
+        assert_eq!(record["event"]["kind"], "patch_proposed");
+        assert_eq!(record["event"]["outcome"], "failed");
+        assert!(!contents.contains("private caller context"));
+        assert!(!contents.contains("Add a helper"));
+
+        drop(audit);
+        fs::remove_file(path).expect("remove audit log");
     }
 
     #[test]
