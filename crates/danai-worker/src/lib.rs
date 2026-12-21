@@ -702,6 +702,24 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn wait_timeout_kills_and_reaps_child() {
+        use std::os::unix::process::ExitStatusExt;
+
+        let mut child = Command::new("sleep")
+            .arg("5")
+            .spawn()
+            .expect("sleep command is available");
+        let (status, timed_out) =
+            wait_bounded(&mut child, Duration::from_millis(10)).expect("timeout cleanup");
+
+        assert!(timed_out);
+        assert!(!status.success());
+        assert_eq!(child.try_wait().expect("child state is readable"), Some(status));
+        assert!(status.code().is_none() || status.signal().is_some());
+    }
+
     #[test]
     fn output_capture_is_bounded_and_reports_truncation() {
         let captured = join_capture(capture_output("0123456789".as_bytes(), 4)).expect("capture");
