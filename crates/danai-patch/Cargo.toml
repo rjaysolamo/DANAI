@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+danai-context = { path = "../danai-context" }
 danai-planner = { path = "../danai-planner" }
 danai-policy = { path = "../danai-policy" }
 danai-model = { path = "../danai-model" }
