@@ -115,7 +115,7 @@ impl SymbolCollector {
         node: &T,
         name: impl Into<String>,
         kind: SymbolKind,
-        visibility: &Visibility,
+        visibility: SymbolVisibility,
     ) {
         let span = node.span();
         let start = span.start().line;
@@ -123,7 +123,7 @@ impl SymbolCollector {
         self.symbols.push(Symbol {
             name: name.into(),
             kind,
-            visibility: visibility_of(visibility),
+            visibility,
             line_start: start,
             line_end: end.max(start),
         });
@@ -140,7 +140,7 @@ impl<'ast> Visit<'ast> for SymbolCollector {
             item,
             item.ident.to_string(),
             SymbolKind::Module,
-            &item.vis,
+            visibility_of(&item.vis),
         );
         visit::visit_item_mod(self, item);
     }
@@ -150,7 +150,7 @@ impl<'ast> Visit<'ast> for SymbolCollector {
             item,
             item.sig.ident.to_string(),
             SymbolKind::Function,
-            &item.vis,
+            visibility_of(&item.vis),
         );
         visit::visit_item_fn(self, item);
     }
@@ -160,7 +160,7 @@ impl<'ast> Visit<'ast> for SymbolCollector {
             item,
             item.ident.to_string(),
             SymbolKind::Struct,
-            &item.vis,
+            visibility_of(&item.vis),
         );
         visit::visit_item_struct(self, item);
     }
@@ -170,7 +170,7 @@ impl<'ast> Visit<'ast> for SymbolCollector {
             item,
             item.ident.to_string(),
             SymbolKind::Enum,
-            &item.vis,
+            visibility_of(&item.vis),
         );
         visit::visit_item_enum(self, item);
     }
@@ -180,7 +180,7 @@ impl<'ast> Visit<'ast> for SymbolCollector {
             item,
             item.ident.to_string(),
             SymbolKind::Trait,
-            &item.vis,
+            visibility_of(&item.vis),
         );
         visit::visit_item_trait(self, item);
     }
@@ -190,7 +190,7 @@ impl<'ast> Visit<'ast> for SymbolCollector {
             item,
             item.ident.to_string(),
             SymbolKind::TypeAlias,
-            &item.vis,
+            visibility_of(&item.vis),
         );
         visit::visit_item_type(self, item);
     }
@@ -200,7 +200,7 @@ impl<'ast> Visit<'ast> for SymbolCollector {
             item,
             item.ident.to_string(),
             SymbolKind::Constant,
-            &item.vis,
+            visibility_of(&item.vis),
         );
         visit::visit_item_const(self, item);
     }
@@ -210,7 +210,7 @@ impl<'ast> Visit<'ast> for SymbolCollector {
             item,
             item.ident.to_string(),
             SymbolKind::Static,
-            &item.vis,
+            visibility_of(&item.vis),
         );
         visit::visit_item_static(self, item);
     }
@@ -220,7 +220,7 @@ impl<'ast> Visit<'ast> for SymbolCollector {
             item,
             item.ident.to_string(),
             SymbolKind::Union,
-            &item.vis,
+            visibility_of(&item.vis),
         );
         visit::visit_item_union(self, item);
     }
@@ -230,7 +230,7 @@ impl<'ast> Visit<'ast> for SymbolCollector {
             item,
             item.sig.ident.to_string(),
             SymbolKind::Method,
-            &item.vis,
+            visibility_of(&item.vis),
         );
         visit::visit_impl_item_fn(self, item);
     }
@@ -240,7 +240,7 @@ impl<'ast> Visit<'ast> for SymbolCollector {
             item,
             item.sig.ident.to_string(),
             SymbolKind::Method,
-            &Visibility::Inherited,
+            SymbolVisibility::Public,
         );
         visit::visit_trait_item_fn(self, item);
     }
