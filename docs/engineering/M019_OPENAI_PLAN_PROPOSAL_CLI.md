@@ -17,7 +17,7 @@ danai plan propose
   [--max-goal-bytes <BYTES>]
 ```
 
-The goal is read from standard input. The command requires `DANAI_OPENAI_API_KEY` in the environment. Model identity and token limits are explicit CLI inputs because those values vary by selected model and must not be guessed by DANAI.
+The goal is read from standard input. The audit log's parent directory must exist before the command is run (for example, create `.danai` with `mkdir -p .danai`). The command requires `DANAI_OPENAI_API_KEY` in the environment. Model identity and token limits are explicit CLI inputs because those values vary by selected model and must not be guessed by DANAI.
 
 ## External data consent
 
