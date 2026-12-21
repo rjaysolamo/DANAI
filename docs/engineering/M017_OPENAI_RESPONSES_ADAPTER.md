@@ -35,3 +35,8 @@ The API key is accepted explicitly or through `DANAI_OPENAI_API_KEY`. It is not 
 ## Verification
 
 Deterministic transport tests cover request mapping, model-client integration, credential redaction, output item extraction, incomplete output handling, unsupported tool calls, model mismatch, token accounting, and oversized response bodies. CI must pass locked metadata, dependency audit, formatting, Clippy, workspace tests, sandbox integration, CLI smoke tests, and the Rust 1.85 MSRV job before merge.
+
+
+## M018 transport implementation
+
+M018 adds a concrete `OpenAiHttpTransport` that can be passed to `OpenAiResponsesProvider::new` or `from_env`. The transport uses reqwest/rustls, fixes the allowed OpenAI endpoint set, enforces HTTPS, disables redirects, applies finite timeouts, and returns a streaming body that the adapter reads within its byte cap. See [M018 OpenAI HTTPS transport](M018_OPENAI_HTTPS_TRANSPORT.md).
