@@ -397,6 +397,12 @@ fn load_state(file: &mut File) -> Result<LedgerState, TaskStoreError> {
             "task ledger grew beyond the configured size limit while being read",
         ));
     }
+    if bytes.len() as u64 != size {
+        return Err(TaskStoreError::new(
+            TaskStoreErrorKind::CorruptLedger,
+            "task ledger size changed while being read",
+        ));
+    }
     if bytes.is_empty() {
         return Ok(LedgerState {
             head_hash: GENESIS_HASH.to_owned(),
