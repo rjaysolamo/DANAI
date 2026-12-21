@@ -388,7 +388,15 @@ fn load_state(file: &mut File) -> Result<LedgerState, TaskStoreError> {
     }
     file.seek(SeekFrom::Start(0))?;
     let mut bytes = Vec::with_capacity(size as usize);
-    file.read_to_end(&mut bytes)?;
+    (&mut *file)
+        .take(MAX_TASK_LEDGER_BYTES.saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_TASK_LEDGER_BYTES {
+        return Err(TaskStoreError::new(
+            TaskStoreErrorKind::RecordTooLarge,
+            "task ledger grew beyond the configured size limit while being read",
+        ));
+    }
     if bytes.is_empty() {
         return Ok(LedgerState {
             head_hash: GENESIS_HASH.to_owned(),
@@ -714,6 +722,22 @@ mod tests {
         fs::write(&path, bytes).expect("corrupt ledger");
 
         let error = TaskStore::open(&path).expect_err("corrupt ledger must fail");
+        assert_eq!(error.kind, TaskStoreErrorKind::CorruptLedger);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn rejects_incomplete_trailing_records() {
+        let path = temp_path("truncated");
+        let store = TaskStore::open(&path).expect("open store");
+        store.create("Task", "operator", None).expect("create task");
+        drop(store);
+
+        let mut bytes = fs::read(&path).expect("read ledger");
+        bytes.pop();
+        fs::write(&path, bytes).expect("truncate final newline");
+
+        let error = TaskStore::open(&path).expect_err("incomplete record must fail");
         assert_eq!(error.kind, TaskStoreErrorKind::CorruptLedger);
         let _ = fs::remove_file(path);
     }
