@@ -461,6 +461,58 @@ mod tests {
     }
 
     #[test]
+    fn sanitizes_transport_errors() {
+        struct FailingTransport;
+
+        impl OpenAiTransport for FailingTransport {
+            fn post_json(
+                &self,
+                _url: &str,
+                _token: &str,
+                _body: &[u8],
+            ) -> Result<HttpResponse, ModelError> {
+                Err(ModelError::new(
+                    ModelErrorKind::Transport,
+                    "request failed with secret bearer-token-value",
+                    false,
+                ))
+            }
+        }
+
+        let provider = OpenAiResponsesProvider::new(
+            "k",
+            descriptor(),
+            Arc::new(FailingTransport),
+        )
+        .expect("provider");
+        let error = provider.complete(&request()).expect_err("transport failure");
+        assert_eq!(error.kind, ModelErrorKind::Transport);
+        assert!(!error.to_string().contains("bearer-token-value"));
+    }
+
+    #[test]
+    fn rejects_serialized_request_over_byte_limit_before_transport() {
+        let transport = transport(200, response());
+        let provider =
+            OpenAiResponsesProvider::new("k", descriptor(), transport.clone()).expect("provider");
+        let mut request = request();
+        request.messages = (0..64)
+            .map(|index| ModelMessage {
+                role: if index == 0 {
+                    ModelRole::User
+                } else {
+                    ModelRole::Assistant
+                },
+                content: "x".repeat(64 * 1024),
+            })
+            .collect();
+
+        let error = provider.complete(&request).expect_err("request too large");
+        assert_eq!(error.kind, ModelErrorKind::InvalidRequest);
+        assert!(transport.captured.lock().expect("capture").is_none());
+    }
+
+    #[test]
     fn rejects_oversized_response() {
         let provider = OpenAiResponsesProvider::new(
             "k",
