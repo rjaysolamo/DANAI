@@ -11,7 +11,7 @@ The `danai-context` crate:
 - reads only inventoried regular files and rejects symlinks and paths outside the canonical repository root;
 - bounds file count, directory depth, per-file bytes, and total context bytes;
 - skips binary and oversized files rather than sending partial or undecodable content;
-- redacts common credential assignments, well-known token prefixes, and PEM private-key blocks;
+- redacts common credential assignments (including compound environment-variable names), well-known token prefixes, and PEM private-key blocks;
 - records a SHA-256 hash of the original file bytes as provenance metadata;
 - returns files in deterministic inventory order.
 
