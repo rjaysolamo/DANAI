@@ -20,10 +20,10 @@ use danai_repository::{RepositoryScanner, ScanOptions};
 use danai_runtime::{AgentRuntime, DEFAULT_MAX_OUTPUT_TOKENS, RuntimeLimits};
 use danai_task_store::TaskStore;
 use danai_worker::{SandboxConfig, VerificationWorker};
+use sha2::{Digest, Sha256};
 use std::fs::{self, OpenOptions};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -696,12 +696,15 @@ fn main() -> Result<()> {
                                 actor,
                                 task_correlation_id.clone(),
                             )?;
-                            println!("{}", serde_json::to_string_pretty(&serde_json::json!({
-                                "task": awaiting_approval,
-                                "verification_started": false,
-                                "approval_required": true,
-                                "approval_binding": approval_binding,
-                            }))?);
+                            println!(
+                                "{}",
+                                serde_json::to_string_pretty(&serde_json::json!({
+                                    "task": awaiting_approval,
+                                    "verification_started": false,
+                                    "approval_required": true,
+                                    "approval_binding": approval_binding,
+                                }))?
+                            );
                             return Ok(());
                         }
                         (TaskStatus::AwaitingApproval, false) => {
@@ -715,12 +718,15 @@ fn main() -> Result<()> {
                                     "task is awaiting approval for a different plan or step; this request cannot reuse that approval"
                                 );
                             }
-                            println!("{}", serde_json::to_string_pretty(&serde_json::json!({
-                                "task": task,
-                                "verification_started": false,
-                                "approval_required": true,
-                                "approval_binding": approval_binding,
-                            }))?);
+                            println!(
+                                "{}",
+                                serde_json::to_string_pretty(&serde_json::json!({
+                                    "task": task,
+                                    "verification_started": false,
+                                    "approval_required": true,
+                                    "approval_binding": approval_binding,
+                                }))?
+                            );
                             return Ok(());
                         }
                         (TaskStatus::AwaitingApproval, true) => {
@@ -835,15 +841,18 @@ fn main() -> Result<()> {
                     actor,
                     task_correlation_id,
                 )?;
-                println!("{}", serde_json::to_string_pretty(&serde_json::json!({
-                    "task": completed_task,
-                    "step_id": &step.id,
-                    "repository": repository.display().to_string(),
-                    "sandboxed": true,
-                    "network_enabled": false,
-                    "repository_writable": false,
-                    "results": results,
-                }))?);
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "task": completed_task,
+                        "step_id": &step.id,
+                        "repository": repository.display().to_string(),
+                        "sandboxed": true,
+                        "network_enabled": false,
+                        "repository_writable": false,
+                        "results": results,
+                    }))?
+                );
                 if !all_success {
                     bail!("one or more policy-authorized verification checks failed");
                 }

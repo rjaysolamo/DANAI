@@ -535,9 +535,7 @@ fn apply_event(state: &mut LedgerState, event: &LedgerEvent) -> Result<(), TaskS
                 ));
             }
             task.status = event.to;
-            state
-                .last_transitions
-                .insert(event.task_id, event.clone());
+            state.last_transitions.insert(event.task_id, event.clone());
         }
     }
     Ok(())
