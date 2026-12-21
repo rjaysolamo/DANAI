@@ -223,6 +223,43 @@ enum RepositoryCommand {
     },
 }
 
+const MAX_PLAN_FILE_BYTES: usize = 1024 * 1024;
+
+fn read_bounded_file(path: &Path, max_bytes: usize) -> Result<String> {
+    let before = fs::symlink_metadata(path)?;
+    if !before.is_file() || before.file_type().is_symlink() {
+        bail!("plan input must be a regular, non-symlink file");
+    }
+
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    let file = options.open(path)?;
+    let opened = file.metadata()?;
+    if !opened.is_file() || opened.len() != before.len() {
+        bail!("plan input changed while it was being opened");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if before.dev() != opened.dev() || before.ino() != opened.ino() || opened.nlink() > 1 {
+            bail!("plan input must not be a hard link or replaced file");
+        }
+    }
+
+    let mut bytes = Vec::with_capacity(opened.len().min(max_bytes as u64) as usize);
+    file.take(max_bytes.saturating_add(1) as u64)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > max_bytes || bytes.len() as u64 != opened.len() {
+        bail!("plan input exceeds the configured byte limit or changed while reading");
+    }
+    String::from_utf8(bytes).map_err(|error| anyhow::anyhow!("plan input is not UTF-8: {error}"))
+}
+
 fn main() -> Result<()> {
     let cli = Cli::parse();
     let config = DanaiConfig::load(cli.config.as_deref())?;
@@ -463,6 +500,105 @@ fn main() -> Result<()> {
                         "model": proposal.model,
                         "usage": proposal.usage,
                         "plan": proposal.plan,
+                    }))?
+                );
+            }
+        },
+        Command::Patch { command } => match command {
+            PatchCommand::Propose {
+                allow_external_provider,
+                plan: plan_path,
+                step: step_id,
+                repository,
+                model,
+                context_window_tokens,
+                model_max_output_tokens,
+                max_output_tokens,
+                approve_high_risk,
+                audit_log,
+            } => {
+                if !allow_external_provider {
+                    bail!(
+                        "external provider use is disabled; pass --allow-external-provider to send the goal and repository context to OpenAI"
+                    );
+                }
+                if context_window_tokens == 0
+                    || model_max_output_tokens == 0
+                    || model_max_output_tokens > context_window_tokens
+                {
+                    bail!("model token limits are invalid");
+                }
+                if max_output_tokens == 0
+                    || max_output_tokens > model_max_output_tokens
+                    || max_output_tokens > MAX_PATCH_OUTPUT_TOKENS
+                {
+                    bail!(
+                        "max_output_tokens must be within the model and patch proposal limits"
+                    );
+                }
+
+                let plan_input = read_bounded_file(&plan_path, MAX_PLAN_FILE_BYTES)?;
+                let plan: EngineeringPlan = serde_json::from_str(&plan_input)?;
+                plan.validate()?;
+                let step = plan
+                    .steps
+                    .iter()
+                    .find(|candidate| candidate.id == step_id)
+                    .ok_or_else(|| anyhow::anyhow!("step ID is not present in the validated plan"))?;
+
+                let descriptor = ModelDescriptor {
+                    id: model,
+                    context_window_tokens,
+                    max_output_tokens: model_max_output_tokens,
+                    capabilities: ModelCapabilities {
+                        streaming: false,
+                        tool_calling: false,
+                        vision: false,
+                        json_mode: false,
+                    },
+                };
+                let transport = Arc::new(OpenAiHttpTransport::new()?);
+                let provider = OpenAiResponsesProvider::from_env(descriptor.clone(), transport)?;
+                let client = ModelClient::new(Arc::new(provider));
+                let mut policy = PolicySession::new(Policy::default())?;
+                let audit = AuditLog::open(&audit_log)?;
+                let request = PatchProposalRequest {
+                    model: &descriptor.id,
+                    goal: &plan.goal,
+                    repository_context: "",
+                    step,
+                    high_risk_approved: approve_high_risk,
+                    max_output_tokens,
+                };
+                let proposal = propose_patch_from_repository_audited(
+                    &client,
+                    request,
+                    &repository,
+                    ContextOptions::default(),
+                    &mut policy,
+                    &audit,
+                )?;
+
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "provider": proposal.provider,
+                        "model": proposal.model,
+                        "usage": proposal.usage,
+                        "patch": proposal.patch,
+                        "review": {
+                            "patch_bytes": proposal.review.patch_bytes,
+                            "total_additions": proposal.review.total_additions,
+                            "total_deletions": proposal.review.total_deletions,
+                            "total_hunks": proposal.review.total_hunks,
+                            "files": proposal.review.files.iter().map(|file| serde_json::json!({
+                                "path": file.path,
+                                "additions": file.additions,
+                                "deletions": file.deletions,
+                                "hunks": file.hunks,
+                            })).collect::<Vec<_>>(),
+                        },
+                        "applied": false,
                     }))?
                 );
             }
