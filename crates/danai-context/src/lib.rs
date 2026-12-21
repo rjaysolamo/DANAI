@@ -461,8 +461,8 @@ mod tests {
     #[test]
     fn redacts_empty_credential_assignments_without_panicking() {
         assert_eq!(
-            redact_sensitive_content("TOKEN=\\n"),
-            "TOKEN=[REDACTED]\\n"
+            redact_sensitive_content("TOKEN=\n"),
+            "TOKEN=[REDACTED]\n"
         );
     }
 
