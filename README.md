@@ -187,9 +187,9 @@ See [M008 task lifecycle and audit](docs/engineering/M008_TASK_LIFECYCLE_AND_AUD
 
 ### Task-scoped verification orchestration
 
-The `danai task run-verification` command connects a running task to one validated plan step and the existing isolated verification worker. Low- and medium-risk checks require the task to be running. High-risk checks first move the task into `awaiting_approval`; a separate invocation with `--approve-high-risk` records the approval event before execution. The task is marked succeeded only when every declared check passes, and failed when a check fails or the worker errors.
+The `danai task run-verification` command connects a running task to one validated, dependency-free plan step and the existing isolated verification worker. Low- and medium-risk checks require the task to be running. High-risk checks first move the task into `awaiting_approval` with a SHA-256 binding to the exact plan bytes and step; a separate invocation with `--approve-high-risk` must match that binding before recording approval and execution. The task is marked succeeded only when every declared check passes, and failed when a check fails or the worker errors.
 
-All declared checks are policy-authorized before the first check runs. Verification remains limited to typed Cargo commands in the Linux sandbox; the repository is mounted read-only and networking is disabled. Actor values are audit metadata supplied by the CLI caller, not authenticated identities.
+All declared checks are policy-authorized before the first check runs. Verification remains limited to typed Cargo commands in the Linux sandbox; the repository is mounted read-only and networking is disabled. Actor values are audit metadata supplied by the CLI caller, not authenticated identities. High-risk verification reserves `--correlation-id` for its approval binding.
 
 ```bash
 cargo run --locked -p danai -- task run-verification \
