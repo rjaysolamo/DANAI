@@ -10,6 +10,7 @@ danai-planner = { path = "../danai-planner" }
 danai-policy = { path = "../danai-policy" }
 danai-model = { path = "../danai-model" }
 danai-audit = { path = "../danai-audit" }
+serde_json.workspace = true
 
 [dev-dependencies]
 uuid.workspace = true
