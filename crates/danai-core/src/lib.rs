@@ -44,6 +44,7 @@ pub enum TaskStatus {
 
 /// A compact, provider-neutral view of a task.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TaskSummary {
     pub id: TaskId,
     pub status: TaskStatus,
@@ -162,6 +163,7 @@ impl Default for AuditEventId {
 /// This record intentionally excludes prompt contents, tool arguments, file
 /// contents, credentials, and raw provider output.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TaskAuditEvent {
     pub id: AuditEventId,
     pub task_id: TaskId,
