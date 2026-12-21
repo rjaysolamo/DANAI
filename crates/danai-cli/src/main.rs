@@ -541,7 +541,7 @@ fn main() -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&task)?);
             }
             TaskCommand::List { store: store_path } => {
-                let store = TaskStore::open(&store_path)?;
+                let store = TaskStore::open_existing(&store_path)?;
                 let tasks = store.list()?;
                 println!("{}", serde_json::to_string_pretty(&tasks)?);
             }
@@ -552,7 +552,7 @@ fn main() -> Result<()> {
                 let task_id: TaskId = task_id
                     .parse()
                     .map_err(|_| anyhow::anyhow!("task_id must be a valid UUID"))?;
-                let store = TaskStore::open(&store_path)?;
+                let store = TaskStore::open_existing(&store_path)?;
                 let task = store.get(task_id)?;
                 println!("{}", serde_json::to_string_pretty(&task)?);
             }
@@ -566,12 +566,12 @@ fn main() -> Result<()> {
                 let task_id: TaskId = task_id
                     .parse()
                     .map_err(|_| anyhow::anyhow!("task_id must be a valid UUID"))?;
-                let store = TaskStore::open(&store_path)?;
+                let store = TaskStore::open_existing(&store_path)?;
                 let task = store.transition(task_id, event.into(), actor, correlation_id)?;
                 println!("{}", serde_json::to_string_pretty(&task)?);
             }
             TaskCommand::Verify { store: store_path } => {
-                let store = TaskStore::open(&store_path)?;
+                let store = TaskStore::open_existing(&store_path)?;
                 let verification = store.verify()?;
                 println!(
                     "{}",
