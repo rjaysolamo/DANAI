@@ -9,7 +9,7 @@ Contributions should improve correctness, safety, maintainability, or developer 
 3. Read relevant architecture and security documentation.
 4. Implement the smallest complete change.
 5. Add or update tests and documentation.
-6. Run applicable formatting, lint, test, and security checks.
+6. Run applicable formatting, lint, test, and security checks; keep changes compatible with the workspace Rust 1.85 MSRV.
 7. Open a pull request describing motivation, design, compatibility, verification, and risks.
 
 Routine development should use pull requests rather than direct pushes to the default branch.
