@@ -184,6 +184,28 @@ cargo run --locked -p danai -- task verify --store "$TASK_STORE"
 Transitions are validated against the domain state machine. The ledger uses exclusive file locks for writes, rejects symlinks and hard links, enforces private file permissions on Unix, and verifies sequence numbers, transition legality, and the SHA-256 hash chain when opened.
 
 See [M008 task lifecycle and audit](docs/engineering/M008_TASK_LIFECYCLE_AND_AUDIT.md) and [M022 Persistent task ledger](docs/engineering/M022_PERSISTENT_TASK_LEDGER.md).
+
+### Task-scoped verification orchestration
+
+The `danai task run-verification` command connects a running task to one validated plan step and the existing isolated verification worker. Low- and medium-risk checks require the task to be running. High-risk checks first move the task into `awaiting_approval`; a separate invocation with `--approve-high-risk` records the approval event before execution. The task is marked succeeded only when every declared check passes, and failed when a check fails or the worker errors.
+
+All declared checks are policy-authorized before the first check runs. Verification remains limited to typed Cargo commands in the Linux sandbox; the repository is mounted read-only and networking is disabled. Actor values are audit metadata supplied by the CLI caller, not authenticated identities.
+
+```bash
+cargo run --locked -p danai -- task run-verification \
+  --store .danai/tasks.jsonl \
+  --task-id "$TASK_ID" \
+  --plan .danai/plan.json \
+  --step verify-core \
+  --repository . \
+  --actor operator \
+  --audit-log .danai/verification-audit.jsonl
+
+# For a high-risk step, the first invocation records an approval request.
+# Review it, then repeat with --approve-high-risk to record approval and run.
+```
+
+See [M023 Task verification orchestration](docs/engineering/M023_TASK_VERIFICATION_ORCHESTRATION.md).
 ### Policy authorization
 
 The `danai-policy` crate evaluates typed worker actions against step path scopes, risk approvals, denied paths, patch-size limits, and per-step action budgets. Patch application is disabled by default. Decisions do not execute actions or replace OS sandboxing.
