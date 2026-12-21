@@ -1,0 +1,23 @@
+name: Temporary Cargo lockfile resolution
+
+on:
+  push:
+    branches:
+      - feat/m018-openai-http-transport
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Generate lockfile using the workspace Rust version constraints
+        run: cargo generate-lockfile
+      - uses: actions/upload-artifact@v4
+        with:
+          name: danai-cargo-lockfile
+          path: Cargo.lock
+          retention-days: 1
