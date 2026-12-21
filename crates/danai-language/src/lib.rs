@@ -7,7 +7,7 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
-use std::path::Path;
+use std::path::{Component, Path};
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{Item, UseTree, Visibility};
@@ -74,6 +74,16 @@ pub fn analyze_rust_source(
     max_source_bytes: usize,
 ) -> Result<SourceAnalysis> {
     let path = path.as_ref();
+    if path.is_absolute()
+        || path.components().any(|component| {
+            matches!(
+                component,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
+        })
+    {
+        bail!("source path must be repository-relative and cannot traverse parent directories");
+    }
     if path.extension() != Some(OsStr::new("rs")) {
         bail!("Rust source analysis requires a .rs file");
     }
@@ -386,6 +396,12 @@ pub mod api {
     fn rejects_non_rust_paths() {
         let result = analyze_rust_source("src/main.ts", "export const x = 1;", 1024);
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn rejects_paths_outside_the_repository_relative_scope() {
+        assert!(analyze_rust_source("../outside.rs", "fn main() {}", 1024).is_err());
+        assert!(analyze_rust_source("/tmp/main.rs", "fn main() {}", 1024).is_err());
     }
 
     #[test]
