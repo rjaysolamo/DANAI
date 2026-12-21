@@ -54,7 +54,9 @@ impl Display for RuntimeError {
                 write!(formatter, "invalid runtime configuration: {message}")
             }
             Self::InvalidGoal => write!(formatter, "goal is empty or exceeds the configured limit"),
-            Self::InvalidModelResponse(message) => write!(formatter, "invalid model response: {message}"),
+            Self::InvalidModelResponse(message) => {
+                write!(formatter, "invalid model response: {message}")
+            }
             Self::Model(error) => write!(formatter, "model request failed: {error}"),
             Self::InvalidJson(message) => {
                 write!(formatter, "model output is not valid plan JSON: {message}")
