@@ -506,9 +506,9 @@ fn terminate_and_reap(
             return Err(WorkerError::new(
                 WorkerErrorKind::WaitFailed,
                 format!(
-                "{context} (pid {}) could not be terminated; refusing an unbounded wait: {error}",
-                child.id()
-            ),
+                    "{context} (pid {}) could not be terminated; refusing an unbounded wait: {error}",
+                    child.id()
+                ),
             ));
         }
     }
