@@ -295,6 +295,7 @@ dependencies = [
  "danai-model",
  "danai-planner",
  "danai-policy",
+ "serde_json",
  "uuid",
 ]
 
