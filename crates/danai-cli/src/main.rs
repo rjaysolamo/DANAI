@@ -1,11 +1,13 @@
 #![forbid(unsafe_code)]
 
 use anyhow::{Result, bail};
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use danai_application::Application;
 use danai_audit::AuditLog;
 use danai_config::DanaiConfig;
 use danai_context::{ContextOptions, build_repository_context};
+use danai_core::{TaskEvent, TaskId};
+use danai_task_store::TaskStore;
 use danai_docs::{DEFAULT_MAX_DOCUMENT_BYTES, DEFAULT_MAX_SECTIONS, index_markdown};
 use danai_language::{DEFAULT_MAX_SOURCE_BYTES, analyze_rust_source};
 use danai_model::{ModelCapabilities, ModelClient, ModelDescriptor};
