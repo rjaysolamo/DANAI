@@ -25,6 +25,8 @@ On Linux, it constructs a bubblewrap command with:
 
 The worker refuses to run when bubblewrap, prlimit, or the configured toolchain is missing. It has no unsandboxed fallback.
 
+On wall-clock timeout or a child wait error, the worker attempts to terminate and reap the direct `prlimit` child. If termination fails for a reason other than the child already having exited, it returns a typed cleanup error rather than blocking in an unbounded wait; the error retains the original wait failure when applicable. In that rare termination-failure case, the host must treat the worker process as potentially still running and reconcile it through its process supervisor. The worker does not claim process-group cleanup.
+
 ## Configuration
 
 Configure absolute paths for bubblewrap, prlimit, and a trusted Rust toolchain directory containing bin/cargo, bin/rustc, bin/rustfmt, bin/rustdoc, bin/cargo-fmt, and bin/cargo-clippy. Optional registry and git caches are mounted read-only for offline dependency resolution. The defaults are intentionally placeholders and must be set by the host application before constructing a worker.
