@@ -24,7 +24,7 @@ The crate deliberately defines an injected `OpenAiTransport` instead of choosing
 - does not log authorization headers, prompts, source code, or response bodies;
 - caps transport-level resource use and returns a streaming response body.
 
-The adapter itself fixes the URL to `https://api.openai.com/v1/chat/completions` and caps bytes read from the response body. It cannot enforce TLS or network timeouts on an injected transport. **This milestone is not a ready-to-use network client until a compliant transport implementation is supplied by the host.**
+The adapter itself fixes the URL to `https://api.openai.com/v1/chat/completions` and caps bytes read from the response body. M016 originally shipped only the injected boundary; M018 adds the crate-provided `OpenAiHttpTransport` with HTTPS-only TLS validation, disabled redirects, finite timeouts, and bounded request handling. Hosts may still inject their own compliant transport.
 
 ## Scope and limitations
 
