@@ -1,8 +1,8 @@
 # DANAI
 
-DANAI is an autonomous AI engineering agent designed to understand, build, debug, review, and verify software across programming languages and engineering domains.
+DANAI is an early-stage AI engineering agent project intended to help engineers understand, build, debug, review, and verify software across programming languages and engineering domains.
 
-It combines repository intelligence, official documentation retrieval, model-provider integrations, controlled tool execution, and verifiable engineering workflows. Its goal is to help engineers move from a task to a tested, explainable result while keeping humans in control of consequential changes.
+Its target architecture combines repository intelligence, authoritative documentation retrieval, model-provider integrations, controlled tool execution, and verifiable engineering workflows. The current implementation provides a growing subset of these capabilities, with the goal of moving from an engineering task to a tested, explainable result while keeping humans in control of consequential changes.
 
 ## Project status
 
