@@ -125,6 +125,12 @@ The `danai-patch` crate validates bounded text-only Git diffs, checks hunk count
 
 See [M010 Unified diff review](docs/engineering/M010_UNIFIED_DIFF_REVIEW.md).
 
+### Model-assisted patch proposals
+
+The `danai-patch` proposal API asks the configured model for a unified diff, then validates its structure and authorizes every changed path. It accepts caller-supplied context only; it exposes no tools and does not apply patches.
+
+See [M011 Model patch proposals](docs/engineering/M011_MODEL_PATCH_PROPOSALS.md).
+
 ## Security
 
 Do not run untrusted repository code with ambient host permissions. Review [SECURITY.md](SECURITY.md) and the [security model](docs/security/SECURITY_MODEL.md).
