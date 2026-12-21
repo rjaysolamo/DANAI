@@ -1,6 +1,7 @@
 use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
 use danai_application::Application;
+use danai_audit::AuditLog;
 use danai_config::DanaiConfig;
 use danai_docs::{DEFAULT_MAX_DOCUMENT_BYTES, DEFAULT_MAX_SECTIONS, index_markdown};
 use danai_language::{DEFAULT_MAX_SOURCE_BYTES, analyze_rust_source};
@@ -40,10 +41,24 @@ enum Command {
         #[command(subcommand)]
         command: DocsCommand,
     },
+    /// Inspect and verify the append-only audit log.
+    Audit {
+        #[command(subcommand)]
+        command: AuditCommand,
+    },
     /// Validate a JSON engineering plan supplied on standard input.
     Plan {
         #[command(subcommand)]
         command: PlanCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum AuditCommand {
+    /// Verify the complete hash chain in a JSONL audit log.
+    Verify {
+        /// Path to the audit log file.
+        path: PathBuf,
     },
 }
 
@@ -211,6 +226,14 @@ fn main() -> Result<()> {
                         );
                     }
                 }
+            }
+        },
+        Command::Audit { command } => match command {
+            AuditCommand::Verify { path } => {
+                let verification = AuditLog::verify(&path)?;
+                println!("Audit log: {}", path.display());
+                println!("Records verified: {}", verification.record_count);
+                println!("Head SHA-256: {}", verification.head_hash);
             }
         },
         Command::Plan { command } => match command {

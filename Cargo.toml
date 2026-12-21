@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/danai-core", "crates/danai-config", "crates/danai-application", "crates/danai-cli", "crates/danai-repository", "crates/danai-language", "crates/danai-docs", "crates/danai-model", "crates/danai-planner", "crates/danai-runtime", "crates/danai-policy", "crates/danai-worker", "crates/danai-patch"]
+members = ["crates/danai-core", "crates/danai-config", "crates/danai-application", "crates/danai-cli", "crates/danai-repository", "crates/danai-language", "crates/danai-docs", "crates/danai-model", "crates/danai-planner", "crates/danai-runtime", "crates/danai-policy", "crates/danai-worker", "crates/danai-patch", "crates/danai-audit"]
 resolver = "3"
 
 [workspace.package]
@@ -17,6 +17,9 @@ pulldown-cmark = "0.13"
 syn = { version = "2", features = ["full", "visit"] }
 toml = "0.8"
 uuid = { version = "1", features = ["serde", "v4"] }
+sha2 = "0.10"
+fs2 = "0.4"
+libc = "0.2"
 
 [profile.release]
 lto = "thin"

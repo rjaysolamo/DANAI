@@ -8,3 +8,4 @@ rust-version.workspace = true
 danai-model = { path = "../danai-model" }
 danai-planner = { path = "../danai-planner" }
 serde_json.workspace = true
+danai-audit = { path = "../danai-audit" }

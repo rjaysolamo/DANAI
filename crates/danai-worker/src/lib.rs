@@ -4,6 +4,7 @@
 //! policy decision, mounts the repository read-only, disables networking,
 //! uses offline Cargo caches, and never falls back to an unsandboxed process.
 
+use danai_audit::{AuditEvent, AuditEventKind, AuditLog, AuditOutcome};
 use danai_planner::VerificationCheck;
 use danai_policy::{ActionKind, AuthorizationDecision};
 use std::error::Error;
@@ -63,6 +64,7 @@ pub enum WorkerErrorKind {
     SpawnFailed,
     WaitFailed,
     OutputCaptureFailed,
+    AuditLog,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -114,6 +116,47 @@ impl VerificationWorker {
     pub fn new(config: SandboxConfig) -> Result<Self, WorkerError> {
         validate_config(&config)?;
         Ok(Self { config })
+    }
+
+    /// Executes a policy-authorized check and records its outcome in the audit log.
+    pub fn run_verification_audited(
+        &self,
+        repository_root: impl AsRef<Path>,
+        authorization: AuthorizationDecision,
+        audit: &AuditLog,
+    ) -> Result<VerificationResult, WorkerError> {
+        let step_id = authorization.step_id().to_owned();
+        let started = Instant::now();
+        let result = self.run_verification(repository_root, authorization);
+        let (outcome, output_bytes, duration) = match &result {
+            Ok(result) => (
+                if result.success {
+                    AuditOutcome::Succeeded
+                } else {
+                    AuditOutcome::Failed
+                },
+                result.stdout.len().saturating_add(result.stderr.len()),
+                result.elapsed,
+            ),
+            Err(_) => (AuditOutcome::Failed, 0, started.elapsed()),
+        };
+        let event = AuditEvent {
+            kind: if result.is_ok() {
+                AuditEventKind::VerificationCompleted
+            } else {
+                AuditEventKind::RuntimeFailed
+            },
+            outcome,
+            step_id: Some(step_id),
+            resource_path: None,
+            input_bytes: 0,
+            output_bytes: u64::try_from(output_bytes).unwrap_or(u64::MAX),
+            duration_ms: u64::try_from(duration.as_millis()).unwrap_or(u64::MAX),
+        };
+        audit
+            .append(event)
+            .map_err(|error| WorkerError::new(WorkerErrorKind::AuditLog, error.to_string()))?;
+        result
     }
 
     /// Executes only the typed check represented by a successful policy decision.
@@ -714,9 +757,22 @@ mod tests {
                     .is_ok_and(|manifest| manifest.contains("[workspace]"))
             })
             .expect("workspace root exists");
+        let audit_path =
+            std::env::temp_dir().join(format!("danai-worker-audit-{}.jsonl", std::process::id()));
+        let _ = std::fs::remove_file(&audit_path);
+        let audit = AuditLog::open(&audit_path).expect("audit log");
         let result = worker
-            .run_verification(repository_root, authorization)
-            .expect("sandbox worker starts");
+            .run_verification_audited(repository_root, authorization, &audit)
+            .expect("sandbox worker starts and audit record is persisted");
+
+        assert_eq!(
+            AuditLog::verify(&audit_path)
+                .expect("audit chain")
+                .record_count,
+            1
+        );
+        drop(audit);
+        std::fs::remove_file(audit_path).expect("remove audit log");
 
         assert!(
             result.success,

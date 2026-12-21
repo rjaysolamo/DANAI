@@ -3,12 +3,14 @@
 //! This runtime makes one model call, parses one JSON plan, and validates it.
 //! It does not inspect repositories, execute tools, modify files, or retry.
 
+use danai_audit::{AuditEvent, AuditEventKind, AuditLog, AuditOutcome};
 use danai_model::{
     FinishReason, ModelClient, ModelError, ModelMessage, ModelRequest, ModelRole, TokenUsage,
 };
 use danai_planner::{EngineeringPlan, PlanError};
 use std::error::Error;
 use std::fmt::{Display, Formatter};
+use std::time::Instant;
 
 pub const DEFAULT_MAX_GOAL_BYTES: usize = 4_096;
 pub const DEFAULT_MAX_OUTPUT_TOKENS: u32 = 2_048;
@@ -43,6 +45,7 @@ pub enum RuntimeError {
     Model(ModelError),
     InvalidJson(String),
     InvalidPlan(PlanError),
+    Audit(String),
 }
 
 impl Display for RuntimeError {
@@ -59,6 +62,7 @@ impl Display for RuntimeError {
             Self::InvalidPlan(error) => {
                 write!(formatter, "model proposed an invalid plan: {error}")
             }
+            Self::Audit(message) => write!(formatter, "audit log append failed: {message}"),
         }
     }
 }
@@ -99,6 +103,42 @@ impl AgentRuntime {
             model_id,
             limits,
         })
+    }
+
+    /// Proposes a plan and records only typed outcome metadata in the audit log.
+    pub fn propose_plan_audited(
+        &self,
+        goal: &str,
+        audit: &AuditLog,
+    ) -> Result<PlanProposal, RuntimeError> {
+        let started = Instant::now();
+        let result = self.propose_plan(goal);
+        let output_bytes = result
+            .as_ref()
+            .ok()
+            .and_then(|proposal| serde_json::to_vec(&proposal.plan).ok())
+            .map_or(0, |bytes| u64::try_from(bytes.len()).unwrap_or(u64::MAX));
+        let event = AuditEvent {
+            kind: if result.is_ok() {
+                AuditEventKind::PlanValidated
+            } else {
+                AuditEventKind::RuntimeFailed
+            },
+            outcome: if result.is_ok() {
+                AuditOutcome::Succeeded
+            } else {
+                AuditOutcome::Failed
+            },
+            step_id: None,
+            resource_path: None,
+            input_bytes: u64::try_from(goal.len()).unwrap_or(u64::MAX),
+            output_bytes,
+            duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        };
+        audit
+            .append(event)
+            .map_err(|error| RuntimeError::Audit(error.to_string()))?;
+        result
     }
 
     /// Requests exactly one plan proposal and validates it before returning.
@@ -255,6 +295,31 @@ mod tests {
         assert_eq!(proposal.plan, valid_plan());
         assert_eq!(proposal.provider, "test-provider");
         assert_eq!(proposal.model, "test-model");
+    }
+
+    #[test]
+    fn audited_plan_proposals_record_outcome_without_goal_text() {
+        use danai_audit::AuditLog;
+        use std::fs;
+
+        let path =
+            std::env::temp_dir().join(format!("danai-runtime-audit-{}.jsonl", std::process::id()));
+        let _ = fs::remove_file(&path);
+        let audit = AuditLog::open(&path).expect("audit log");
+        let output = serde_json::to_string(&valid_plan()).expect("serialize plan");
+        let runtime = runtime(output, FinishReason::Stop);
+        runtime
+            .propose_plan_audited("Add a small feature", &audit)
+            .expect("audited plan proposal");
+
+        assert_eq!(
+            AuditLog::verify(&path).expect("audit chain").record_count,
+            1
+        );
+        let contents = fs::read_to_string(&path).expect("read audit log");
+        assert!(!contents.contains("Add a small feature"));
+        drop(audit);
+        fs::remove_file(path).expect("remove audit log");
     }
 
     #[test]

@@ -136,6 +136,12 @@ The `danai-patch` proposal API asks the configured model for a unified diff, the
 
 See [M011 Model patch proposals](docs/engineering/M011_MODEL_PATCH_PROPOSALS.md).
 
+### Tamper-evident audit log
+
+The `danai-audit` crate appends typed execution metadata to a locked JSONL log with a SHA-256 hash chain, bounded records, and full-chain verification. It intentionally excludes prompts, source text, patch bodies, and credentials.
+
+See [M012 Tamper-evident audit log](docs/engineering/M012_TAMPER_EVIDENT_AUDIT_LOG.md).
+
 ## Security
 
 Do not run untrusted repository code with ambient host permissions. Review [SECURITY.md](SECURITY.md) and the [security model](docs/security/SECURITY_MODEL.md).
