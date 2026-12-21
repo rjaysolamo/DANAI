@@ -3,7 +3,8 @@
 
 use crate::{MAX_PATCH_BYTES, PatchError, PatchReview, review_unified_diff};
 use danai_model::{
-    FinishReason, ModelClient, ModelErrorKind, ModelMessage, ModelRequest, ModelResponse, ModelRole, TokenUsage,
+    FinishReason, ModelClient, ModelErrorKind, ModelMessage, ModelRequest, ModelResponse,
+    ModelRole, TokenUsage,
 };
 use danai_planner::PlanStep;
 use danai_policy::PolicySession;
