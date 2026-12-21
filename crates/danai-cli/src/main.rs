@@ -10,7 +10,8 @@ use danai_docs::{DEFAULT_MAX_DOCUMENT_BYTES, DEFAULT_MAX_SECTIONS, index_markdow
 use danai_language::{DEFAULT_MAX_SOURCE_BYTES, analyze_rust_source};
 use danai_model::{ModelCapabilities, ModelClient, ModelDescriptor};
 use danai_patch::{
-    MAX_PATCH_OUTPUT_TOKENS, PatchProposalRequest, propose_patch_from_repository_audited,
+    PatchProposalRequest, propose_patch_from_repository_audited,
+    proposal::MAX_PATCH_OUTPUT_TOKENS,
 };
 use danai_planner::EngineeringPlan;
 use danai_policy::{Policy, PolicySession};
