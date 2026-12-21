@@ -399,7 +399,7 @@ fn main() -> Result<()> {
                 };
                 let transport = Arc::new(OpenAiHttpTransport::new()?);
                 let provider =
-                    OpenAiResponsesProvider::from_env(descriptor, transport)?;
+                    OpenAiResponsesProvider::from_env(descriptor.clone(), transport)?;
                 let client = ModelClient::new(Arc::new(provider));
                 let runtime = AgentRuntime::new(
                     client,
