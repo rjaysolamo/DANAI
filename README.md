@@ -55,6 +55,14 @@ cargo run -p danai -- repository inspect /path/to/repository --list-files
 
 Use `--max-files` and `--max-depth` to control the inventory size and traversal depth. The scanner is heuristic: file extensions and manifest names are not a complete semantic understanding of a codebase.
 
+### Rust source analysis
+
+The `danai-language` crate provides bounded, syntax-aware Rust source analysis. Callers supply source text explicitly; DANAI does not read files, execute macros, resolve dependencies, or run repository code during parsing.
+
+The analyzer extracts declaration names, kinds, visibility, line ranges, and normalized imports. It rejects non-Rust paths, invalid syntax, and source exceeding the configured byte limit. This is a syntax index, not semantic name or type resolution.
+
+See [M003 Rust source intelligence](docs/engineering/M003_RUST_SOURCE_INTELLIGENCE.md).
+
 ## Security
 
 Do not run untrusted repository code with ambient host permissions. Review [SECURITY.md](SECURITY.md) and the [security model](docs/security/SECURITY_MODEL.md).

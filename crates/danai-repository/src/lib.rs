@@ -126,7 +126,7 @@ impl RepositoryScanner {
             .require_git(false)
             .parents(false)
             .follow_links(false)
-            .sort_by_file_path(true)
+            .sort_by_file_path(|left, right| left.cmp(right))
             .filter_entry(move |entry| {
                 if entry.path() == filter_root.as_path() {
                     return true;
