@@ -20,7 +20,7 @@ The `danai-provider-openai::responses` module:
 
 ## Security boundary
 
-This is still an adapter boundary, not a concrete network client. The host-supplied `OpenAiTransport` must use HTTPS with certificate validation, enforce finite timeouts, refuse redirects, and avoid logging credentials, prompts, source code, or response bodies. The adapter fixes the destination URL and bounds response bytes but cannot enforce transport-level behavior.
+M017 introduced the Responses adapter over the injected `OpenAiTransport` boundary. M018 now supplies `OpenAiHttpTransport`, a concrete reqwest/rustls implementation with HTTPS-only connections, certificate validation, finite timeouts, disabled redirects, endpoint allowlisting, and bounded request/response handling. Hosts may still supply an alternative transport that meets the same security contract.
 
 The API key is accepted explicitly or through `DANAI_OPENAI_API_KEY`. It is not persisted by this crate. Do not send private repository content to an external model provider unless the applicable user and organization policy authorizes that data transfer.
 
@@ -35,3 +35,8 @@ The API key is accepted explicitly or through `DANAI_OPENAI_API_KEY`. It is not 
 ## Verification
 
 Deterministic transport tests cover request mapping, model-client integration, credential redaction, output item extraction, incomplete output handling, unsupported tool calls, model mismatch, token accounting, and oversized response bodies. CI must pass locked metadata, dependency audit, formatting, Clippy, workspace tests, sandbox integration, CLI smoke tests, and the Rust 1.85 MSRV job before merge.
+
+
+## M018 transport implementation
+
+M018 adds a concrete `OpenAiHttpTransport` that can be passed to `OpenAiResponsesProvider::new` or `from_env`. The transport uses reqwest/rustls, fixes the allowed OpenAI endpoint set, enforces HTTPS, disables redirects, applies finite timeouts, and returns a streaming body that the adapter reads within its byte cap. See [M018 OpenAI HTTPS transport](M018_OPENAI_HTTPS_TRANSPORT.md).

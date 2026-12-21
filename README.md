@@ -9,7 +9,7 @@ Its target architecture combines repository intelligence, authoritative document
 DANAI is an early-stage engineering agent foundation. The current Rust workspace includes:
 
 - Read-only repository inventory, Rust source analysis, Markdown indexing, and bounded redacted repository context.
-- Provider-neutral model contracts with a deterministic local stub provider (no production provider transport yet).
+- Provider-neutral model contracts, deterministic local stub provider, and OpenAI Chat Completions / Responses adapters with a bounded blocking HTTPS transport.
 - Bounded engineering-plan validation and a single-call plan-proposal runtime.
 - Task lifecycle and audit contracts, explicit policy authorization, and typed verification checks.
 - A Linux bubblewrap worker for approved Cargo verification only; no arbitrary shell execution.
@@ -166,7 +166,7 @@ See [M014 Dependency advisory gate](docs/engineering/M014_DEPENDENCY_ADVISORY_GA
 
 ### OpenAI provider adapters
 
-The `danai-provider-openai` crate provides adapters for both Chat Completions and the newer Responses API. The Responses API adapter is available under `danai_provider_openai::responses`. Both adapters use an injected HTTP transport; DANAI does not yet ship a production network transport. See [M016 Chat Completions adapter](docs/engineering/M016_OPENAI_PROVIDER_ADAPTER.md) and [M017 Responses API adapter](docs/engineering/M017_OPENAI_RESPONSES_ADAPTER.md) for supported behavior and transport security requirements.
+The `danai-provider-openai` crate provides Chat Completions and Responses API adapters plus `OpenAiHttpTransport`, a blocking reqwest/rustls client with fixed endpoint allowlisting, HTTPS-only requests, disabled redirects, finite timeouts, bounded request/response bodies, and sanitized errors. The transport is available as `danai_provider_openai::http::OpenAiHttpTransport`. See [M016](docs/engineering/M016_OPENAI_PROVIDER_ADAPTER.md), [M017](docs/engineering/M017_OPENAI_RESPONSES_ADAPTER.md), and [M018 concrete HTTPS transport](docs/engineering/M018_OPENAI_HTTPS_TRANSPORT.md) for supported behavior and limitations.
 
 ### Bounded repository context
 
