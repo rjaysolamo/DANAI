@@ -302,10 +302,8 @@ mod tests {
         use danai_audit::AuditLog;
         use std::fs;
 
-        let path = std::env::temp_dir().join(format!(
-            "danai-runtime-audit-{}.jsonl",
-            std::process::id()
-        ));
+        let path =
+            std::env::temp_dir().join(format!("danai-runtime-audit-{}.jsonl", std::process::id()));
         let _ = fs::remove_file(&path);
         let audit = AuditLog::open(&path).expect("audit log");
         let output = serde_json::to_string(&valid_plan()).expect("serialize plan");
@@ -315,9 +313,7 @@ mod tests {
             .expect("audited plan proposal");
 
         assert_eq!(
-            AuditLog::verify(&path)
-                .expect("audit chain")
-                .record_count,
+            AuditLog::verify(&path).expect("audit chain").record_count,
             1
         );
         let contents = fs::read_to_string(&path).expect("read audit log");

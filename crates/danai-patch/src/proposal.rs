@@ -454,7 +454,12 @@ mod tests {
         let mut policy = PolicySession::new(Policy::default()).expect("policy");
         let proposal = propose_patch_audited(
             &client,
-            proposal_request(&plan_step, "Add a small helper", "private source context", false),
+            proposal_request(
+                &plan_step,
+                "Add a small helper",
+                "private source context",
+                false,
+            ),
             &mut policy,
             &audit,
         )

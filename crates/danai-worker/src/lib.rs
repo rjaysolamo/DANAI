@@ -130,14 +130,22 @@ impl VerificationWorker {
         let result = self.run_verification(repository_root, authorization);
         let (outcome, output_bytes, duration) = match &result {
             Ok(result) => (
-                if result.success { AuditOutcome::Succeeded } else { AuditOutcome::Failed },
+                if result.success {
+                    AuditOutcome::Succeeded
+                } else {
+                    AuditOutcome::Failed
+                },
                 result.stdout.len().saturating_add(result.stderr.len()),
                 result.elapsed,
             ),
             Err(_) => (AuditOutcome::Failed, 0, started.elapsed()),
         };
         let event = AuditEvent {
-            kind: if result.is_ok() { AuditEventKind::VerificationCompleted } else { AuditEventKind::RuntimeFailed },
+            kind: if result.is_ok() {
+                AuditEventKind::VerificationCompleted
+            } else {
+                AuditEventKind::RuntimeFailed
+            },
             outcome,
             step_id: Some(step_id),
             resource_path: None,
@@ -145,9 +153,9 @@ impl VerificationWorker {
             output_bytes: u64::try_from(output_bytes).unwrap_or(u64::MAX),
             duration_ms: u64::try_from(duration.as_millis()).unwrap_or(u64::MAX),
         };
-        audit.append(event).map_err(|error| {
-            WorkerError::new(WorkerErrorKind::AuditLog, error.to_string())
-        })?;
+        audit
+            .append(event)
+            .map_err(|error| WorkerError::new(WorkerErrorKind::AuditLog, error.to_string()))?;
         result
     }
 
@@ -749,10 +757,8 @@ mod tests {
                     .is_ok_and(|manifest| manifest.contains("[workspace]"))
             })
             .expect("workspace root exists");
-        let audit_path = std::env::temp_dir().join(format!(
-            "danai-worker-audit-{}.jsonl",
-            std::process::id()
-        ));
+        let audit_path =
+            std::env::temp_dir().join(format!("danai-worker-audit-{}.jsonl", std::process::id()));
         let _ = std::fs::remove_file(&audit_path);
         let audit = AuditLog::open(&audit_path).expect("audit log");
         let result = worker
