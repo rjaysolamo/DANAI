@@ -1,0 +1,6 @@
+# Copy to danai.toml and pass it with: danai --config danai.toml status
+
+app_name = "DANAI"
+log_level = "info"
+workspace_root = "."
+max_parallel_tasks = 2
