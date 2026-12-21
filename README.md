@@ -1,0 +1,53 @@
+# DANAI
+
+DANAI is an autonomous AI engineering agent designed to understand, build, debug, review, and verify software across programming languages and engineering domains.
+
+It combines repository intelligence, official documentation retrieval, model-provider integrations, controlled tool execution, and verifiable engineering workflows. Its goal is to help engineers move from a task to a tested, explainable result while keeping humans in control of consequential changes.
+
+## Project status
+
+Architecture and project foundation. This repository is being established. The production architecture is documented before implementation; capabilities must not be described as available until implemented and tested.
+
+## Design principles
+
+- Safety before autonomy: every action has an explicit permission boundary.
+- Evidence over assumptions: recommendations and changes are traceable to source material and verification.
+- Human control: consequential operations require clear authorization and review.
+- Least privilege: tools receive only the access needed for a task.
+- Reproducibility: capture inputs, configuration, tool versions, and verification outcomes.
+- Modularity: keep domain logic independent from providers and integrations.
+- Polyglot by contract: support languages through explicit worker and adapter interfaces.
+- Incremental delivery: prefer small, reviewable changes with tests and rollback paths.
+
+## Architecture
+
+- [System architecture](docs/architecture/SYSTEM_ARCHITECTURE.md)
+- [Crate design](docs/architecture/CRATE_DESIGN.md)
+- [Polyglot architecture](docs/architecture/POLYGLOT_ARCHITECTURE.md)
+- [Agent execution lifecycle](docs/architecture/AGENT_EXECUTION.md)
+- [Security model](docs/security/SECURITY_MODEL.md)
+- [Quality standards](docs/engineering/QUALITY_STANDARDS.md)
+
+## Intended capabilities
+
+1. Understand repositories and build/test conventions.
+2. Retrieve and ground answers in source code and authoritative documentation.
+3. Plan engineering tasks and identify affected components.
+4. Execute approved tools in isolated, policy-controlled environments.
+5. Propose changes as reviewable patches.
+6. Run relevant formatting, linting, tests, and verification.
+7. Explain what changed and what evidence supports the result.
+
+These are product goals, not claims that features are already implemented.
+
+## Development
+
+The implementation language, workspace boundaries, dependency policy, and runtime interfaces will be established in implementation milestones. Read [AGENTS.md](AGENTS.md) and follow [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Security
+
+Do not run untrusted repository code with ambient host permissions. Review [SECURITY.md](SECURITY.md) and the [security model](docs/security/SECURITY_MODEL.md).
+
+## License
+
+The project license has not yet been selected. Until a license is added, do not assume the repository grants permission to redistribute or reuse its contents.
