@@ -3,6 +3,8 @@
 //! The indexer consumes caller-supplied text. It does not read files, fetch
 //! remote documentation, execute code, or treat document text as instructions.
 
+#![forbid(unsafe_code)]
+
 use anyhow::{Result, bail};
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use serde::{Deserialize, Serialize};
