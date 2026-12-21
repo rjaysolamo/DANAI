@@ -98,6 +98,12 @@ pub fn review_unified_diff(
     let mut total_hunks = 0;
 
     while index < lines.len() {
+        if files.len() >= MAX_PATCH_FILES {
+            return Err(PatchError::new(
+                PatchErrorKind::TooManyFiles,
+                "patch exceeds the configured file limit",
+            ));
+        }
         let header = lines[index];
         let path = parse_diff_header(header)?;
         index += 1;
