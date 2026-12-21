@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
 use danai_application::Application;
