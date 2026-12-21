@@ -293,13 +293,13 @@ fn validate_config(config: &SandboxConfig) -> Result<(), WorkerError> {
         ("Cargo registry cache", config.cargo_registry.as_ref()),
         ("Cargo git cache", config.cargo_git.as_ref()),
     ] {
-        if let Some(path) = path
-            && (!path.is_absolute() || !path.is_dir())
-        {
-            return Err(WorkerError::new(
-                WorkerErrorKind::InvalidConfiguration,
-                format!("{name} must be an existing absolute directory"),
-            ));
+        if let Some(path) = path {
+            if !path.is_absolute() || !path.is_dir() {
+                return Err(WorkerError::new(
+                    WorkerErrorKind::InvalidConfiguration,
+                    format!("{name} must be an existing absolute directory"),
+                ));
+            }
         }
     }
     Ok(())
