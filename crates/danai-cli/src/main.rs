@@ -544,7 +544,6 @@ fn main() -> Result<()> {
                     }))?
                 );
             }
-        },
             PlanCommand::Verify {
                 plan: plan_path,
                 step: step_id,
