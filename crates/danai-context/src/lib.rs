@@ -236,12 +236,10 @@ pub fn redact_sensitive_content(source: &str) -> String {
         }
 
         let lower = line.to_ascii_lowercase();
-        if let Some(prefix_end) = credential_assignment(&lower, line) {
-            output.push_str(&line[..prefix_end]);
+        if let Some((value_start, value_end)) = credential_assignment(&lower, line) {
+            output.push_str(&line[..value_start]);
             output.push_str("[REDACTED]");
-            if line.ends_with('\n') {
-                output.push('\n');
-            }
+            output.push_str(&line[value_end..]);
             continue;
         }
 
@@ -251,7 +249,7 @@ pub fn redact_sensitive_content(source: &str) -> String {
     output
 }
 
-fn credential_assignment(lower: &str, original: &str) -> Option<usize> {
+fn credential_assignment(lower: &str, original: &str) -> Option<(usize, usize)> {
     let markers = [
         "api_key",
         "api-key",
@@ -300,11 +298,39 @@ fn credential_assignment(lower: &str, original: &str) -> Option<usize> {
     let remainder = &original[after_marker..];
     let leading = remainder.len() - remainder.trim_start().len();
     let candidate = &remainder[leading..];
-    let candidate = candidate.strip_prefix('"').unwrap_or(candidate);
-    let candidate = candidate.strip_prefix("'").unwrap_or(candidate);
     let delimiter_offset = candidate.find(['=', ':'])?;
-    let value_start = after_marker + leading + delimiter_offset + 1;
-    Some(value_start)
+    let after_delimiter = after_marker + leading + delimiter_offset + 1;
+    let value_start = after_delimiter
+        + original[after_delimiter..].len()
+        - original[after_delimiter..].trim_start().len();
+    let line_end = original.trim_end_matches(['\r', '\n']).len();
+
+    let quote = original.as_bytes().get(value_start).copied();
+    let value_end = match quote {
+        Some(b'"' | b'\'') => {
+            let quote = quote?;
+            let mut escaped = false;
+            let mut closing = None;
+            for (offset, byte) in original.as_bytes()[value_start + 1..line_end]
+                .iter()
+                .copied()
+                .enumerate()
+            {
+                if escaped {
+                    escaped = false;
+                } else if byte == b'\\' {
+                    escaped = true;
+                } else if byte == quote {
+                    closing = Some(value_start + offset + 2);
+                    break;
+                }
+            }
+            closing.unwrap_or(line_end)
+        }
+        _ => line_end,
+    };
+
+    Some((value_start, value_end))
 }
 
 fn redact_known_tokens(line: &str) -> String {
