@@ -7,7 +7,7 @@ Connect the provider-neutral model client to the strict patch review pipeline wi
 ## Initial implementation
 
 The danai-patch proposal API:
-- accepts a bounded goal and caller-supplied repository context;
+- accepts a bounded goal, caller-supplied repository context (32 KiB), and validated plan-step metadata/path scopes;
 - includes the plan step description and path scopes in the request;
 - asks for a unified Git diff only;
 - makes one model call with no tool-calling capability;
