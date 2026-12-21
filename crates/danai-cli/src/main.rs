@@ -77,6 +77,11 @@ enum Command {
         #[command(subcommand)]
         command: PatchCommand,
     },
+    /// Create, inspect, and transition persistent engineering tasks.
+    Task {
+        #[command(subcommand)]
+        command: TaskCommand,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -179,6 +184,90 @@ enum PlanCommand {
         /// Maximum captured bytes per output stream.
         #[arg(long, default_value_t = 256 * 1024)]
         max_output_bytes: usize,
+    },
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum TaskEventArg {
+    Start,
+    #[value(name = "require-approval")]
+    RequireApproval,
+    Approve,
+    Reject,
+    Succeed,
+    Fail,
+    Cancel,
+}
+
+impl From<TaskEventArg> for TaskEvent {
+    fn from(event: TaskEventArg) -> Self {
+        match event {
+            TaskEventArg::Start => Self::Start,
+            TaskEventArg::RequireApproval => Self::RequireApproval,
+            TaskEventArg::Approve => Self::Approve,
+            TaskEventArg::Reject => Self::Reject,
+            TaskEventArg::Succeed => Self::Succeed,
+            TaskEventArg::Fail => Self::Fail,
+            TaskEventArg::Cancel => Self::Cancel,
+        }
+    }
+}
+
+#[derive(Debug, Subcommand)]
+enum TaskCommand {
+    /// Create a new queued task.
+    Create {
+        /// Path to the persistent task ledger.
+        #[arg(long)]
+        store: PathBuf,
+        /// Short, non-sensitive task description.
+        #[arg(long)]
+        description: String,
+        /// Actor creating the task.
+        #[arg(long)]
+        actor: String,
+        /// Optional bounded correlation identifier.
+        #[arg(long)]
+        correlation_id: Option<String>,
+    },
+    /// List all tasks in the ledger.
+    List {
+        /// Path to the persistent task ledger.
+        #[arg(long)]
+        store: PathBuf,
+    },
+    /// Read one task by its UUID.
+    Get {
+        /// Path to the persistent task ledger.
+        #[arg(long)]
+        store: PathBuf,
+        /// Task UUID.
+        #[arg(long)]
+        task_id: String,
+    },
+    /// Apply one legal lifecycle event to a task.
+    Transition {
+        /// Path to the persistent task ledger.
+        #[arg(long)]
+        store: PathBuf,
+        /// Task UUID.
+        #[arg(long)]
+        task_id: String,
+        /// Lifecycle event.
+        #[arg(long, value_enum)]
+        event: TaskEventArg,
+        /// Actor requesting the transition.
+        #[arg(long)]
+        actor: String,
+        /// Optional bounded correlation identifier.
+        #[arg(long)]
+        correlation_id: Option<String>,
+    },
+    /// Verify the complete task ledger hash chain and lifecycle history.
+    Verify {
+        /// Path to the persistent task ledger.
+        #[arg(long)]
+        store: PathBuf,
     },
 }
 
