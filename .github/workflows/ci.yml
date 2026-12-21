@@ -74,6 +74,35 @@ jobs:
         run: cargo run --locked -p danai -- plan propose --help
       - name: Smoke test sandboxed plan verification CLI help
         run: cargo run --locked -p danai -- plan verify --help
+      - name: Smoke test task verification approval gate
+        run: |
+          task_store="$RUNNER_TEMP/danai-task-approval.jsonl"
+          plan_file="$RUNNER_TEMP/danai-high-risk-plan.json"
+          audit_file="$RUNNER_TEMP/danai-unexpected-audit.jsonl"
+          cat > "$plan_file" <<'EOF'
+          {
+            "goal": "Run a high-risk verification check",
+            "max_parallel_steps": 1,
+            "steps": [{
+              "id": "verify-core",
+              "title": "Verify core",
+              "description": "Run a bounded Cargo check",
+              "dependencies": [],
+              "path_scopes": [],
+              "verification": ["cargo_check"],
+              "risk": "high"
+            }]
+          }
+          EOF
+          created="$(cargo run --locked -p danai -- task create --store "$task_store" --description "High-risk verification approval smoke" --actor ci)"
+          task_id="$(printf '%s' "$created" | jq -r '.id')"
+          cargo run --locked -p danai -- task transition --store "$task_store" --task-id "$task_id" --event start --actor ci
+          approval="$(cargo run --locked -p danai -- task run-verification --store "$task_store" --task-id "$task_id" --plan "$plan_file" --step verify-core --repository "$GITHUB_WORKSPACE" --actor ci --audit-log "$audit_file")"
+          printf '%s' "$approval" | jq -e '.approval_required == true and .verification_started == false and .task.status == "awaiting_approval"'
+          test ! -e "$audit_file"
+          cargo run --locked -p danai -- task verify --store "$task_store"
+      - name: Smoke test task-scoped verification CLI help
+        run: cargo run --locked -p danai -- task run-verification --help
       - name: Smoke test persistent task lifecycle CLI
         run: |
           task_store="$RUNNER_TEMP/danai-task-ledger.jsonl"
