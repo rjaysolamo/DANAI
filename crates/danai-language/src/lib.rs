@@ -110,13 +110,14 @@ struct SymbolCollector {
 }
 
 impl SymbolCollector {
-    fn push(
+    fn push<T: Spanned>(
         &mut self,
+        node: &T,
         name: impl Into<String>,
         kind: SymbolKind,
         visibility: &Visibility,
-        span: proc_macro2::Span,
     ) {
+        let span = node.span();
         let start = span.start().line;
         let end = span.end().line;
         self.symbols.push(Symbol {
@@ -136,110 +137,110 @@ impl<'ast> Visit<'ast> for SymbolCollector {
 
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
         self.push(
+            item,
             item.ident.to_string(),
             SymbolKind::Module,
             &item.vis,
-            item.span(),
         );
         visit::visit_item_mod(self, item);
     }
 
     fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
         self.push(
+            item,
             item.sig.ident.to_string(),
             SymbolKind::Function,
             &item.vis,
-            item.span(),
         );
         visit::visit_item_fn(self, item);
     }
 
     fn visit_item_struct(&mut self, item: &'ast syn::ItemStruct) {
         self.push(
+            item,
             item.ident.to_string(),
             SymbolKind::Struct,
             &item.vis,
-            item.span(),
         );
         visit::visit_item_struct(self, item);
     }
 
     fn visit_item_enum(&mut self, item: &'ast syn::ItemEnum) {
         self.push(
+            item,
             item.ident.to_string(),
             SymbolKind::Enum,
             &item.vis,
-            item.span(),
         );
         visit::visit_item_enum(self, item);
     }
 
     fn visit_item_trait(&mut self, item: &'ast syn::ItemTrait) {
         self.push(
+            item,
             item.ident.to_string(),
             SymbolKind::Trait,
             &item.vis,
-            item.span(),
         );
         visit::visit_item_trait(self, item);
     }
 
     fn visit_item_type(&mut self, item: &'ast syn::ItemType) {
         self.push(
+            item,
             item.ident.to_string(),
             SymbolKind::TypeAlias,
             &item.vis,
-            item.span(),
         );
         visit::visit_item_type(self, item);
     }
 
     fn visit_item_const(&mut self, item: &'ast syn::ItemConst) {
         self.push(
+            item,
             item.ident.to_string(),
             SymbolKind::Constant,
             &item.vis,
-            item.span(),
         );
         visit::visit_item_const(self, item);
     }
 
     fn visit_item_static(&mut self, item: &'ast syn::ItemStatic) {
         self.push(
+            item,
             item.ident.to_string(),
             SymbolKind::Static,
             &item.vis,
-            item.span(),
         );
         visit::visit_item_static(self, item);
     }
 
     fn visit_item_union(&mut self, item: &'ast syn::ItemUnion) {
         self.push(
+            item,
             item.ident.to_string(),
             SymbolKind::Union,
             &item.vis,
-            item.span(),
         );
         visit::visit_item_union(self, item);
     }
 
     fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
         self.push(
+            item,
             item.sig.ident.to_string(),
             SymbolKind::Method,
             &item.vis,
-            item.span(),
         );
         visit::visit_impl_item_fn(self, item);
     }
 
     fn visit_trait_item_fn(&mut self, item: &'ast syn::TraitItemFn) {
         self.push(
+            item,
             item.sig.ident.to_string(),
             SymbolKind::Method,
             &Visibility::Inherited,
-            item.span(),
         );
         visit::visit_trait_item_fn(self, item);
     }
