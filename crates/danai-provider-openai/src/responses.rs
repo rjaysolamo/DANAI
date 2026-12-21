@@ -4,9 +4,7 @@
 //! Completions adapter. The host remains responsible for HTTPS/TLS validation,
 //! finite timeouts, redirect refusal, and secret-safe logging.
 
-use super::{
-    MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, OpenAiTransport, malformed, map_status,
-};
+use super::{MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, OpenAiTransport, malformed, map_status};
 use danai_model::{
     FinishReason, ModelDescriptor, ModelError, ModelErrorKind, ModelProvider, ModelRequest,
     ModelResponse, ModelRole, TokenUsage,
@@ -298,8 +296,8 @@ fn token_count(value: &Value, field: &str) -> Result<u32, ModelError> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::super::HttpResponse;
+    use super::*;
     use danai_model::{ModelCapabilities, ModelClient, ModelMessage};
     use std::io::Cursor;
     use std::sync::Mutex;
