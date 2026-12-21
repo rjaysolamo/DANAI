@@ -450,7 +450,10 @@ mod tests {
         let provider =
             OpenAiProvider::new("k", descriptor(), transport(200, body)).expect("provider");
         assert_eq!(
-            provider.complete(&request()).expect_err("unknown finish reason").kind,
+            provider
+                .complete(&request())
+                .expect_err("unknown finish reason")
+                .kind,
             ModelErrorKind::MalformedResponse
         );
     }
