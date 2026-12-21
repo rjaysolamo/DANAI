@@ -1,3 +1,6 @@
+pub mod proposal;
+pub use proposal::{PatchProposal, PatchProposalError, propose_patch};
+
 //! Strict, bounded review of text-only unified Git diffs.
 //!
 //! This crate validates patch structure and asks the policy layer to authorize
