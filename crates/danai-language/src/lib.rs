@@ -91,14 +91,11 @@ pub fn analyze_rust_source(
         bail!("max_source_bytes must be greater than zero");
     }
     if source.len() > max_source_bytes {
-        bail!(
-            "source exceeds the configured limit of {max_source_bytes} bytes"
-        );
+        bail!("source exceeds the configured limit of {max_source_bytes} bytes");
     }
 
-    let syntax = syn::parse_file(source).with_context(|| {
-        format!("failed to parse Rust source {}", path.display())
-    })?;
+    let syntax = syn::parse_file(source)
+        .with_context(|| format!("failed to parse Rust source {}", path.display()))?;
 
     let mut collector = SymbolCollector::default();
     collector.visit_file(&syntax);
@@ -333,33 +330,33 @@ pub mod api {
 }
 "#;
 
-        let analysis = analyze_rust_source(
-            "src/lib.rs",
-            source,
-            DEFAULT_MAX_SOURCE_BYTES,
-        )
-        .expect("valid Rust source");
+        let analysis = analyze_rust_source("src/lib.rs", source, DEFAULT_MAX_SOURCE_BYTES)
+            .expect("valid Rust source");
 
         assert!(analysis.imports.contains(&"std::fmt".to_owned()));
         assert!(analysis.imports.contains(&"std::io::Read".to_owned()));
-        assert!(analysis.symbols.iter().any(|symbol| {
-            symbol.name == "api" && symbol.kind == SymbolKind::Module
-        }));
+        assert!(
+            analysis
+                .symbols
+                .iter()
+                .any(|symbol| { symbol.name == "api" && symbol.kind == SymbolKind::Module })
+        );
         assert!(analysis.symbols.iter().any(|symbol| {
             symbol.name == "User"
                 && symbol.kind == SymbolKind::Struct
                 && symbol.visibility == SymbolVisibility::Public
         }));
-        assert!(analysis.symbols.iter().any(|symbol| {
-            symbol.name == "run" && symbol.kind == SymbolKind::Function
-        }));
+        assert!(
+            analysis
+                .symbols
+                .iter()
+                .any(|symbol| { symbol.name == "run" && symbol.kind == SymbolKind::Function })
+        );
         assert_eq!(
             analysis
                 .symbols
                 .iter()
-                .filter(|symbol| {
-                    symbol.name == "load" && symbol.kind == SymbolKind::Method
-                })
+                .filter(|symbol| { symbol.name == "load" && symbol.kind == SymbolKind::Method })
                 .count(),
             2
         );
@@ -373,16 +370,13 @@ pub mod api {
     #[test]
     fn records_line_ranges_and_restricted_visibility() {
         let source = "pub(crate) struct Internal;\n\nfn helper() {}\n";
-        let analysis = analyze_rust_source("src/internal.rs", source, 1024)
-            .expect("valid Rust source");
+        let analysis =
+            analyze_rust_source("src/internal.rs", source, 1024).expect("valid Rust source");
 
         assert_eq!(analysis.line_count, 3);
         assert_eq!(analysis.symbols[0].line_start, 1);
         assert_eq!(analysis.symbols[0].line_end, 1);
-        assert_eq!(
-            analysis.symbols[0].visibility,
-            SymbolVisibility::Restricted
-        );
+        assert_eq!(analysis.symbols[0].visibility, SymbolVisibility::Restricted);
         assert_eq!(analysis.symbols[1].line_start, 3);
     }
 
@@ -413,8 +407,7 @@ pub mod api {
     #[test]
     fn sorts_and_deduplicates_imports() {
         let source = "use z::Item;\nuse a::Item;\nuse z::Item;\n";
-        let analysis = analyze_rust_source("src/lib.rs", source, 1024)
-            .expect("valid Rust source");
+        let analysis = analyze_rust_source("src/lib.rs", source, 1024).expect("valid Rust source");
 
         assert_eq!(
             analysis.imports,
