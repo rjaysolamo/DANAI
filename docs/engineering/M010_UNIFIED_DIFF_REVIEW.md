@@ -8,7 +8,7 @@ Validate model-proposed text patches before any future patch application stage.
 
 The danai-patch crate parses bounded unified Git diffs and produces a review summary containing changed paths, hunk counts, additions, and deletions. It enforces:
 - maximum patch bytes, file count, and hunk count;
-- matching old/new paths and existing-file-only modifications;
+- matching old/new paths and rejection of explicit create/delete operations;
 - valid hunk headers and exact old/new line counts;
 - typed policy authorization for every changed path;
 - the plan step's path scopes, denied paths, and high-risk approval requirements.
@@ -21,7 +21,7 @@ Binary patches, file creation/deletion, renames, copies, file-mode changes, subm
 
 - Patch content is treated as untrusted text.
 - No repository files are read or written.
-- The parser never invokes Git, a shell, or a model.
+- The parser never invokes Git, a shell, or a model. It does not inspect the repository, so it cannot prove that a target path already exists; that must be checked by a future apply stage.
 - Policy authorization is required for every changed file.
 - Patch application remains disabled by default in the policy layer.
 - A successful review is not proof that a patch compiles or is correct; the verification worker must run checks after a future isolated apply stage.
