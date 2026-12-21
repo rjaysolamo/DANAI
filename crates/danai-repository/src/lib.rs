@@ -116,6 +116,8 @@ impl RepositoryScanner {
 
         let mut files = BTreeMap::new();
         let mut truncated = false;
+        let filter_root = canonical_root.clone();
+        let max_depth = options.max_depth;
 
         let walker = WalkBuilder::new(&canonical_root)
             .hidden(false)
@@ -123,14 +125,14 @@ impl RepositoryScanner {
             .git_exclude(true)
             .parents(false)
             .follow_links(false)
-            .filter_entry(|entry| {
-                if entry.path() == canonical_root.as_path() {
+            .filter_entry(move |entry| {
+                if entry.path() == filter_root.as_path() {
                     return true;
                 }
-                let Ok(relative) = entry.path().strip_prefix(&canonical_root) else {
+                let Ok(relative) = entry.path().strip_prefix(&filter_root) else {
                     return false;
                 };
-                relative.components().count() <= options.max_depth
+                relative.components().count() <= max_depth
                     && !is_sensitive_path(relative)
                     && !is_excluded_directory(entry)
             })
