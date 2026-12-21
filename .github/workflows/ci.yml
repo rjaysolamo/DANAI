@@ -23,3 +23,5 @@ jobs:
       - run: cargo test --workspace --all-targets
       - name: Smoke test Rust source analysis CLI
         run: echo 'pub fn smoke_test() {}' | cargo run -p danai -- source analyze-rust --path src/lib.rs
+      - name: Smoke test Markdown indexing CLI
+        run: echo '# Smoke test' | cargo run -p danai -- docs index-markdown --path README.md

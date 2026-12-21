@@ -69,7 +69,13 @@ See [M003 Rust source intelligence](docs/engineering/M003_RUST_SOURCE_INTELLIGEN
 
 ### Markdown documentation indexing
 
-The `danai-docs` crate builds a bounded, provenance-preserving section index from caller-supplied Markdown. It records headings, source line and byte ranges, original content, and truncation status. It does not read files, fetch URLs, render HTML, or execute MDX.
+The analyzer accepts Markdown on standard input:
+
+```bash
+cat docs/architecture/SYSTEM_ARCHITECTURE.md | cargo run -p danai -- docs index-markdown --path docs/architecture/SYSTEM_ARCHITECTURE.md
+```
+
+It records headings, source line and byte ranges, original content, and truncation status. It does not read files, fetch URLs, render HTML, or execute MDX.
 
 See [M004 Markdown documentation intelligence](docs/engineering/M004_MARKDOWN_DOCUMENTATION_INTELLIGENCE.md).
 
