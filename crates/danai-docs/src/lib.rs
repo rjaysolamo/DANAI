@@ -200,7 +200,11 @@ fn heading_level(level: HeadingLevel) -> u8 {
 }
 
 fn line_number(source: &str, byte_offset: usize) -> usize {
-    source[..byte_offset].bytes().filter(|byte| *byte == b'\n').count() + 1
+    source[..byte_offset]
+        .bytes()
+        .filter(|byte| *byte == b'\n')
+        .count()
+        + 1
 }
 
 #[cfg(test)]
@@ -231,9 +235,9 @@ mod tests {
 
     #[test]
     fn ignores_heading_like_text_inside_fenced_code() {
-        let markdown = "\x60\x60\x60markdown\n# Not a heading\n\x60\x60\x60\n\n# Real heading\nText.\n";
-        let index = index_markdown("README.md", markdown, 1024, 10)
-            .expect("valid Markdown");
+        let markdown =
+            "\x60\x60\x60markdown\n# Not a heading\n\x60\x60\x60\n\n# Real heading\nText.\n";
+        let index = index_markdown("README.md", markdown, 1024, 10).expect("valid Markdown");
 
         assert_eq!(index.sections.len(), 1);
         assert_eq!(index.sections[0].title, "Real heading");
@@ -243,8 +247,7 @@ mod tests {
     #[test]
     fn preserves_preamble_before_first_heading() {
         let markdown = "Intro paragraph.\n\n# First section\nBody.\n";
-        let index = index_markdown("README.md", markdown, 1024, 10)
-            .expect("valid Markdown");
+        let index = index_markdown("README.md", markdown, 1024, 10).expect("valid Markdown");
 
         assert_eq!(index.sections.len(), 2);
         assert_eq!(index.sections[0].title, "Preamble");
@@ -255,8 +258,7 @@ mod tests {
     #[test]
     fn marks_section_truncation_without_exceeding_the_limit() {
         let markdown = "# One\nA\n# Two\nB\n# Three\nC\n";
-        let index = index_markdown("docs.md", markdown, 1024, 2)
-            .expect("valid Markdown");
+        let index = index_markdown("docs.md", markdown, 1024, 2).expect("valid Markdown");
 
         assert_eq!(index.sections.len(), 2);
         assert!(index.truncated);
@@ -267,8 +269,7 @@ mod tests {
     #[test]
     fn indexes_unheaded_documents_as_one_section() {
         let markdown = "A short document without headings.";
-        let index = index_markdown("docs/notes.md", markdown, 1024, 10)
-            .expect("valid Markdown");
+        let index = index_markdown("docs/notes.md", markdown, 1024, 10).expect("valid Markdown");
 
         assert_eq!(index.sections.len(), 1);
         assert_eq!(index.sections[0].title, "notes");
