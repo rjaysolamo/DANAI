@@ -14,3 +14,4 @@ clap.workspace = true
 danai-application = { path = "../danai-application" }
 danai-config = { path = "../danai-config" }
 danai-repository = { path = "../danai-repository" }
+danai-language = { path = "../danai-language" }
