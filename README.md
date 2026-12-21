@@ -107,6 +107,11 @@ The `danai-runtime` crate makes one bounded model call, parses JSON into an engi
 
 See [M007 Bounded planning runtime](docs/engineering/M007_BOUNDED_PLANNING_RUNTIME.md).
 
+### Task lifecycle and audit contracts
+
+The `danai-core` crate validates task state transitions, including explicit approval checkpoints and terminal-state rules. It can create bounded audit metadata for valid transitions without recording prompts, source contents, tool arguments, provider output, or credentials.
+
+See [M008 task lifecycle and audit](docs/engineering/M008_TASK_LIFECYCLE_AND_AUDIT.md).
 ### Policy authorization
 
 The `danai-policy` crate evaluates typed worker actions against step path scopes, risk approvals, denied paths, patch-size limits, and per-step action budgets. Patch application is disabled by default. Decisions do not execute actions or replace OS sandboxing.

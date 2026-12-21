@@ -260,6 +260,34 @@ impl PolicySession {
             }
         };
 
+        match request.action {
+            ActionKind::ReadFile if !self.policy.allow_repository_reads => {
+                return Err(PolicyError::new(
+                    PolicyErrorKind::ActionDisabled,
+                    "repository reads are disabled by policy",
+                ));
+            }
+            ActionKind::ProposePatch if !self.policy.allow_patch_proposals => {
+                return Err(PolicyError::new(
+                    PolicyErrorKind::ActionDisabled,
+                    "patch proposals are disabled by policy",
+                ));
+            }
+            ActionKind::ApplyPatch if !self.policy.allow_patch_application => {
+                return Err(PolicyError::new(
+                    PolicyErrorKind::ActionDisabled,
+                    "patch application is disabled by policy",
+                ));
+            }
+            ActionKind::RunVerification if !self.policy.allow_verification => {
+                return Err(PolicyError::new(
+                    PolicyErrorKind::ActionDisabled,
+                    "verification is disabled by policy",
+                ));
+            }
+            _ => {}
+        }
+
         if matches!(
             request.action,
             ActionKind::ProposePatch | ActionKind::ApplyPatch
