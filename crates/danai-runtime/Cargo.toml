@@ -8,6 +8,8 @@ rust-version.workspace = true
 danai-model = { path = "../danai-model" }
 danai-planner = { path = "../danai-planner" }
 danai-policy = { path = "../danai-policy" }
+danai-task-store = { path = "../danai-task-store" }
+danai-core = { path = "../danai-core" }
 serde.workspace = true
 serde_json.workspace = true
 danai-audit = { path = "../danai-audit" }
