@@ -221,7 +221,10 @@ impl TaskScheduler {
         actor: &str,
         correlation_id: Option<String>,
     ) -> Result<Vec<TaskLease>, SchedulerError> {
-        let mut state = self.state.lock().map_err(|_| SchedulerError::LockPoisoned)?;
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| SchedulerError::LockPoisoned)?;
         let available = self
             .limits
             .max_concurrent_tasks
@@ -324,7 +327,10 @@ impl TaskScheduler {
         actor: &str,
         correlation_id: Option<String>,
     ) -> Result<(), SchedulerError> {
-        let mut state = self.state.lock().map_err(|_| SchedulerError::LockPoisoned)?;
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| SchedulerError::LockPoisoned)?;
         let task = state
             .tasks
             .get_mut(&lease.task_id)
@@ -365,17 +371,22 @@ impl TaskScheduler {
         actor: &str,
         correlation_id: Option<String>,
     ) -> Result<(), SchedulerError> {
-        let mut state = self.state.lock().map_err(|_| SchedulerError::LockPoisoned)?;
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| SchedulerError::LockPoisoned)?;
         let task = state.tasks.get_mut(&id).ok_or(SchedulerError::NotFound)?;
         if task.terminal.is_some() {
             return Err(SchedulerError::InvalidTask);
         }
         task.cancellation.store(true, Ordering::Release);
         if !task.active {
-            self.store.transition(id, TaskEvent::Cancel, actor, correlation_id)?;
+            self.store
+                .transition(id, TaskEvent::Cancel, actor, correlation_id)?;
             task.terminal = Some(TaskStatus::Cancelled);
         } else {
-            self.store.transition(id, TaskEvent::Cancel, actor, correlation_id)?;
+            self.store
+                .transition(id, TaskEvent::Cancel, actor, correlation_id)?;
             task.terminal = Some(TaskStatus::Cancelled);
         }
         Ok(())
@@ -495,7 +506,15 @@ mod tests {
             .expect("dependent ready");
         assert_eq!(leases.len(), 1);
         assert_eq!(leases[0].task_id, second);
-        scheduler.complete(leases.into_iter().next().expect("lease"), true, 100, "test", None).expect("complete");
+        scheduler
+            .complete(
+                leases.into_iter().next().expect("lease"),
+                true,
+                100,
+                "test",
+                None,
+            )
+            .expect("complete");
         assert_eq!(
             scheduler.get(second).expect("summary").status,
             TaskStatus::Succeeded
@@ -578,7 +597,10 @@ mod tests {
         scheduler
             .submit(spec("two", Vec::new(), 0, 1, 0), "test", None)
             .expect("two");
-        let lease = scheduler.claim_ready(1, "test", None).expect("claim").remove(0);
+        let lease = scheduler
+            .claim_ready(1, "test", None)
+            .expect("claim")
+            .remove(0);
         assert_eq!(scheduler.active_count().expect("count"), 1);
         assert!(
             scheduler
@@ -616,7 +638,10 @@ mod tests {
         let running = scheduler
             .submit(spec("running", Vec::new(), 0, 1, 0), "test", None)
             .expect("running");
-        let lease = scheduler.claim_ready(1, "test", None).expect("claim").remove(0);
+        let lease = scheduler
+            .claim_ready(1, "test", None)
+            .expect("claim")
+            .remove(0);
         assert_eq!(lease.task_id, running);
         scheduler
             .cancel(running, "test", None)
