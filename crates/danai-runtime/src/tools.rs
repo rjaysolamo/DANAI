@@ -371,8 +371,13 @@ impl Display for ToolGatewayError {
             Self::RegistryUnavailable => write!(formatter, "tool registry is unavailable"),
             Self::InputTooLarge => write!(formatter, "tool input exceeds its configured limit"),
             Self::InvalidInput => write!(formatter, "tool input does not match its typed contract"),
-            Self::InvalidConcurrencyLimit => write!(formatter, "tool concurrency limit must be non-zero"),
-            Self::Busy => write!(formatter, "tool gateway reached its concurrent invocation limit"),
+            Self::InvalidConcurrencyLimit => {
+                write!(formatter, "tool concurrency limit must be non-zero")
+            }
+            Self::Busy => write!(
+                formatter,
+                "tool gateway reached its concurrent invocation limit"
+            ),
             Self::OutputTooLarge => write!(formatter, "tool output exceeds its configured limit"),
             Self::OutputEncoding => write!(formatter, "tool output could not be encoded"),
             Self::Authorization(message) => {
