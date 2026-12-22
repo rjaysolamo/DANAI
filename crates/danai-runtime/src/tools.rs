@@ -10,7 +10,7 @@
 use danai_audit::{AuditEvent, AuditEventKind, AuditLog, AuditOutcome};
 use danai_planner::{PlanStep, VerificationCheck};
 use danai_policy::{ActionKind, AuthorizationDecision, AuthorizationRequest, PolicySession};
-use serde::{de::DeserializeOwned, Serialize};
+use serde::{Serialize, de::DeserializeOwned};
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt::{Display, Formatter};
@@ -219,7 +219,10 @@ impl CapabilityRegistry {
             .tools
             .read()
             .map_err(|_| ToolGatewayError::RegistryUnavailable)?;
-        Ok(tools.values().map(|tool| tool.descriptor().clone()).collect())
+        Ok(tools
+            .values()
+            .map(|tool| tool.descriptor().clone())
+            .collect())
     }
 
     fn get(&self, id: &ToolId) -> Result<Arc<dyn ErasedTool>, ToolGatewayError> {
@@ -274,7 +277,9 @@ impl Display for ToolGatewayError {
             Self::InvalidInput => write!(formatter, "tool input does not match its typed contract"),
             Self::OutputTooLarge => write!(formatter, "tool output exceeds its configured limit"),
             Self::OutputEncoding => write!(formatter, "tool output could not be encoded"),
-            Self::Authorization(message) => write!(formatter, "tool authorization failed: {message}"),
+            Self::Authorization(message) => {
+                write!(formatter, "tool authorization failed: {message}")
+            }
             Self::Audit(message) => write!(formatter, "tool audit operation failed: {message}"),
             Self::Execution(error) => Display::fmt(error, formatter),
         }
@@ -318,7 +323,11 @@ impl<'a> ToolGateway<'a> {
         policy: &'a mut PolicySession,
         audit: &'a AuditLog,
     ) -> Self {
-        Self { registry, policy, audit }
+        Self {
+            registry,
+            policy,
+            audit,
+        }
     }
 
     pub fn invoke(
@@ -335,7 +344,10 @@ impl<'a> ToolGateway<'a> {
         let request = AuthorizationRequest {
             action: descriptor.action,
             target_path: invocation.target_path,
-            patch_bytes: if matches!(descriptor.action, ActionKind::ProposePatch | ActionKind::ApplyPatch) {
+            patch_bytes: if matches!(
+                descriptor.action,
+                ActionKind::ProposePatch | ActionKind::ApplyPatch
+            ) {
                 invocation.input.len()
             } else {
                 0
@@ -520,11 +532,16 @@ mod tests {
     #[test]
     fn invokes_registered_typed_tool_and_records_audit() {
         let registry = CapabilityRegistry::new();
-        registry.register(descriptor("echo"), EchoTool).expect("register");
+        registry
+            .register(descriptor("echo"), EchoTool)
+            .expect("register");
         let (audit, path) = audit();
         let mut policy = PolicySession::new(Policy::default()).expect("policy");
         let output = ToolGateway::new(&registry, &mut policy, &audit)
-            .invoke(&step(RiskLevel::Low), invocation("echo", r#"{"value":"hello"}"#))
+            .invoke(
+                &step(RiskLevel::Low),
+                invocation("echo", r#"{"value":"hello"}"#),
+            )
             .expect("invoke");
         assert_eq!(output.bytes, br#"{"value":"hello"}"#);
         assert_eq!(AuditLog::verify(&path).expect("verify").record_count, 2);
@@ -535,14 +552,20 @@ mod tests {
     #[test]
     fn rejects_unauthorized_tool_before_execution() {
         let registry = CapabilityRegistry::new();
-        registry.register(descriptor("echo"), EchoTool).expect("register");
+        registry
+            .register(descriptor("echo"), EchoTool)
+            .expect("register");
         let (audit, path) = audit();
         let mut policy = PolicySession::new(Policy {
             allow_repository_reads: false,
             ..Policy::default()
-        }).expect("policy");
+        })
+        .expect("policy");
         let result = ToolGateway::new(&registry, &mut policy, &audit)
-            .invoke(&step(RiskLevel::Low), invocation("echo", r#"{"value":"hello"}"#));
+            .invoke(
+                &step(RiskLevel::Low),
+                invocation("echo", r#"{"value":"hello"}"#),
+            );
         assert!(matches!(result, Err(ToolGatewayError::Authorization(_))));
         assert_eq!(AuditLog::verify(&path).expect("verify").record_count, 1);
         drop(audit);
@@ -552,7 +575,9 @@ mod tests {
     #[test]
     fn rejects_invalid_and_unknown_input_fields() {
         let registry = CapabilityRegistry::new();
-        registry.register(descriptor("echo"), EchoTool).expect("register");
+        registry
+            .register(descriptor("echo"), EchoTool)
+            .expect("register");
         let (audit, path) = audit();
         let mut policy = PolicySession::new(Policy::default()).expect("policy");
         for payload in [r#"{"value":7}"#, r#"{"value":"ok","extra":true}"#] {
@@ -568,7 +593,9 @@ mod tests {
     #[test]
     fn rejects_path_traversal_and_intrinsically_denied_paths() {
         let registry = CapabilityRegistry::new();
-        registry.register(descriptor("echo"), EchoTool).expect("register");
+        registry
+            .register(descriptor("echo"), EchoTool)
+            .expect("register");
         let (audit, path) = audit();
         let mut policy = PolicySession::new(Policy::default()).expect("policy");
         for target in ["../secrets.txt", ".env", ".git/config"] {
@@ -586,7 +613,9 @@ mod tests {
     #[test]
     fn rejects_duplicate_registration_and_oversized_input() {
         let registry = CapabilityRegistry::new();
-        registry.register(descriptor("echo"), EchoTool).expect("register");
+        registry
+            .register(descriptor("echo"), EchoTool)
+            .expect("register");
         assert!(matches!(
             registry.register(descriptor("echo"), EchoTool),
             Err(ToolGatewayError::DuplicateTool)
@@ -595,8 +624,8 @@ mod tests {
         let mut policy = PolicySession::new(Policy::default()).expect("policy");
         let mut request = invocation("echo", &format!(r#"{{"value":"{}"}}"#, "x".repeat(1100)));
         request.target_path = Some("src/lib.rs".to_owned());
-        let result = ToolGateway::new(&registry, &mut policy, &audit)
-            .invoke(&step(RiskLevel::Low), request);
+        let result =
+            ToolGateway::new(&registry, &mut policy, &audit).invoke(&step(RiskLevel::Low), request);
         assert!(matches!(result, Err(ToolGatewayError::InputTooLarge)));
         assert_eq!(AuditLog::verify(&path).expect("verify").record_count, 0);
         drop(audit);
@@ -614,11 +643,16 @@ mod tests {
             4,
         )
         .expect("valid descriptor");
-        registry.register(limited, EchoTool).expect("register");
+        registry
+            .register(limited, EchoTool)
+            .expect("register");
         let (audit, path) = audit();
         let mut policy = PolicySession::new(Policy::default()).expect("policy");
         let result = ToolGateway::new(&registry, &mut policy, &audit)
-            .invoke(&step(RiskLevel::Low), invocation("echo", r#"{"value":"hello"}"#));
+            .invoke(
+                &step(RiskLevel::Low),
+                invocation("echo", r#"{"value":"hello"}"#),
+            );
         assert!(matches!(result, Err(ToolGatewayError::OutputTooLarge)));
         assert_eq!(AuditLog::verify(&path).expect("verify").record_count, 2);
         drop(audit);
@@ -649,17 +683,23 @@ mod tests {
         )
         .expect("descriptor")
         .with_verification(VerificationCheck::CargoTest);
-        registry.register(descriptor, EchoTool).expect("register typed verification");
+        registry
+            .register(descriptor, EchoTool)
+            .expect("register typed verification");
     }
 
     #[test]
     fn records_tool_failures_without_exposing_input() {
         let registry = CapabilityRegistry::new();
-        registry.register(descriptor("fail"), FailingTool).expect("register");
+        registry
+            .register(descriptor("fail"), FailingTool)
+            .expect("register");
         let (audit, path) = audit();
         let mut policy = PolicySession::new(Policy::default()).expect("policy");
-        let result = ToolGateway::new(&registry, &mut policy, &audit)
-            .invoke(&step(RiskLevel::Low), invocation("fail", r#"{"value":"private"}"#));
+        let result = ToolGateway::new(&registry, &mut policy, &audit).invoke(
+            &step(RiskLevel::Low),
+            invocation("fail", r#"{"value":"private"}"#),
+        );
         assert!(matches!(result, Err(ToolGatewayError::Execution(_))));
         let contents = fs::read_to_string(&path).expect("audit contents");
         assert!(!contents.contains("private"));
