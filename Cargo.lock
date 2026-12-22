@@ -472,6 +472,8 @@ dependencies = [
  "danai-model",
  "danai-planner",
  "danai-policy",
+ "danai-core",
+ "danai-task-store",
  "serde",
  "serde_json",
  "uuid",
