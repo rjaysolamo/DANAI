@@ -58,6 +58,7 @@ pub struct ToolDescriptor {
     pub action: ActionKind,
     pub max_input_bytes: usize,
     pub max_output_bytes: usize,
+    pub verification: Option<VerificationCheck>,
 }
 
 impl ToolDescriptor {
@@ -85,7 +86,15 @@ impl ToolDescriptor {
             action,
             max_input_bytes,
             max_output_bytes,
+            verification: None,
         })
+    }
+
+    /// Associates a declared typed verification check with this capability.
+    #[must_use]
+    pub fn with_verification(mut self, check: VerificationCheck) -> Self {
+        self.verification = Some(check);
+        self
     }
 }
 
@@ -165,7 +174,10 @@ impl CapabilityRegistry {
             .tools
             .write()
             .map_err(|_| ToolGatewayError::RegistryUnavailable)?;
-        if descriptor.action == ActionKind::RunVerification && descriptor.verification.is_none() {\n            return Err(ToolGatewayError::InvalidDescriptor);\n        }\n        if tools.contains_key(&descriptor.id) {
+        if descriptor.action == ActionKind::RunVerification && descriptor.verification.is_none() {\n            return Err(ToolGatewayError::InvalidDescriptor);\n        }\n        if descriptor.action == ActionKind::RunVerification && descriptor.verification.is_none() {
+            return Err(ToolGatewayError::InvalidDescriptor);
+        }
+        if tools.contains_key(&descriptor.id) {
             return Err(ToolGatewayError::DuplicateTool);
         }
         tools.insert(
@@ -314,7 +326,7 @@ impl<'a> ToolGateway<'a> {
             patch_bytes: invocation.patch_bytes,
             high_risk_approved: invocation.high_risk_approved,
             patch_application_approved: invocation.patch_application_approved,
-            verification: None,
+            verification: descriptor.verification,
         };
         let authorization = match self.policy.authorize(step, &request) {
             Ok(decision) => decision,
