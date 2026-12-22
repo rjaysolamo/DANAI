@@ -557,9 +557,8 @@ mod tests {
             path.to_owned(),
             "pub fn old() {}\npub fn changed() {}\n".to_owned(),
         )]);
-        let approval =
-            confirm_patch_application(patch(), &binding(), &step(), &approved_source)
-                .expect("approval");
+        let approval = confirm_patch_application(patch(), &binding(), &step(), &approved_source)
+            .expect("approval");
         let (mut review, mut apply) = policies();
 
         assert_eq!(
@@ -616,9 +615,8 @@ mod tests {
             "crates/danai-core/src/lib.rs".to_owned(),
             "pub fn different() {}\npub fn tail() {}\n".to_owned(),
         )]);
-        let wrong_approval =
-            confirm_patch_application(patch(), &binding(), &step(), &wrong_source)
-                .expect("approval bound to changed snapshot");
+        let wrong_approval = confirm_patch_application(patch(), &binding(), &step(), &wrong_source)
+            .expect("approval bound to changed snapshot");
         let (mut review, mut apply) = policies();
 
         assert!(matches!(
