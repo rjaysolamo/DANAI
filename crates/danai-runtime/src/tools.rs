@@ -96,6 +96,21 @@ impl ToolDescriptor {
         self.verification = Some(check);
         self
     }
+
+    fn validate(&self) -> Result<(), ToolGatewayError> {
+        if self.description.trim().is_empty()
+            || self.description.len() > MAX_TOOL_DESCRIPTION_BYTES
+            || self.description.chars().any(char::is_control)
+            || self.max_input_bytes == 0
+            || self.max_input_bytes > HARD_MAX_TOOL_INPUT_BYTES
+            || self.max_output_bytes == 0
+            || self.max_output_bytes > HARD_MAX_TOOL_OUTPUT_BYTES
+            || (self.action == ActionKind::RunVerification && self.verification.is_none())
+        {
+            return Err(ToolGatewayError::InvalidDescriptor);
+        }
+        Ok(())
+    }
 }
 
 /// Implement this for a concrete, statically typed capability.
@@ -174,9 +189,7 @@ impl CapabilityRegistry {
             .tools
             .write()
             .map_err(|_| ToolGatewayError::RegistryUnavailable)?;
-        if descriptor.action == ActionKind::RunVerification && descriptor.verification.is_none() {\n            return Err(ToolGatewayError::InvalidDescriptor);\n        }\n        if descriptor.action == ActionKind::RunVerification && descriptor.verification.is_none() {
-            return Err(ToolGatewayError::InvalidDescriptor);
-        }
+        if descriptor.action == ActionKind::RunVerification && descriptor.verification.is_none() {\n            return Err(ToolGatewayError::InvalidDescriptor);\n        }\n        descriptor.validate()?;
         if tools.contains_key(&descriptor.id) {
             return Err(ToolGatewayError::DuplicateTool);
         }
@@ -224,7 +237,6 @@ pub struct ToolInvocation {
     pub tool_id: ToolId,
     pub input: Vec<u8>,
     pub target_path: Option<String>,
-    pub patch_bytes: usize,
     pub high_risk_approved: bool,
     pub patch_application_approved: bool,
 }
@@ -323,7 +335,11 @@ impl<'a> ToolGateway<'a> {
         let request = AuthorizationRequest {
             action: descriptor.action,
             target_path: invocation.target_path,
-            patch_bytes: invocation.patch_bytes,
+            patch_bytes: if matches!(descriptor.action, ActionKind::ProposePatch | ActionKind::ApplyPatch) {
+                invocation.input.len()
+            } else {
+                0
+            },
             high_risk_approved: invocation.high_risk_approved,
             patch_application_approved: invocation.patch_application_approved,
             verification: descriptor.verification,
@@ -496,7 +512,6 @@ mod tests {
             tool_id: ToolId::new(id).expect("valid ID"),
             input: input.as_bytes().to_vec(),
             target_path: Some("src/lib.rs".to_owned()),
-            patch_bytes: 0,
             high_risk_approved: false,
             patch_application_approved: false,
         }
