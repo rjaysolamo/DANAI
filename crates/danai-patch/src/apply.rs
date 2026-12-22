@@ -232,7 +232,7 @@ pub fn apply_reviewed_patch_to_snapshot(
         files.insert(path, replacement);
     }
 
-    let changed_paths = review.files.iter().map(|file| file.path.clone()).collect();
+    let changed_paths: Vec<String> = review.files.iter().map(|file| file.path.clone()).collect();
     let patch_digest = hex_digest(&Sha256::digest(patch.as_bytes()));
     let integrity_digest = result_integrity_digest(&files, &changed_paths, &patch_digest, binding);
     Ok(PatchApplicationResult {
