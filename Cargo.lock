@@ -471,7 +471,10 @@ dependencies = [
  "danai-audit",
  "danai-model",
  "danai-planner",
+ "danai-policy",
+ "serde",
  "serde_json",
+ "uuid",
 ]
 
 [[package]]
