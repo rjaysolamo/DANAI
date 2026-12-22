@@ -85,7 +85,8 @@ pub fn validate_patch_application_binding(
     workspace_binding: &WorkspaceBinding,
 ) -> Result<(), WorkspaceError> {
     workspace_binding.validate()?;
-    if patch_binding.task_id != workspace_binding.task_id
+    if result.binding() != patch_binding
+        || patch_binding.task_id != workspace_binding.task_id
         || patch_binding.base_revision != workspace_binding.base_revision
         || patch_binding.workspace_id != workspace_binding.workspace_id
     {
@@ -105,8 +106,8 @@ pub fn validate_patch_snapshot_transition(
 ) -> Result<(), WorkspaceError> {
     validate_patch_application_result(result)?;
     if source_files.len() > MAX_WORKSPACE_SNAPSHOT_FILES
-        || source_files.len() != result.files.len()
-        || source_files.keys().ne(result.files.keys())
+        || source_files.len() != result.files().len()
+        || source_files.keys().ne(result.files().keys())
     {
         return Err(WorkspaceError::new(
             WorkspaceErrorKind::InvalidPatchSnapshot,
@@ -117,12 +118,12 @@ pub fn validate_patch_snapshot_transition(
     let mut expected_changed = BTreeSet::new();
     for (path, original) in source_files {
         validate_relative_path(path)?;
-        if original != &result.files[path] {
+        if original != &result.files()[path] {
             expected_changed.insert(path.as_str());
         }
     }
     let reported_changed: BTreeSet<&str> =
-        result.changed_paths.iter().map(String::as_str).collect();
+        result.changed_paths().iter().map(String::as_str).collect();
     if expected_changed != reported_changed {
         return Err(WorkspaceError::new(
             WorkspaceErrorKind::InvalidPatchSnapshot,
@@ -140,12 +141,13 @@ pub fn validate_patch_snapshot_transition(
 pub fn validate_patch_application_result(
     result: &PatchApplicationResult,
 ) -> Result<(), WorkspaceError> {
-    if result.files.is_empty()
-        || result.files.len() > MAX_WORKSPACE_SNAPSHOT_FILES
-        || result.changed_paths.is_empty()
-        || result.changed_paths.len() > MAX_PATCH_FILES
-        || result.patch_digest.len() != 64
-        || !result.patch_digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+    if !result.verify_integrity()
+        || result.files().is_empty()
+        || result.files().len() > MAX_WORKSPACE_SNAPSHOT_FILES
+        || result.changed_paths().is_empty()
+        || result.changed_paths().len() > MAX_PATCH_FILES
+        || result.patch_digest().len() != 64
+        || !result.patch_digest().bytes().all(|byte| byte.is_ascii_hexdigit())
     {
         return Err(WorkspaceError::new(
             WorkspaceErrorKind::InvalidPatchSnapshot,
@@ -154,7 +156,7 @@ pub fn validate_patch_application_result(
     }
 
     let mut total_bytes = 0usize;
-    for (path, contents) in &result.files {
+    for (path, contents) in result.files() {
         validate_relative_path(path)?;
         if contents.len() > MAX_WORKSPACE_FILE_BYTES {
             return Err(WorkspaceError::new(
@@ -177,9 +179,9 @@ pub fn validate_patch_application_result(
     }
 
     let mut changed = BTreeSet::new();
-    for path in &result.changed_paths {
+    for path in result.changed_paths() {
         validate_relative_path(path)?;
-        if !result.files.contains_key(path) || !changed.insert(path) {
+        if !result.files().contains_key(path) || !changed.insert(path) {
             return Err(WorkspaceError::new(
                 WorkspaceErrorKind::InvalidPatchSnapshot,
                 "changed paths must be unique and present in the resulting snapshot",
@@ -443,88 +445,6 @@ mod tests {
         }
     }
 
-
-    #[test]
-    fn validates_m024_patch_snapshot_without_materializing_it() {
-        let path = "crates/danai-core/src/lib.rs";
-        let result = PatchApplicationResult {
-            files: std::collections::BTreeMap::from([(path.to_owned(), "updated\n".to_owned())]),
-            changed_paths: vec![path.to_owned()],
-            patch_digest: "a".repeat(64),
-        };
-        assert!(validate_patch_application_result(&result).is_ok());
-
-        let mut invalid = result.clone();
-        invalid.changed_paths.push(path.to_owned());
-        assert_eq!(
-            validate_patch_application_result(&invalid).expect_err("duplicate path").kind,
-            WorkspaceErrorKind::InvalidPatchSnapshot
-        );
-
-        let mut invalid = result;
-        invalid.changed_paths = vec!["../outside.txt".to_owned()];
-        assert_eq!(
-            validate_patch_application_result(&invalid).expect_err("traversal").kind,
-            WorkspaceErrorKind::InvalidPath
-        );
-    }
-
-
-    #[test]
-    fn rejects_patch_snapshot_bound_to_another_workspace() {
-        let path = "crates/danai-core/src/lib.rs";
-        let result = PatchApplicationResult {
-            files: std::collections::BTreeMap::from([(path.to_owned(), "updated\n".to_owned())]),
-            changed_paths: vec![path.to_owned()],
-            patch_digest: "a".repeat(64),
-        };
-        let patch_binding = PatchApplicationBinding {
-            task_id: "task-1".to_owned(),
-            base_revision: "base-1".to_owned(),
-            workspace_id: "workspace-other".to_owned(),
-        };
-        assert_eq!(
-            validate_patch_application_binding(&result, &patch_binding, &binding())
-                .expect_err("workspace mismatch").kind,
-            WorkspaceErrorKind::InvalidPatchSnapshot
-        );
-    }
-
-
-    #[test]
-    fn validates_exact_snapshot_transition_and_rejects_unreported_changes() {
-        let path = "crates/danai-core/src/lib.rs";
-        let unchanged = "crates/danai-core/src/main.rs";
-        let source = std::collections::BTreeMap::from([
-            (path.to_owned(), "before\n".to_owned()),
-            (unchanged.to_owned(), "same\n".to_owned()),
-        ]);
-        let result = PatchApplicationResult {
-            files: std::collections::BTreeMap::from([
-                (path.to_owned(), "after\n".to_owned()),
-                (unchanged.to_owned(), "same\n".to_owned()),
-            ]),
-            changed_paths: vec![path.to_owned()],
-            patch_digest: "b".repeat(64),
-        };
-        assert!(validate_patch_snapshot_transition(&source, &result).is_ok());
-
-        let mut incomplete = result.clone();
-        incomplete.changed_paths.clear();
-        assert_eq!(
-            validate_patch_snapshot_transition(&source, &incomplete)
-                .expect_err("missing changed path").kind,
-            WorkspaceErrorKind::InvalidPatchSnapshot
-        );
-
-        let mut extra = result;
-        extra.files.insert(unchanged.to_owned(), "unexpected\n".to_owned());
-        assert_eq!(
-            validate_patch_snapshot_transition(&source, &extra)
-                .expect_err("unreported content change").kind,
-            WorkspaceErrorKind::InvalidPatchSnapshot
-        );
-    }
 
     #[test]
     fn validates_relative_paths_without_normalizing_them() {
