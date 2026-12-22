@@ -393,7 +393,7 @@ mod tests {
     fn validates_m024_patch_snapshot_without_materializing_it() {
         let path = "crates/danai-core/src/lib.rs";
         let result = PatchApplicationResult {
-            files: std::collections::BTreeMap::from([(path.to_owned(), "updated\\n".to_owned())]),
+            files: std::collections::BTreeMap::from([(path.to_owned(), "updated\n".to_owned())]),
             changed_paths: vec![path.to_owned()],
             patch_digest: "a".repeat(64),
         };
