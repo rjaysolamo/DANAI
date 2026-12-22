@@ -15,6 +15,7 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt::{Display, Formatter};
 use std::io::{self, Write};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::Instant;
 
@@ -24,6 +25,7 @@ pub const HARD_MAX_TOOL_INPUT_BYTES: usize = 1024 * 1024;
 pub const HARD_MAX_TOOL_OUTPUT_BYTES: usize = 1024 * 1024;
 pub const MAX_TOOL_ID_BYTES: usize = 128;
 pub const MAX_TOOL_DESCRIPTION_BYTES: usize = 512;
+pub const DEFAULT_MAX_CONCURRENT_INVOCATIONS: usize = 8;
 
 /// Stable, validated identifier for a registered capability.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -205,15 +207,71 @@ impl Write for BoundedOutput {
 
 /// Thread-safe capability registry. Registration is explicit and duplicate IDs
 /// are rejected; there is no dynamic library or string-to-command fallback.
-#[derive(Default)]
 pub struct CapabilityRegistry {
     tools: RwLock<BTreeMap<ToolId, Arc<dyn ErasedTool>>>,
+    active_invocations: AtomicUsize,
+    max_concurrent_invocations: usize,
+}
+
+impl Default for CapabilityRegistry {
+    fn default() -> Self {
+        Self {
+            tools: RwLock::new(BTreeMap::new()),
+            active_invocations: AtomicUsize::new(0),
+            max_concurrent_invocations: DEFAULT_MAX_CONCURRENT_INVOCATIONS,
+        }
+    }
+}
+
+struct InvocationPermit<'a> {
+    active: &'a AtomicUsize,
+}
+
+impl Drop for InvocationPermit<'_> {
+    fn drop(&mut self) {
+        self.active.fetch_sub(1, Ordering::Release);
+    }
 }
 
 impl CapabilityRegistry {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn with_max_concurrent_invocations(
+        max_concurrent_invocations: usize,
+    ) -> Result<Self, ToolGatewayError> {
+        if max_concurrent_invocations == 0 {
+            return Err(ToolGatewayError::InvalidConcurrencyLimit);
+        }
+        Ok(Self {
+            tools: RwLock::new(BTreeMap::new()),
+            active_invocations: AtomicUsize::new(0),
+            max_concurrent_invocations,
+        })
+    }
+
+    fn acquire_invocation(&self) -> Result<InvocationPermit<'_>, ToolGatewayError> {
+        let mut active = self.active_invocations.load(Ordering::Acquire);
+        loop {
+            if active >= self.max_concurrent_invocations {
+                return Err(ToolGatewayError::Busy);
+            }
+            match self.active_invocations.compare_exchange_weak(
+                active,
+                active + 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => {
+                    return Ok(InvocationPermit {
+                        active: &self.active_invocations,
+                    });
+                }
+                Err(current) => active = current,
+            }
+        }
     }
 
     pub fn register<T: TypedTool>(
@@ -294,6 +352,8 @@ pub enum ToolGatewayError {
     RegistryUnavailable,
     InputTooLarge,
     InvalidInput,
+    InvalidConcurrencyLimit,
+    Busy,
     OutputTooLarge,
     OutputEncoding,
     Authorization(String),
@@ -311,6 +371,8 @@ impl Display for ToolGatewayError {
             Self::RegistryUnavailable => write!(formatter, "tool registry is unavailable"),
             Self::InputTooLarge => write!(formatter, "tool input exceeds its configured limit"),
             Self::InvalidInput => write!(formatter, "tool input does not match its typed contract"),
+            Self::InvalidConcurrencyLimit => write!(formatter, "tool concurrency limit must be non-zero"),
+            Self::Busy => write!(formatter, "tool gateway reached its concurrent invocation limit"),
             Self::OutputTooLarge => write!(formatter, "tool output exceeds its configured limit"),
             Self::OutputEncoding => write!(formatter, "tool output could not be encoded"),
             Self::Authorization(message) => {
@@ -376,6 +438,7 @@ impl<'a> ToolGateway<'a> {
         if invocation.input.len() > descriptor.max_input_bytes {
             return Err(ToolGatewayError::InputTooLarge);
         }
+        let _permit = self.registry.acquire_invocation()?;
 
         let request = AuthorizationRequest {
             action: descriptor.action,
@@ -643,6 +706,23 @@ mod tests {
         assert_eq!(AuditLog::verify(&path).expect("verify").record_count, 3);
         drop(audit);
         fs::remove_file(path).expect("cleanup");
+    }
+
+    #[test]
+    fn bounds_concurrent_invocations_with_raii_permits() {
+        let registry = CapabilityRegistry::with_max_concurrent_invocations(1)
+            .expect("valid concurrency limit");
+        let permit = registry.acquire_invocation().expect("first permit");
+        assert!(matches!(
+            registry.acquire_invocation(),
+            Err(ToolGatewayError::Busy)
+        ));
+        drop(permit);
+        assert!(registry.acquire_invocation().is_ok());
+        assert!(matches!(
+            CapabilityRegistry::with_max_concurrent_invocations(0),
+            Err(ToolGatewayError::InvalidConcurrencyLimit)
+        ));
     }
 
     #[test]
