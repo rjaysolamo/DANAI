@@ -2,11 +2,25 @@
 
 ## Status
 
-Design and dependency-evaluation milestone. M024 is merged and provides a pure in-memory patch transform. This document does not claim filesystem workspace creation or patch writes are implemented.
+Partially implemented: a Linux-only retained-root capability with no-symlink bounded reads is implemented. Staged writes, workspace creation, durable approval, and patch materialization are not implemented. M024 is merged and provides the pure in-memory patch transform.
 
 ## Objective
 
 Establish a filesystem capability boundary for task-owned disposable workspaces. A caller should be able to operate only beneath an explicitly opened workspace root, with bounded reads and staged writes. The original repository checkout remains read-only.
+
+## Implemented read-only slice
+
+The new `danai-workspace` crate currently provides:
+
+- a `WorkspaceBinding` value containing task, base-revision, and workspace identifiers;
+- strict relative-path validation without path normalization;
+- an opened root directory handle retained for the lifetime of the capability;
+- Linux `openat2` path resolution with `BENEATH`, `NO_MAGICLINKS`, and `NO_SYMLINKS` for root acquisition, plus `NO_XDEV` for reads beneath the root;
+- bounded reads of regular files only;
+- rejection of symlink paths, hard-linked files, directories/special targets, and oversized content;
+- fail-closed behavior on non-Linux targets.
+
+This slice is read-only. It does not create the workspace, persist the binding, stage or replace files, clean up workspace state, or connect to M024 application. The caller-supplied binding is metadata, not proof of authenticated task ownership.
 
 ## Why a separate crate
 
