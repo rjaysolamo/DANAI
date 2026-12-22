@@ -14,6 +14,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt::{Display, Formatter};
+use std::io::{self, Write};
 use std::sync::{Arc, RwLock};
 use std::time::Instant;
 
@@ -159,11 +160,49 @@ impl<T: TypedTool> ErasedTool for RegisteredTool<T> {
             .implementation
             .execute(typed_input, authorization)
             .map_err(ToolGatewayError::Execution)?;
-        let encoded = serde_json::to_vec(&output).map_err(|_| ToolGatewayError::OutputEncoding)?;
-        if encoded.len() > self.descriptor.max_output_bytes {
-            return Err(ToolGatewayError::OutputTooLarge);
+        let mut encoded = BoundedOutput::new(self.descriptor.max_output_bytes);
+        if serde_json::to_writer(&mut encoded, &output).is_err() {
+            return if encoded.exceeded {
+                Err(ToolGatewayError::OutputTooLarge)
+            } else {
+                Err(ToolGatewayError::OutputEncoding)
+            };
         }
-        Ok(encoded)
+        Ok(encoded.bytes)
+    }
+}
+
+struct BoundedOutput {
+    bytes: Vec<u8>,
+    limit: usize,
+    exceeded: bool,
+}
+
+impl BoundedOutput {
+    fn new(limit: usize) -> Self {
+        Self {
+            bytes: Vec::new(),
+            limit,
+            exceeded: false,
+        }
+    }
+}
+
+impl Write for BoundedOutput {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        if self.bytes.len().saturating_add(buffer.len()) > self.limit {
+            self.exceeded = true;
+            return Err(io::Error::new(
+                io::ErrorKind::Other,
+                "tool output exceeds configured limit",
+            ));
+        }
+        self.bytes.extend_from_slice(buffer);
+        Ok(buffer.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
     }
 }
 
