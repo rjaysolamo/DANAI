@@ -20,7 +20,7 @@ The first OpenAI provider path and consent-gated plan proposal CLI are implement
 
 M024 now includes a pure in-memory snapshot patch transform in `danai-patch`, with separate review/application policy sessions and approval binding to the exact patch, task, base revision, workspace, plan step, scopes, and source snapshot. It does not write files or create worktrees. Filesystem-safe application, durable operator approval, sandbox integration, and CLI orchestration remain unfinished. See [M024 Approval-gated patch application](docs/engineering/M024_APPROVAL_GATED_PATCH_APPLICATION.md) and [issue #36](https://github.com/rjaysolamo/DANAI/issues/36).
 
-M025 defines the next security boundary: capability-safe, task-owned workspaces for eventually materializing reviewed snapshots. Filesystem mutation remains disabled until the no-follow capability layer and adversarial tests are implemented. See [M025 Capability-safe task workspaces](docs/engineering/M025_CAPABILITY_SAFE_TASK_WORKSPACES.md) and [issue #37](https://github.com/rjaysolamo/DANAI/issues/37).
+M025 now includes an initial Linux read-only workspace capability using no-symlink path resolution and bounded regular-file reads. Workspace creation, staged writes, durable ownership/approval, and patch materialization remain disabled pending adversarial write-path implementation. See [M025 Capability-safe task workspaces](docs/engineering/M025_CAPABILITY_SAFE_TASK_WORKSPACES.md) and [issue #37](https://github.com/rjaysolamo/DANAI/issues/37).
 
 ## Design principles
 
