@@ -6,7 +6,7 @@
 
 #![forbid(unsafe_code)]
 
-use danai_patch::PatchApplicationResult;
+use danai_patch::{PatchApplicationBinding, PatchApplicationResult, MAX_PATCH_FILES};
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::fmt::{Display, Formatter};
@@ -77,6 +77,26 @@ impl Display for WorkspaceError {
 
 impl Error for WorkspaceError {}
 
+/// Verifies that an M024 patch result is being considered for the exact
+/// task, base revision, and workspace that received its approval.
+pub fn validate_patch_application_binding(
+    result: &PatchApplicationResult,
+    patch_binding: &PatchApplicationBinding,
+    workspace_binding: &WorkspaceBinding,
+) -> Result<(), WorkspaceError> {
+    workspace_binding.validate()?;
+    if patch_binding.task_id != workspace_binding.task_id
+        || patch_binding.base_revision != workspace_binding.base_revision
+        || patch_binding.workspace_id != workspace_binding.workspace_id
+    {
+        return Err(WorkspaceError::new(
+            WorkspaceErrorKind::InvalidPatchSnapshot,
+            "patch approval binding does not match the retained workspace binding",
+        ));
+    }
+    validate_patch_application_result(result)
+}
+
 /// Validates an M024 in-memory patch result before a workspace adapter uses it.
 ///
 /// This is validation only: it does not write, stage, or materialize files.
@@ -88,7 +108,7 @@ pub fn validate_patch_application_result(
     if result.files.is_empty()
         || result.files.len() > MAX_WORKSPACE_SNAPSHOT_FILES
         || result.changed_paths.is_empty()
-        || result.changed_paths.len() > MAX_WORKSPACE_SNAPSHOT_FILES
+        || result.changed_paths.len() > MAX_PATCH_FILES
         || result.patch_digest.len() != 64
         || !result.patch_digest.bytes().all(|byte| byte.is_ascii_hexdigit())
     {
@@ -411,6 +431,27 @@ mod tests {
         assert_eq!(
             validate_patch_application_result(&invalid).expect_err("traversal").kind,
             WorkspaceErrorKind::InvalidPath
+        );
+    }
+
+
+    #[test]
+    fn rejects_patch_snapshot_bound_to_another_workspace() {
+        let path = "crates/danai-core/src/lib.rs";
+        let result = PatchApplicationResult {
+            files: std::collections::BTreeMap::from([(path.to_owned(), "updated\n".to_owned())]),
+            changed_paths: vec![path.to_owned()],
+            patch_digest: "a".repeat(64),
+        };
+        let patch_binding = PatchApplicationBinding {
+            task_id: "task-1".to_owned(),
+            base_revision: "base-1".to_owned(),
+            workspace_id: "workspace-other".to_owned(),
+        };
+        assert_eq!(
+            validate_patch_application_binding(&result, &patch_binding, &binding())
+                .expect_err("workspace mismatch").kind,
+            WorkspaceErrorKind::InvalidPatchSnapshot
         );
     }
 
