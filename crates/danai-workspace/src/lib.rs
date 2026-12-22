@@ -6,7 +6,7 @@
 
 #![forbid(unsafe_code)]
 
-use danai_patch::{PatchApplicationBinding, PatchApplicationResult, MAX_PATCH_FILES};
+use danai_patch::{MAX_PATCH_FILES, PatchApplicationBinding, PatchApplicationResult};
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::fmt::{Display, Formatter};
@@ -147,7 +147,10 @@ pub fn validate_patch_application_result(
         || result.changed_paths().is_empty()
         || result.changed_paths().len() > MAX_PATCH_FILES
         || result.patch_digest().len() != 64
-        || !result.patch_digest().bytes().all(|byte| byte.is_ascii_hexdigit())
+        || !result
+            .patch_digest()
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit())
     {
         return Err(WorkspaceError::new(
             WorkspaceErrorKind::InvalidPatchSnapshot,
@@ -190,7 +193,6 @@ pub fn validate_patch_application_result(
     }
     Ok(())
 }
-
 
 /// Validates a strictly relative, UTF-8 repository path without normalization.
 pub fn validate_relative_path(path: &str) -> Result<(), WorkspaceError> {
@@ -445,7 +447,6 @@ mod tests {
         }
     }
 
-
     #[test]
     fn validates_relative_paths_without_normalizing_them() {
         for path in [
@@ -550,7 +551,8 @@ mod tests {
         fs::write(active.join("original.txt"), b"replacement").expect("write replacement");
 
         assert_eq!(
-            root.read_file("original.txt", 128).expect("read retained workspace"),
+            root.read_file("original.txt", 128)
+                .expect("read retained workspace"),
             b"original"
         );
     }
