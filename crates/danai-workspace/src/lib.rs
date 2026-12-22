@@ -411,6 +411,30 @@ mod tests {
     }
 
     #[test]
+    fn retained_root_handle_is_not_redirected_by_path_replacement() {
+        let temp = TempDir::new();
+        let active = temp.0.join("active");
+        fs::create_dir(&active).expect("create active workspace");
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&active, fs::Permissions::from_mode(0o700))
+            .expect("restrict active workspace");
+        fs::write(active.join("original.txt"), b"original").expect("write original");
+
+        let root = WorkspaceRoot::open(&active, binding()).expect("open workspace capability");
+        let detached = temp.0.join("detached");
+        fs::rename(&active, &detached).expect("move opened workspace");
+        fs::create_dir(&active).expect("replace original path");
+        fs::set_permissions(&active, fs::Permissions::from_mode(0o700))
+            .expect("restrict replacement workspace");
+        fs::write(active.join("original.txt"), b"replacement").expect("write replacement");
+
+        assert_eq!(
+            root.read_file("original.txt", 128).expect("read retained workspace"),
+            b"original"
+        );
+    }
+
+    #[test]
     fn rejects_symlinked_root_and_file_components() {
         let temp = TempDir::new();
         let real = temp.0.join("real");
