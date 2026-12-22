@@ -343,6 +343,16 @@ pub struct ToolOutput {
     pub bytes: Vec<u8>,
 }
 
+struct AuditRecord<'a> {
+    kind: AuditEventKind,
+    outcome: AuditOutcome,
+    step: &'a PlanStep,
+    resource_path: Option<&'a str>,
+    input_bytes: usize,
+    output_bytes: usize,
+    duration_ms: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ToolGatewayError {
     InvalidToolId,
@@ -463,79 +473,70 @@ impl<'a> ToolGateway<'a> {
         let authorization = match self.policy.authorize(step, &request) {
             Ok(decision) => decision,
             Err(error) => {
-                self.append_audit(
-                    AuditEventKind::ActionDenied,
-                    AuditOutcome::Denied,
+                self.append_audit(AuditRecord {
+                    kind: AuditEventKind::ActionDenied,
+                    outcome: AuditOutcome::Denied,
                     step,
-                    None,
-                    invocation.input.len(),
-                    0,
-                    0,
-                )?;
+                    resource_path: None,
+                    input_bytes: invocation.input.len(),
+                    output_bytes: 0,
+                    duration_ms: 0,
+                })?;
                 return Err(ToolGatewayError::Authorization(error.to_string()));
             }
         };
 
-        self.append_audit(
-            AuditEventKind::ActionAuthorized,
-            AuditOutcome::Allowed,
+        self.append_audit(AuditRecord {
+            kind: AuditEventKind::ActionAuthorized,
+            outcome: AuditOutcome::Allowed,
             step,
-            authorization.target_path(),
-            invocation.input.len(),
-            0,
-            0,
-        )?;
+            resource_path: authorization.target_path(),
+            input_bytes: invocation.input.len(),
+            output_bytes: 0,
+            duration_ms: 0,
+        })?;
 
         let started = Instant::now();
         let result = tool.invoke(&invocation.input, &authorization);
         let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         match result {
             Ok(bytes) => {
-                self.append_audit(
-                    AuditEventKind::ActionAuthorized,
-                    AuditOutcome::Succeeded,
+                self.append_audit(AuditRecord {
+                    kind: AuditEventKind::ActionAuthorized,
+                    outcome: AuditOutcome::Succeeded,
                     step,
-                    authorization.target_path(),
-                    invocation.input.len(),
-                    bytes.len(),
+                    resource_path: authorization.target_path(),
+                    input_bytes: invocation.input.len(),
+                    output_bytes: bytes.len(),
                     duration_ms,
-                )?;
+                })?;
                 Ok(ToolOutput { bytes })
             }
             Err(error) => {
-                self.append_audit(
-                    AuditEventKind::RuntimeFailed,
-                    AuditOutcome::Failed,
+                self.append_audit(AuditRecord {
+                    kind: AuditEventKind::RuntimeFailed,
+                    outcome: AuditOutcome::Failed,
                     step,
-                    authorization.target_path(),
-                    invocation.input.len(),
-                    0,
+                    resource_path: authorization.target_path(),
+                    input_bytes: invocation.input.len(),
+                    output_bytes: 0,
                     duration_ms,
-                )?;
+                })?;
                 Err(error)
             }
         }
     }
 
-    fn append_audit(
-        &self,
-        kind: AuditEventKind,
-        outcome: AuditOutcome,
-        step: &PlanStep,
-        resource_path: Option<&str>,
-        input_bytes: usize,
-        output_bytes: usize,
-        duration_ms: u64,
-    ) -> Result<(), ToolGatewayError> {
+    fn append_audit(&self, record: AuditRecord<'_>) -> Result<(), ToolGatewayError> {
         self.audit
             .append(AuditEvent {
-                kind,
-                outcome,
-                step_id: Some(step.id.clone()),
-                resource_path: resource_path.map(str::to_owned),
-                input_bytes: u64::try_from(input_bytes).unwrap_or(u64::MAX),
-                output_bytes: u64::try_from(output_bytes).unwrap_or(u64::MAX),
-                duration_ms,
+                kind: record.kind,
+                outcome: record.outcome,
+                step_id: Some(record.step.id.clone()),
+                resource_path: record.resource_path.map(str::to_owned),
+                input_bytes: u64::try_from(record.input_bytes).unwrap_or(u64::MAX),
+                output_bytes: u64::try_from(record.output_bytes).unwrap_or(u64::MAX),
+                duration_ms: record.duration_ms,
             })
             .map(|_| ())
             .map_err(|error| ToolGatewayError::Audit(error.to_string()))
