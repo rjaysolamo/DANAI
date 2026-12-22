@@ -104,7 +104,7 @@ impl Display for PatchApplicationError {
             ),
             Self::PolicyDenied(message) => {
                 write!(formatter, "patch application denied by policy: {message}")
-            },
+            }
             Self::Review(error) => write!(formatter, "patch review failed: {error}"),
         }
     }
@@ -352,7 +352,9 @@ fn apply_file_patch(
                     }
                     Some(b'-') => {
                         if source_lines.get(source_cursor).copied() != Some(body) {
-                            return Err(PatchApplicationError::HunkMismatch(target_path.to_owned()));
+                            return Err(PatchApplicationError::HunkMismatch(
+                                target_path.to_owned(),
+                            ));
                         }
                         source_cursor += 1;
                         old_seen += 1;
@@ -505,10 +507,7 @@ mod tests {
             &source,
         )
         .expect("insertion");
-        assert_eq!(
-            result.files[path],
-            "pub fn first() {}\npub fn tail() {}\n"
-        );
+        assert_eq!(result.files[path], "pub fn first() {}\npub fn tail() {}\n");
 
         let deletion = format!(
             "diff --git a/{path} b/{path}\nindex 1234567..abcdef0 100644\n--- a/{path}\n+++ b/{path}\n@@ -1,1 +0,0 @@\n-pub fn tail() {{}}\n"
@@ -542,9 +541,8 @@ mod tests {
             path.to_owned(),
             "pub fn old() {}\npub fn changed() {}\n".to_owned(),
         )]);
-        let approval =
-            confirm_patch_application(patch(), &binding(), &step(), &approved_source)
-                .expect("approval");
+        let approval = confirm_patch_application(patch(), &binding(), &step(), &approved_source)
+            .expect("approval");
         let (mut review, mut apply) = policies();
 
         assert_eq!(
@@ -616,9 +614,8 @@ mod tests {
             "crates/danai-core/src/lib.rs".to_owned(),
             "pub fn different() {}\npub fn tail() {}\n".to_owned(),
         )]);
-        let wrong_approval =
-            confirm_patch_application(patch(), &binding(), &step(), &wrong_source)
-                .expect("approval bound to changed snapshot");
+        let wrong_approval = confirm_patch_application(patch(), &binding(), &step(), &wrong_source)
+            .expect("approval bound to changed snapshot");
         let (mut review, mut apply) = policies();
 
         assert!(matches!(
