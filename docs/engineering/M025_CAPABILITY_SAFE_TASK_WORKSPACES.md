@@ -20,7 +20,7 @@ The new `danai-workspace` crate currently provides:
 - rejection of symlink paths, hard-linked files, directories/special targets, and oversized content;
 - fail-closed behavior on non-Linux targets.
 
-This slice is read-only. It does not create the workspace, persist the binding, stage or replace files, or clean up workspace state. It now accepts the M024 `PatchApplicationResult` through a bounded validation function that checks every snapshot path, per-file and aggregate size, changed-path uniqueness/membership, and the patch digest format. This is input validation only; it does not materialize files or authenticate task ownership. The caller-supplied binding remains metadata, not proof of authenticated ownership.
+This slice is read-only. It does not create the workspace, persist the binding, stage or replace files, or clean up workspace state. It now accepts the M024 `PatchApplicationResult` through bounded validation and a separate binding check that compares the M024 task, base revision, and workspace identifiers against the retained workspace binding. Validation checks every snapshot path, per-file and aggregate size, the M024 changed-file limit, changed-path uniqueness/membership, and patch digest format. This is input validation only; it does not materialize files or authenticate task ownership. The caller-supplied binding remains metadata, not proof of authenticated ownership.
 
 ## Why a separate crate
 
