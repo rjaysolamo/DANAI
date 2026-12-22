@@ -384,15 +384,9 @@ impl TaskScheduler {
             return Err(SchedulerError::InvalidTask);
         }
         task.cancellation.store(true, Ordering::Release);
-        if !task.active {
-            self.store
-                .transition(id, TaskEvent::Cancel, actor, correlation_id)?;
-            task.terminal = Some(TaskStatus::Cancelled);
-        } else {
-            self.store
-                .transition(id, TaskEvent::Cancel, actor, correlation_id)?;
-            task.terminal = Some(TaskStatus::Cancelled);
-        }
+        self.store
+            .transition(id, TaskEvent::Cancel, actor, correlation_id)?;
+        task.terminal = Some(TaskStatus::Cancelled);
         Ok(())
     }
 
