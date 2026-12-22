@@ -409,6 +409,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "danai-workspace"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+]
+
+[[package]]
 name = "danai-patch"
 version = "0.1.0"
 dependencies = [
