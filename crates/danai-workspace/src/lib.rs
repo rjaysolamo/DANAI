@@ -79,7 +79,10 @@ pub fn validate_relative_path(path: &str) -> Result<(), WorkspaceError> {
         || path.starts_with('/')
         || path.contains('\\')
         || path.chars().any(char::is_control)
-        || path.split('/').next().is_some_and(|component| component.contains(':'))
+        || path
+            .split('/')
+            .next()
+            .is_some_and(|component| component.contains(':'))
         || path
             .split('/')
             .any(|component| component.is_empty() || component == "." || component == "..")
@@ -143,9 +146,7 @@ mod linux {
                 OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
                 Mode::empty(),
             )
-            .map_err(|error| {
-                WorkspaceError::new(WorkspaceErrorKind::Io, error.to_string())
-            })?;
+            .map_err(|error| WorkspaceError::new(WorkspaceErrorKind::Io, error.to_string()))?;
             let root = openat2(
                 &filesystem_root,
                 relative,
@@ -156,12 +157,13 @@ mod linux {
             .map_err(|error| {
                 WorkspaceError::new(
                     WorkspaceErrorKind::Io,
-                    format!("workspace root could not be opened with no-symlink resolution: {error}"),
+                    format!(
+                        "workspace root could not be opened with no-symlink resolution: {error}"
+                    ),
                 )
             })?;
-            let metadata = fstat(&root).map_err(|error| {
-                WorkspaceError::new(WorkspaceErrorKind::Io, error.to_string())
-            })?;
+            let metadata = fstat(&root)
+                .map_err(|error| WorkspaceError::new(WorkspaceErrorKind::Io, error.to_string()))?;
             if FileType::from_raw_mode(metadata.st_mode) != FileType::Directory {
                 return Err(WorkspaceError::new(
                     WorkspaceErrorKind::InvalidRoot,
@@ -193,11 +195,7 @@ mod linux {
 
         /// Reads one bounded regular file beneath the retained root capability.
         /// Symlinks, hard-linked files, and special files are rejected.
-        pub fn read_file(
-            &self,
-            path: &str,
-            max_bytes: usize,
-        ) -> Result<Vec<u8>, WorkspaceError> {
+        pub fn read_file(&self, path: &str, max_bytes: usize) -> Result<Vec<u8>, WorkspaceError> {
             validate_relative_path(path)?;
             if max_bytes == 0 || max_bytes > MAX_WORKSPACE_FILE_BYTES {
                 return Err(WorkspaceError::new(
@@ -219,9 +217,8 @@ mod linux {
                     format!("workspace file could not be opened safely: {error}"),
                 )
             })?;
-            let metadata = fstat(&file).map_err(|error| {
-                WorkspaceError::new(WorkspaceErrorKind::Io, error.to_string())
-            })?;
+            let metadata = fstat(&file)
+                .map_err(|error| WorkspaceError::new(WorkspaceErrorKind::Io, error.to_string()))?;
             if FileType::from_raw_mode(metadata.st_mode) != FileType::RegularFile {
                 return Err(WorkspaceError::new(
                     WorkspaceErrorKind::NotRegularFile,
@@ -246,9 +243,7 @@ mod linux {
             file.by_ref()
                 .take(max_bytes as u64 + 1)
                 .read_to_end(&mut contents)
-                .map_err(|error| {
-                    WorkspaceError::new(WorkspaceErrorKind::Io, error.to_string())
-                })?;
+                .map_err(|error| WorkspaceError::new(WorkspaceErrorKind::Io, error.to_string()))?;
             if contents.len() > max_bytes {
                 return Err(WorkspaceError::new(
                     WorkspaceErrorKind::FileTooLarge,
@@ -279,11 +274,7 @@ impl WorkspaceRoot {
         ))
     }
 
-    pub fn read_file(
-        &self,
-        _path: &str,
-        _max_bytes: usize,
-    ) -> Result<Vec<u8>, WorkspaceError> {
+    pub fn read_file(&self, _path: &str, _max_bytes: usize) -> Result<Vec<u8>, WorkspaceError> {
         Err(WorkspaceError::new(
             WorkspaceErrorKind::UnsupportedPlatform,
             "capability-safe workspaces currently require Linux openat2 support",
@@ -306,10 +297,8 @@ mod tests {
     impl TempDir {
         fn new() -> Self {
             let id = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
-            let path = std::env::temp_dir().join(format!(
-                "danai-workspace-{}-{id}",
-                std::process::id()
-            ));
+            let path =
+                std::env::temp_dir().join(format!("danai-workspace-{}-{id}", std::process::id()));
             fs::create_dir(&path).expect("create temp directory");
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&path, fs::Permissions::from_mode(0o700))
@@ -430,14 +419,18 @@ mod tests {
         symlink(&real, &link).expect("create root symlink");
 
         assert_eq!(
-            WorkspaceRoot::open(&link, binding()).expect_err("root symlink").kind,
+            WorkspaceRoot::open(&link, binding())
+                .expect_err("root symlink")
+                .kind,
             WorkspaceErrorKind::Io
         );
 
         let root = WorkspaceRoot::open(&real, binding()).expect("open real root");
         symlink(real.join("secret.txt"), real.join("linked.txt")).expect("create file symlink");
         assert_eq!(
-            root.read_file("linked.txt", 128).expect_err("file symlink").kind,
+            root.read_file("linked.txt", 128)
+                .expect_err("file symlink")
+                .kind,
             WorkspaceErrorKind::Io
         );
     }
