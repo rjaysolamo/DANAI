@@ -97,6 +97,41 @@ pub fn validate_patch_application_binding(
     validate_patch_application_result(result)
 }
 
+/// Verifies that an M024 result is a complete, bounded replacement of the
+/// supplied source snapshot and that its changed-path list is exact.
+pub fn validate_patch_snapshot_transition(
+    source_files: &std::collections::BTreeMap<String, String>,
+    result: &PatchApplicationResult,
+) -> Result<(), WorkspaceError> {
+    validate_patch_application_result(result)?;
+    if source_files.len() > MAX_WORKSPACE_SNAPSHOT_FILES
+        || source_files.len() != result.files.len()
+        || source_files.keys().ne(result.files.keys())
+    {
+        return Err(WorkspaceError::new(
+            WorkspaceErrorKind::InvalidPatchSnapshot,
+            "patch result must preserve the complete source file set",
+        ));
+    }
+
+    let mut expected_changed = BTreeSet::new();
+    for (path, original) in source_files {
+        validate_relative_path(path)?;
+        if original != &result.files[path] {
+            expected_changed.insert(path.as_str());
+        }
+    }
+    let reported_changed: BTreeSet<&str> =
+        result.changed_paths.iter().map(String::as_str).collect();
+    if expected_changed != reported_changed {
+        return Err(WorkspaceError::new(
+            WorkspaceErrorKind::InvalidPatchSnapshot,
+            "changed paths do not exactly match the snapshot content differences",
+        ));
+    }
+    Ok(())
+}
+
 /// Validates an M024 in-memory patch result before a workspace adapter uses it.
 ///
 /// This is validation only: it does not write, stage, or materialize files.
@@ -451,6 +486,42 @@ mod tests {
         assert_eq!(
             validate_patch_application_binding(&result, &patch_binding, &binding())
                 .expect_err("workspace mismatch").kind,
+            WorkspaceErrorKind::InvalidPatchSnapshot
+        );
+    }
+
+
+    #[test]
+    fn validates_exact_snapshot_transition_and_rejects_unreported_changes() {
+        let path = "crates/danai-core/src/lib.rs";
+        let unchanged = "crates/danai-core/src/main.rs";
+        let source = std::collections::BTreeMap::from([
+            (path.to_owned(), "before\n".to_owned()),
+            (unchanged.to_owned(), "same\n".to_owned()),
+        ]);
+        let result = PatchApplicationResult {
+            files: std::collections::BTreeMap::from([
+                (path.to_owned(), "after\n".to_owned()),
+                (unchanged.to_owned(), "same\n".to_owned()),
+            ]),
+            changed_paths: vec![path.to_owned()],
+            patch_digest: "b".repeat(64),
+        };
+        assert!(validate_patch_snapshot_transition(&source, &result).is_ok());
+
+        let mut incomplete = result.clone();
+        incomplete.changed_paths.clear();
+        assert_eq!(
+            validate_patch_snapshot_transition(&source, &incomplete)
+                .expect_err("missing changed path").kind,
+            WorkspaceErrorKind::InvalidPatchSnapshot
+        );
+
+        let mut extra = result;
+        extra.files.insert(unchanged.to_owned(), "unexpected\n".to_owned());
+        assert_eq!(
+            validate_patch_snapshot_transition(&source, &extra)
+                .expect_err("unreported content change").kind,
             WorkspaceErrorKind::InvalidPatchSnapshot
         );
     }
