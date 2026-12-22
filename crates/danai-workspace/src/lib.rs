@@ -77,7 +77,9 @@ pub fn validate_relative_path(path: &str) -> Result<(), WorkspaceError> {
     if path.is_empty()
         || path.len() > MAX_WORKSPACE_PATH_BYTES
         || path.starts_with('/')
+        || path.contains('\\')
         || path.chars().any(char::is_control)
+        || path.split('/').next().is_some_and(|component| component.contains(':'))
         || path
             .split('/')
             .any(|component| component.is_empty() || component == "." || component == "..")
@@ -340,6 +342,8 @@ mod tests {
             "./src/lib.rs",
             "src//lib.rs",
             "src/",
+            r"C:\Windows\system.ini",
+            "C:/Windows/system.ini",
             "src/\0lib.rs",
             "src/line\nfeed.rs",
             &"a".repeat(MAX_WORKSPACE_PATH_BYTES + 1),
