@@ -610,7 +610,7 @@ mod tests {
             &mut apply,
         )
         .expect("deletion");
-        assert_eq!(result.files[path], "");
+        assert_eq!(result.files()[path], "");
     }
 
     #[test]
