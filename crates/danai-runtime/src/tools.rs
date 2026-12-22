@@ -561,11 +561,10 @@ mod tests {
             ..Policy::default()
         })
         .expect("policy");
-        let result = ToolGateway::new(&registry, &mut policy, &audit)
-            .invoke(
-                &step(RiskLevel::Low),
-                invocation("echo", r#"{"value":"hello"}"#),
-            );
+        let result = ToolGateway::new(&registry, &mut policy, &audit).invoke(
+            &step(RiskLevel::Low),
+            invocation("echo", r#"{"value":"hello"}"#),
+        );
         assert!(matches!(result, Err(ToolGatewayError::Authorization(_))));
         assert_eq!(AuditLog::verify(&path).expect("verify").record_count, 1);
         drop(audit);
@@ -643,9 +642,7 @@ mod tests {
             4,
         )
         .expect("valid descriptor");
-        registry
-            .register(limited, EchoTool)
-            .expect("register");
+        registry.register(limited, EchoTool).expect("register");
         let (audit, path) = audit();
         let mut policy = PolicySession::new(Policy::default()).expect("policy");
         let result = ToolGateway::new(&registry, &mut policy, &audit)
