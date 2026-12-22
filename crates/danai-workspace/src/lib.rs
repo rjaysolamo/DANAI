@@ -444,6 +444,9 @@ mod tests {
         let temp = TempDir::new();
         let real = temp.0.join("real");
         fs::create_dir(&real).expect("create real");
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o700))
+            .expect("restrict real directory permissions");
         fs::create_dir(real.join("inside")).expect("create inside");
         fs::write(real.join("inside/data.txt"), b"data").expect("write data");
         symlink(real.join("inside"), real.join("linked-dir")).expect("create directory symlink");
