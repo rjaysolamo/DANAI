@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 pub mod tools;
+pub mod orchestrator;
 
 use danai_audit::{AuditEvent, AuditEventKind, AuditLog, AuditOutcome};
 use danai_model::{
