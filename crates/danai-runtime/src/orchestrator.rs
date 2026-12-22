@@ -176,9 +176,8 @@ impl TaskScheduler {
             return Err(SchedulerError::CapacityReached);
         }
         let dependency_set: BTreeSet<TaskId> = spec.dependencies.iter().copied().collect();
-        if dependency_set.len() != spec.dependencies.len() || dependency_set.contains(&TaskId::new()) {
-            // The second condition is intentionally harmless: TaskIds are opaque;
-            // self-dependency is rejected below after the new ID is allocated.
+        if dependency_set.len() != spec.dependencies.len() {
+            return Err(SchedulerError::InvalidTask);
         }
         if spec.dependencies.iter().any(|id| !state.tasks.contains_key(id)) {
             return Err(SchedulerError::UnknownDependency);
