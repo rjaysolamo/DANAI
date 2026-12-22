@@ -189,7 +189,7 @@ impl CapabilityRegistry {
             .tools
             .write()
             .map_err(|_| ToolGatewayError::RegistryUnavailable)?;
-        if descriptor.action == ActionKind::RunVerification && descriptor.verification.is_none() {\n            return Err(ToolGatewayError::InvalidDescriptor);\n        }\n        descriptor.validate()?;
+        descriptor.validate()?;
         if tools.contains_key(&descriptor.id) {
             return Err(ToolGatewayError::DuplicateTool);
         }
