@@ -8,7 +8,7 @@
 #![forbid(unsafe_code)]
 
 use danai_audit::{AuditEvent, AuditEventKind, AuditLog, AuditOutcome};
-use danai_planner::PlanStep;
+use danai_planner::{PlanStep, VerificationCheck};
 use danai_policy::{ActionKind, AuthorizationDecision, AuthorizationRequest, PolicySession};
 use serde::{de::DeserializeOwned, Serialize};
 use std::collections::BTreeMap;
@@ -165,7 +165,7 @@ impl CapabilityRegistry {
             .tools
             .write()
             .map_err(|_| ToolGatewayError::RegistryUnavailable)?;
-        if tools.contains_key(&descriptor.id) {
+        if descriptor.action == ActionKind::RunVerification && descriptor.verification.is_none() {\n            return Err(ToolGatewayError::InvalidDescriptor);\n        }\n        if tools.contains_key(&descriptor.id) {
             return Err(ToolGatewayError::DuplicateTool);
         }
         tools.insert(
