@@ -234,8 +234,7 @@ pub fn apply_reviewed_patch_to_snapshot(
 
     let changed_paths = review.files.iter().map(|file| file.path.clone()).collect();
     let patch_digest = hex_digest(&Sha256::digest(patch.as_bytes()));
-    let integrity_digest =
-        result_integrity_digest(&files, &changed_paths, &patch_digest, binding);
+    let integrity_digest = result_integrity_digest(&files, &changed_paths, &patch_digest, binding);
     Ok(PatchApplicationResult {
         files,
         changed_paths,
@@ -595,7 +594,10 @@ mod tests {
             &mut apply,
         )
         .expect("insertion");
-        assert_eq!(result.files()[path], "pub fn first() {}\npub fn tail() {}\n");
+        assert_eq!(
+            result.files()[path],
+            "pub fn first() {}\npub fn tail() {}\n"
+        );
 
         let deletion = format!(
             "diff --git a/{path} b/{path}\nindex 1234567..abcdef0 100644\n--- a/{path}\n+++ b/{path}\n@@ -1,1 +0,0 @@\n-pub fn tail() {{}}\n"
