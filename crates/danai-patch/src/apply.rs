@@ -469,6 +469,23 @@ mod tests {
         (review, apply)
     }
 
+    fn application_request<'a>(
+        patch: &'a str,
+        step: &'a PlanStep,
+        binding: &'a PatchApplicationBinding,
+        approval: &'a PatchApplicationApproval,
+        source_files: &'a BTreeMap<String, String>,
+    ) -> PatchApplicationRequest<'a> {
+        PatchApplicationRequest {
+            patch,
+            step,
+            high_risk_approved: false,
+            binding,
+            approval,
+            source_files,
+        }
+    }
+
     #[test]
     fn applies_patch_to_snapshot_without_mutating_source() {
         let original = "pub fn old() {}\npub fn tail() {}\n";
@@ -480,14 +497,9 @@ mod tests {
             confirm_patch_application(patch(), &binding(), &step(), &source).expect("approval");
         let (mut review, mut apply) = policies();
         let result = apply_reviewed_patch_to_snapshot(
-            patch(),
-            &step(),
+            application_request(patch(), &step(), &binding(), &approval, &source),
             &mut review,
             &mut apply,
-            false,
-            &binding(),
-            &approval,
-            &source,
         )
         .expect("application");
 
@@ -511,14 +523,9 @@ mod tests {
             confirm_patch_application(&insertion, &binding(), &step(), &source).expect("approval");
         let (mut review, mut apply) = policies();
         let result = apply_reviewed_patch_to_snapshot(
-            &insertion,
-            &step(),
+            application_request(&insertion, &step(), &binding(), &approval, &source),
             &mut review,
             &mut apply,
-            false,
-            &binding(),
-            &approval,
-            &source,
         )
         .expect("insertion");
         assert_eq!(result.files[path], "pub fn first() {}\npub fn tail() {}\n");
@@ -531,14 +538,9 @@ mod tests {
             confirm_patch_application(&deletion, &binding(), &step(), &source).expect("approval");
         let (mut review, mut apply) = policies();
         let result = apply_reviewed_patch_to_snapshot(
-            &deletion,
-            &step(),
+            application_request(&deletion, &step(), &binding(), &approval, &source),
             &mut review,
             &mut apply,
-            false,
-            &binding(),
-            &approval,
-            &source,
         )
         .expect("deletion");
         assert_eq!(result.files[path], "");
@@ -555,20 +557,16 @@ mod tests {
             path.to_owned(),
             "pub fn old() {}\npub fn changed() {}\n".to_owned(),
         )]);
-        let approval = confirm_patch_application(patch(), &binding(), &step(), &approved_source)
-            .expect("approval");
+        let approval =
+            confirm_patch_application(patch(), &binding(), &step(), &approved_source)
+                .expect("approval");
         let (mut review, mut apply) = policies();
 
         assert_eq!(
             apply_reviewed_patch_to_snapshot(
-                patch(),
-                &step(),
+                application_request(patch(), &step(), &binding(), &approval, &changed_source),
                 &mut review,
                 &mut apply,
-                false,
-                &binding(),
-                &approval,
-                &changed_source,
             )
             .expect_err("changed snapshot"),
             PatchApplicationError::ApprovalMismatch
@@ -589,14 +587,9 @@ mod tests {
 
         assert_eq!(
             apply_reviewed_patch_to_snapshot(
-                patch(),
-                &step(),
+                application_request(patch(), &step(), &changed_binding, &approval, &source),
                 &mut review,
                 &mut apply,
-                false,
-                &changed_binding,
-                &approval,
-                &source,
             )
             .expect_err("workspace mismatch"),
             PatchApplicationError::ApprovalMismatch
@@ -612,14 +605,9 @@ mod tests {
 
         assert!(matches!(
             apply_reviewed_patch_to_snapshot(
-                patch(),
-                &step(),
+                application_request(patch(), &step(), &binding(), &approval, &empty),
                 &mut review,
                 &mut apply,
-                false,
-                &binding(),
-                &approval,
-                &empty,
             ),
             Err(PatchApplicationError::MissingWorkspaceFile(_))
         ));
@@ -628,20 +616,16 @@ mod tests {
             "crates/danai-core/src/lib.rs".to_owned(),
             "pub fn different() {}\npub fn tail() {}\n".to_owned(),
         )]);
-        let wrong_approval = confirm_patch_application(patch(), &binding(), &step(), &wrong_source)
-            .expect("approval bound to changed snapshot");
+        let wrong_approval =
+            confirm_patch_application(patch(), &binding(), &step(), &wrong_source)
+                .expect("approval bound to changed snapshot");
         let (mut review, mut apply) = policies();
 
         assert!(matches!(
             apply_reviewed_patch_to_snapshot(
-                patch(),
-                &step(),
+                application_request(patch(), &step(), &binding(), &wrong_approval, &wrong_source),
                 &mut review,
                 &mut apply,
-                false,
-                &binding(),
-                &wrong_approval,
-                &wrong_source,
             ),
             Err(PatchApplicationError::HunkMismatch(_))
         ));
@@ -660,14 +644,9 @@ mod tests {
 
         assert!(matches!(
             apply_reviewed_patch_to_snapshot(
-                patch(),
-                &step(),
+                application_request(patch(), &step(), &binding(), &approval, &source),
                 &mut review,
                 &mut apply,
-                false,
-                &binding(),
-                &approval,
-                &source,
             ),
             Err(PatchApplicationError::PolicyDenied(_))
         ));
