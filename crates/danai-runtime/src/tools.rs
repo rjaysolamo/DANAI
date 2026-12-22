@@ -589,6 +589,55 @@ mod tests {
     }
 
     #[test]
+    fn rejects_unbounded_output_and_audits_the_failure() {
+        let registry = CapabilityRegistry::new();
+        let limited = ToolDescriptor::new(
+            ToolId::new("echo").expect("valid ID"),
+            "Small output capability",
+            ActionKind::ReadFile,
+            1024,
+            4,
+        )
+        .expect("valid descriptor");
+        registry.register(limited, EchoTool).expect("register");
+        let (audit, path) = audit();
+        let mut policy = PolicySession::new(Policy::default()).expect("policy");
+        let result = ToolGateway::new(&registry, &mut policy, &audit)
+            .invoke(&step(RiskLevel::Low), invocation("echo", r#"{"value":"hello"}"#));
+        assert!(matches!(result, Err(ToolGatewayError::OutputTooLarge)));
+        assert_eq!(AuditLog::verify(&path).expect("verify").record_count, 2);
+        drop(audit);
+        fs::remove_file(path).expect("cleanup");
+    }
+
+    #[test]
+    fn requires_declared_verification_contract_for_verification_capabilities() {
+        let registry = CapabilityRegistry::new();
+        let descriptor = ToolDescriptor::new(
+            ToolId::new("verify").expect("valid ID"),
+            "Typed verification capability",
+            ActionKind::RunVerification,
+            1024,
+            1024,
+        )
+        .expect("descriptor");
+        assert!(matches!(
+            registry.register(descriptor, EchoTool),
+            Err(ToolGatewayError::InvalidDescriptor)
+        ));
+        let descriptor = ToolDescriptor::new(
+            ToolId::new("verify").expect("valid ID"),
+            "Typed verification capability",
+            ActionKind::RunVerification,
+            1024,
+            1024,
+        )
+        .expect("descriptor")
+        .with_verification(VerificationCheck::CargoTest);
+        registry.register(descriptor, EchoTool).expect("register typed verification");
+    }
+
+    #[test]
     fn records_tool_failures_without_exposing_input() {
         let registry = CapabilityRegistry::new();
         registry.register(descriptor("fail"), FailingTool).expect("register");
