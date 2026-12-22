@@ -127,21 +127,35 @@ pub struct PatchApplicationResult {
     pub patch_digest: String,
 }
 
+/// Inputs for one approval-bound snapshot application.
+#[derive(Debug, Clone, Copy)]
+pub struct PatchApplicationRequest<'a> {
+    pub patch: &'a str,
+    pub step: &'a PlanStep,
+    pub high_risk_approved: bool,
+    pub binding: &'a PatchApplicationBinding,
+    pub approval: &'a PatchApplicationApproval,
+    pub source_files: &'a BTreeMap<String, String>,
+}
+
 /// Applies a reviewed diff to an immutable in-memory workspace snapshot.
 ///
 /// `review_policy` and `application_policy` are separate sessions because
 /// proposing and applying are distinct authorized actions. The source map is
 /// never modified; on any error no replacement snapshot is returned.
 pub fn apply_reviewed_patch_to_snapshot(
-    patch: &str,
-    step: &PlanStep,
+    request: PatchApplicationRequest<'_>,
     review_policy: &mut PolicySession,
     application_policy: &mut PolicySession,
-    high_risk_approved: bool,
-    binding: &PatchApplicationBinding,
-    approval: &PatchApplicationApproval,
-    source_files: &BTreeMap<String, String>,
 ) -> Result<PatchApplicationResult, PatchApplicationError> {
+    let PatchApplicationRequest {
+        patch,
+        step,
+        high_risk_approved,
+        binding,
+        approval,
+        source_files,
+    } = request;
     binding.validate()?;
     validate_patch_and_step_bounds(patch, step)?;
     validate_snapshot_bounds(source_files)?;
