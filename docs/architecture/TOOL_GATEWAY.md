@@ -19,8 +19,10 @@ operating-system access.
   boundary only; the implementation receives its deserialized input and the
   policy-issued `AuthorizationDecision`.
 - `ToolGateway` resolves only registered IDs, checks the descriptor's byte
-  limit, asks the existing `PolicySession` to authorize the operation, and
-  appends the authorization audit event before invoking the implementation.
+  limit, acquires a bounded registry-wide invocation permit, asks the existing
+  `PolicySession` to authorize the operation, and appends the authorization
+  audit event before invoking the implementation. The default concurrency cap
+  is eight and hosts can choose a smaller or larger non-zero limit.
 - Successful and failed executions append outcome metadata through the existing
   hash-chained `AuditLog`. Input payloads and tool output contents are never
   written to the audit log.
