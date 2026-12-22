@@ -333,6 +333,40 @@ mod tests {
     }
 
     #[test]
+    fn rejects_invalid_workspace_bindings_and_root_paths() {
+        let temp = TempDir::new();
+        let mut invalid = binding();
+        invalid.task_id = "  ".to_owned();
+        assert_eq!(
+            WorkspaceRoot::open(&temp.0, invalid)
+                .expect_err("empty task id")
+                .kind,
+            WorkspaceErrorKind::InvalidBinding
+        );
+
+        let relative = PathBuf::from("relative/workspace");
+        assert_eq!(
+            WorkspaceRoot::open(relative, binding())
+                .expect_err("relative root")
+                .kind,
+            WorkspaceErrorKind::InvalidRoot
+        );
+    }
+
+    #[test]
+    fn rejects_directory_targets_as_non_regular_files() {
+        let temp = TempDir::new();
+        fs::create_dir(temp.0.join("directory")).expect("create directory");
+        let root = WorkspaceRoot::open(&temp.0, binding()).expect("open root");
+        assert_eq!(
+            root.read_file("directory", 128)
+                .expect_err("directory target")
+                .kind,
+            WorkspaceErrorKind::NotRegularFile
+        );
+    }
+
+    #[test]
     fn reads_regular_file_beneath_retained_root() {
         let temp = TempDir::new();
         fs::create_dir(temp.0.join("src")).expect("create src");
