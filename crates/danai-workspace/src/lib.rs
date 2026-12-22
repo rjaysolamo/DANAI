@@ -6,12 +6,16 @@
 
 #![forbid(unsafe_code)]
 
+use danai_patch::PatchApplicationResult;
+use std::collections::BTreeSet;
 use std::error::Error;
 use std::fmt::{Display, Formatter};
 
 pub const MAX_WORKSPACE_BINDING_BYTES: usize = 256;
 pub const MAX_WORKSPACE_PATH_BYTES: usize = 4 * 1024;
 pub const MAX_WORKSPACE_FILE_BYTES: usize = 8 * 1024 * 1024;
+pub const MAX_WORKSPACE_SNAPSHOT_FILES: usize = 4_096;
+pub const MAX_WORKSPACE_SNAPSHOT_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkspaceBinding {
@@ -47,6 +51,7 @@ pub enum WorkspaceErrorKind {
     NotRegularFile,
     HardLinkedFile,
     FileTooLarge,
+    InvalidPatchSnapshot,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,6 +76,64 @@ impl Display for WorkspaceError {
 }
 
 impl Error for WorkspaceError {}
+
+/// Validates an M024 in-memory patch result before a workspace adapter uses it.
+///
+/// This is validation only: it does not write, stage, or materialize files.
+/// Filesystem mutation remains a separate capability that must be explicitly
+/// approved and implemented by the caller.
+pub fn validate_patch_application_result(
+    result: &PatchApplicationResult,
+) -> Result<(), WorkspaceError> {
+    if result.files.is_empty()
+        || result.files.len() > MAX_WORKSPACE_SNAPSHOT_FILES
+        || result.changed_paths.is_empty()
+        || result.changed_paths.len() > MAX_WORKSPACE_SNAPSHOT_FILES
+        || result.patch_digest.len() != 64
+        || !result.patch_digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return Err(WorkspaceError::new(
+            WorkspaceErrorKind::InvalidPatchSnapshot,
+            "patch result metadata or collection bounds are invalid",
+        ));
+    }
+
+    let mut total_bytes = 0usize;
+    for (path, contents) in &result.files {
+        validate_relative_path(path)?;
+        if contents.len() > MAX_WORKSPACE_FILE_BYTES {
+            return Err(WorkspaceError::new(
+                WorkspaceErrorKind::FileTooLarge,
+                "patch snapshot contains a file above the workspace file limit",
+            ));
+        }
+        total_bytes = total_bytes.checked_add(contents.len()).ok_or_else(|| {
+            WorkspaceError::new(
+                WorkspaceErrorKind::InvalidPatchSnapshot,
+                "patch snapshot byte count overflowed",
+            )
+        })?;
+        if total_bytes > MAX_WORKSPACE_SNAPSHOT_BYTES {
+            return Err(WorkspaceError::new(
+                WorkspaceErrorKind::InvalidPatchSnapshot,
+                "patch snapshot exceeds the aggregate workspace limit",
+            ));
+        }
+    }
+
+    let mut changed = BTreeSet::new();
+    for path in &result.changed_paths {
+        validate_relative_path(path)?;
+        if !result.files.contains_key(path) || !changed.insert(path) {
+            return Err(WorkspaceError::new(
+                WorkspaceErrorKind::InvalidPatchSnapshot,
+                "changed paths must be unique and present in the resulting snapshot",
+            ));
+        }
+    }
+    Ok(())
+}
+
 
 /// Validates a strictly relative, UTF-8 repository path without normalization.
 pub fn validate_relative_path(path: &str) -> Result<(), WorkspaceError> {
@@ -323,6 +386,32 @@ mod tests {
             base_revision: "base-1".to_owned(),
             workspace_id: "workspace-1".to_owned(),
         }
+    }
+
+
+    #[test]
+    fn validates_m024_patch_snapshot_without_materializing_it() {
+        let path = "crates/danai-core/src/lib.rs";
+        let result = PatchApplicationResult {
+            files: std::collections::BTreeMap::from([(path.to_owned(), "updated\\n".to_owned())]),
+            changed_paths: vec![path.to_owned()],
+            patch_digest: "a".repeat(64),
+        };
+        assert!(validate_patch_application_result(&result).is_ok());
+
+        let mut invalid = result.clone();
+        invalid.changed_paths.push(path.to_owned());
+        assert_eq!(
+            validate_patch_application_result(&invalid).expect_err("duplicate path").kind,
+            WorkspaceErrorKind::InvalidPatchSnapshot
+        );
+
+        let mut invalid = result;
+        invalid.changed_paths = vec!["../outside.txt".to_owned()];
+        assert_eq!(
+            validate_patch_application_result(&invalid).expect_err("traversal").kind,
+            WorkspaceErrorKind::InvalidPath
+        );
     }
 
     #[test]
