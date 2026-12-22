@@ -331,15 +331,19 @@ impl TaskScheduler {
             .state
             .lock()
             .map_err(|_| SchedulerError::LockPoisoned)?;
+        let is_current = state
+            .tasks
+            .get(&lease.task_id)
+            .is_some_and(|task| task.active && task.attempts == lease.attempt);
+        if !is_current {
+            return Err(SchedulerError::StaleLease);
+        }
+        state.active_count = state.active_count.saturating_sub(1);
         let task = state
             .tasks
             .get_mut(&lease.task_id)
             .ok_or(SchedulerError::NotFound)?;
-        if !task.active || task.attempts != lease.attempt {
-            return Err(SchedulerError::StaleLease);
-        }
         task.active = false;
-        state.active_count = state.active_count.saturating_sub(1);
         if task.cancellation.load(Ordering::Acquire) {
             task.terminal = Some(TaskStatus::Cancelled);
             return Ok(());
