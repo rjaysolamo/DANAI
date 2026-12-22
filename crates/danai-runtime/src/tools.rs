@@ -192,10 +192,7 @@ impl Write for BoundedOutput {
     fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
         if self.bytes.len().saturating_add(buffer.len()) > self.limit {
             self.exceeded = true;
-            return Err(io::Error::new(
-                io::ErrorKind::Other,
-                "tool output exceeds configured limit",
-            ));
+            return Err(io::Error::other("tool output exceeds configured limit"));
         }
         self.bytes.extend_from_slice(buffer);
         Ok(buffer.len())
