@@ -412,6 +412,7 @@ dependencies = [
 name = "danai-workspace"
 version = "0.1.0"
 dependencies = [
+ "danai-patch",
  "rustix",
 ]
 
