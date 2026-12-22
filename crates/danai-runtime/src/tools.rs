@@ -681,11 +681,10 @@ mod tests {
         registry.register(limited, EchoTool).expect("register");
         let (audit, path) = audit();
         let mut policy = PolicySession::new(Policy::default()).expect("policy");
-        let result = ToolGateway::new(&registry, &mut policy, &audit)
-            .invoke(
-                &step(RiskLevel::Low),
-                invocation("echo", r#"{"value":"hello"}"#),
-            );
+        let result = ToolGateway::new(&registry, &mut policy, &audit).invoke(
+            &step(RiskLevel::Low),
+            invocation("echo", r#"{"value":"hello"}"#),
+        );
         assert!(matches!(result, Err(ToolGatewayError::OutputTooLarge)));
         assert_eq!(AuditLog::verify(&path).expect("verify").record_count, 2);
         drop(audit);
