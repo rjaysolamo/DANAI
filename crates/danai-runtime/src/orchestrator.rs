@@ -11,7 +11,7 @@ use danai_core::{TaskEvent, TaskId, TaskStatus};
 use danai_planner::PlanStep;
 use danai_policy::{AuthorizationDecision, AuthorizationRequest, PolicySession};
 use danai_task_store::{TaskStore, TaskStoreError};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::fmt::{Display, Formatter};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -104,13 +104,13 @@ struct TaskRecord {
 
 #[derive(Default)]
 struct SchedulerState {
-    tasks: BTreeMap<TaskId, TaskRecord>,
+    tasks: HashMap<TaskId, TaskRecord>,
     active_count: usize,
 }
 
 /// A claimed task. The executor must check cancellation cooperatively and
 /// must enforce the supplied policy decision at every side-effect boundary.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct TaskLease {
     pub task_id: TaskId,
     pub step: PlanStep,
@@ -175,7 +175,7 @@ impl TaskScheduler {
         if state.tasks.len() >= self.limits.max_scheduled_tasks {
             return Err(SchedulerError::CapacityReached);
         }
-        let dependency_set: BTreeSet<TaskId> = spec.dependencies.iter().copied().collect();
+        let dependency_set: HashSet<TaskId> = spec.dependencies.iter().copied().collect();
         if dependency_set.len() != spec.dependencies.len() {
             return Err(SchedulerError::InvalidTask);
         }
@@ -222,7 +222,7 @@ impl TaskScheduler {
         if available == 0 {
             return Ok(Vec::new());
         }
-        let succeeded: BTreeSet<TaskId> = state.tasks.iter()
+        let succeeded: HashSet<TaskId> = state.tasks.iter()
             .filter(|(_, task)| task.terminal == Some(TaskStatus::Succeeded))
             .map(|(id, _)| *id)
             .collect();
@@ -235,7 +235,7 @@ impl TaskScheduler {
             })
             .map(|(id, _)| *id)
             .collect();
-        ready.sort_by_key(ToString::to_string);
+        ready.sort_by_key(|id| id.to_string());
         let mut leases = Vec::new();
         for id in ready.into_iter().take(available) {
             let (step, request, attempt, cancellation) = {
