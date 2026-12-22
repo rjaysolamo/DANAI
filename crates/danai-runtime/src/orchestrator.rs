@@ -340,3 +340,162 @@ pub fn current_unix_ms() -> Result<u64, SchedulerError> {
     let duration = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| SchedulerError::Clock)?;
     u64::try_from(duration.as_millis()).map_err(|_| SchedulerError::Clock)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use danai_planner::{PathScope, RiskLevel, VerificationCheck};
+    use danai_policy::{ActionKind, Policy};
+    use std::fs;
+    use uuid::Uuid;
+
+    fn scheduler(max_concurrent_tasks: usize) -> (TaskScheduler, std::path::PathBuf) {
+        let path = std::env::temp_dir().join(format!("danai-scheduler-{}.jsonl", Uuid::new_v4()));
+        let store = Arc::new(TaskStore::open(&path).expect("task store"));
+        let policy = PolicySession::new(Policy::default()).expect("policy");
+        let scheduler = TaskScheduler::new(
+            store,
+            policy,
+            SchedulerLimits {
+                max_concurrent_tasks,
+                max_scheduled_tasks: 16,
+            },
+        ).expect("scheduler");
+        (scheduler, path)
+    }
+
+    fn spec(id: &str, dependencies: Vec<TaskId>, due: u64, attempts: u32, delay: u64) -> ScheduledTaskSpec {
+        ScheduledTaskSpec {
+            step: PlanStep {
+                id: id.to_owned(),
+                title: format!("Run {id}"),
+                description: format!("Execute scheduled task {id}."),
+                dependencies: Vec::new(),
+                path_scopes: vec![PathScope {
+                    path: "crates/danai-runtime".to_owned(),
+                    include_descendants: true,
+                }],
+                verification: vec![VerificationCheck::CargoTest],
+                risk: RiskLevel::Low,
+            },
+            dependencies,
+            not_before_unix_ms: due,
+            authorization: AuthorizationRequest {
+                action: ActionKind::RunVerification,
+                target_path: None,
+                patch_bytes: 0,
+                high_risk_approved: false,
+                patch_application_approved: false,
+                verification: Some(VerificationCheck::CargoTest),
+            },
+            max_attempts: attempts,
+            retry_delay_ms: delay,
+        }
+    }
+
+    #[test]
+    fn respects_schedule_and_dependency_success() {
+        let (scheduler, path) = scheduler(2);
+        let first = scheduler.submit(spec("first", Vec::new(), 100, 1, 0), "test", None).expect("first");
+        let second = scheduler.submit(spec("second", vec![first], 0, 1, 0), "test", None).expect("second");
+        assert!(scheduler.claim_ready(99, "test", None).expect("not due").is_empty());
+        let leases = scheduler.claim_ready(100, "test", None).expect("first ready");
+        assert_eq!(leases.len(), 1);
+        assert_eq!(leases[0].task_id, first);
+        scheduler.complete(leases.into_iter().next().expect("lease"), true, 100, "test", None).expect("complete");
+        let leases = scheduler.claim_ready(100, "test", None).expect("dependent ready");
+        assert_eq!(leases.len(), 1);
+        assert_eq!(leases[0].task_id, second);
+        scheduler.complete(leases.into_iter().next().expect("lease"), true, 100, "test", None).expect("complete");
+        assert_eq!(scheduler.get(second).expect("summary").status, TaskStatus::Succeeded);
+        drop(scheduler);
+        fs::remove_file(path).expect("cleanup");
+    }
+
+    #[test]
+    fn retries_with_bounded_backoff_then_marks_failed() {
+        let (scheduler, path) = scheduler(1);
+        let id = scheduler.submit(spec("retry", Vec::new(), 0, 2, 10), "test", None).expect("submit");
+        let lease = scheduler.claim_ready(100, "test", None).expect("claim").remove(0);
+        scheduler.complete(lease, false, 100, "test", None).expect("retry");
+        assert!(scheduler.claim_ready(109, "test", None).expect("too early").is_empty());
+        let lease = scheduler.claim_ready(110, "test", None).expect("second attempt").remove(0);
+        assert_eq!(lease.attempt, 2);
+        scheduler.complete(lease, false, 110, "test", None).expect("final failure");
+        assert_eq!(scheduler.get(id).expect("summary").status, TaskStatus::Failed);
+        drop(scheduler);
+        fs::remove_file(path).expect("cleanup");
+    }
+
+    #[test]
+    fn enforces_concurrency_limit_and_releases_slots() {
+        let (scheduler, path) = scheduler(1);
+        let first = scheduler.submit(spec("one", Vec::new(), 0, 1, 0), "test", None).expect("one");
+        scheduler.submit(spec("two", Vec::new(), 0, 1, 0), "test", None).expect("two");
+        let lease = scheduler.claim_ready(1, "test", None).expect("claim").remove(0);
+        assert_eq!(scheduler.active_count().expect("count"), 1);
+        assert!(scheduler.claim_ready(1, "test", None).expect("bounded").is_empty());
+        assert_eq!(lease.task_id, first);
+        scheduler.complete(lease, true, 1, "test", None).expect("complete");
+        assert_eq!(scheduler.active_count().expect("count"), 0);
+        assert_eq!(scheduler.claim_ready(1, "test", None).expect("next").len(), 1);
+        drop(scheduler);
+        fs::remove_file(path).expect("cleanup");
+    }
+
+    #[test]
+    fn cancellation_is_durable_and_visible_to_active_lease() {
+        let (scheduler, path) = scheduler(1);
+        let queued = scheduler.submit(spec("queued", Vec::new(), 0, 1, 0), "test", None).expect("queued");
+        scheduler.cancel(queued, "test", None).expect("cancel queued");
+        assert_eq!(scheduler.get(queued).expect("summary").status, TaskStatus::Cancelled);
+
+        let running = scheduler.submit(spec("running", Vec::new(), 0, 1, 0), "test", None).expect("running");
+        let lease = scheduler.claim_ready(1, "test", None).expect("claim").remove(0);
+        assert_eq!(lease.task_id, running);
+        scheduler.cancel(running, "test", None).expect("cancel running");
+        assert!(lease.is_cancelled());
+        scheduler.complete(lease, false, 1, "test", None).expect("release lease");
+        assert_eq!(scheduler.active_count().expect("count"), 0);
+        assert_eq!(scheduler.get(running).expect("summary").status, TaskStatus::Cancelled);
+        drop(scheduler);
+        fs::remove_file(path).expect("cleanup");
+    }
+
+    #[test]
+    fn checks_policy_before_issuing_execution_lease() {
+        let path = std::env::temp_dir().join(format!("danai-scheduler-denied-{}.jsonl", Uuid::new_v4()));
+        let store = Arc::new(TaskStore::open(&path).expect("task store"));
+        let policy = PolicySession::new(Policy { allow_verification: false, ..Policy::default() }).expect("policy");
+        let scheduler = TaskScheduler::new(store, policy, SchedulerLimits::default()).expect("scheduler");
+        let id = scheduler.submit(spec("denied", Vec::new(), 0, 1, 0), "test", None).expect("submit");
+        assert!(matches!(scheduler.claim_ready(1, "test", None), Err(SchedulerError::Policy(_))));
+        assert_eq!(scheduler.get(id).expect("summary").status, TaskStatus::Queued);
+        drop(scheduler);
+        fs::remove_file(path).expect("cleanup");
+    }
+
+    #[test]
+    fn rejects_unknown_duplicate_dependencies_and_invalid_limits() {
+        let (scheduler, path) = scheduler(1);
+        assert!(matches!(
+            scheduler.submit(spec("bad", vec![TaskId::new()], 0, 1, 0), "test", None),
+            Err(SchedulerError::UnknownDependency)
+        ));
+        let first = scheduler.submit(spec("first", Vec::new(), 0, 1, 0), "test", None).expect("first");
+        assert!(matches!(
+            scheduler.submit(spec("duplicate", vec![first, first], 0, 1, 0), "test", None),
+            Err(SchedulerError::InvalidTask)
+        ));
+        assert!(matches!(
+            TaskScheduler::new(
+                Arc::new(TaskStore::open(std::env::temp_dir().join(format!("danai-invalid-{}.jsonl", Uuid::new_v4()))).expect("store")),
+                PolicySession::new(Policy::default()).expect("policy"),
+                SchedulerLimits { max_concurrent_tasks: 0, max_scheduled_tasks: 1 },
+            ),
+            Err(SchedulerError::InvalidConfiguration)
+        ));
+        drop(scheduler);
+        fs::remove_file(path).expect("cleanup");
+    }
+}
