@@ -166,6 +166,12 @@ mod linux {
                     "workspace root is not a directory",
                 ));
             }
+            if metadata.st_mode & 0o077 != 0 {
+                return Err(WorkspaceError::new(
+                    WorkspaceErrorKind::InvalidRoot,
+                    "workspace root must not be accessible to group or other users",
+                ));
+            }
 
             Ok(Self {
                 root,
@@ -303,6 +309,9 @@ mod tests {
                 std::process::id()
             ));
             fs::create_dir(&path).expect("create temp directory");
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o700))
+                .expect("restrict temp directory permissions");
             Self(path)
         }
     }
@@ -367,6 +376,20 @@ mod tests {
     }
 
     #[test]
+    fn rejects_group_or_world_accessible_workspace_roots() {
+        let temp = TempDir::new();
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&temp.0, fs::Permissions::from_mode(0o755))
+            .expect("make directory shared");
+        assert_eq!(
+            WorkspaceRoot::open(&temp.0, binding())
+                .expect_err("shared root")
+                .kind,
+            WorkspaceErrorKind::InvalidRoot
+        );
+    }
+
+    #[test]
     fn reads_regular_file_beneath_retained_root() {
         let temp = TempDir::new();
         fs::create_dir(temp.0.join("src")).expect("create src");
@@ -384,6 +407,9 @@ mod tests {
         let temp = TempDir::new();
         let real = temp.0.join("real");
         fs::create_dir(&real).expect("create real");
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o700))
+            .expect("restrict real directory permissions");
         fs::write(real.join("secret.txt"), b"secret").expect("write secret");
         let link = temp.0.join("link");
         symlink(&real, &link).expect("create root symlink");
