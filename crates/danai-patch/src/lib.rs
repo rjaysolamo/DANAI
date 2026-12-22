@@ -11,7 +11,8 @@ pub mod apply;
 pub mod proposal;
 pub use apply::{
     PatchApplicationApproval, PatchApplicationBinding, PatchApplicationError,
-    PatchApplicationResult, apply_reviewed_patch_to_snapshot, confirm_patch_application,
+    PatchApplicationRequest, PatchApplicationResult, apply_reviewed_patch_to_snapshot,
+    confirm_patch_application,
 };
 pub use proposal::{
     PatchProposal, PatchProposalError, PatchProposalRequest, propose_patch,
