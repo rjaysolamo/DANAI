@@ -340,8 +340,8 @@ mod tests {
             "./src/lib.rs",
             "src//lib.rs",
             "src/",
-            "src/\\0lib.rs",
-            "src/line\\nfeed.rs",
+            "src/\0lib.rs",
+            "src/line\nfeed.rs",
             &"a".repeat(MAX_WORKSPACE_PATH_BYTES + 1),
         ] {
             assert_eq!(
