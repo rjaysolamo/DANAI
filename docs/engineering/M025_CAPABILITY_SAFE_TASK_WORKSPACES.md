@@ -28,7 +28,20 @@ This slice is read-only. It does not create the workspace, persist the binding, 
 
 ## Dependency and platform gate
 
-Before implementation, evaluate maintained safe Rust capability-filesystem libraries against all of the following:
+### Selected primitive for the Linux read-only slice
+
+The initial implementation uses **rustix 1.1.6** with its `fs` feature. The choice is intentionally limited to the Linux read-only capability slice, not a claim that the complete workspace transaction API is finished.
+
+Evidence reviewed:
+
+- [rustix 1.1.6 filesystem module](https://docs.rs/rustix/1.1.6/rustix/fs/index.html) exposes `openat2`, `openat`, `renameat`, and `renameat_with`.
+- [rustix `openat`](https://docs.rs/rustix/1.1.6/rustix/fs/fn.openat.html) provides directory-handle-relative opens.
+- [rustix `OFlags`](https://docs.rs/rustix/1.1.6/rustix/fs/struct.OFlags.html) exposes exclusive creation and no-follow flags.
+- The crate currently uses `openat2` with Linux resolution constraints and deliberately has no path-string fallback.
+
+The selected API is not yet sufficient evidence for staged multi-file replacement, cleanup, or durable workspace ownership. Those behaviors remain gated on implementation and adversarial tests. The crate's non-Linux implementation returns `UnsupportedPlatform`; it does not silently substitute weaker primitives.
+
+Before extending the implementation, continue evaluating maintained safe Rust capability-filesystem libraries against all of the following:
 
 - safe Rust API; do not relax `#![forbid(unsafe_code)]` in DANAI crates;
 - directory-handle-relative traversal and mutation;
