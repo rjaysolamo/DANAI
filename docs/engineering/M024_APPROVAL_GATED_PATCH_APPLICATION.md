@@ -25,6 +25,8 @@ The `danai-patch::apply` module currently provides a pure in-memory snapshot tra
 - Uses a separate application policy session; patch application remains disabled by default in `Policy::default()`.
 - Preflights each target file and hunk against LF-terminated UTF-8 text.
 - Computes all replacements before returning a new `BTreeMap`; the input snapshot is never mutated.
+- Returns an opaque `PatchApplicationResult`: its snapshot, changed paths, patch digest, and binding are exposed through immutable accessors, while construction fields remain private to `danai-patch`.
+- Carries a domain-separated integrity digest over the complete result snapshot and metadata; consumers can call `verify_integrity()` before trusting the result. This detects accidental/internal post-application mutation but is not a durable operator-identity signature or persistent approval record.
 - Enforces bounds on snapshot file count and aggregate bytes.
 
 This is not filesystem patch application. The module does not create a worktree, inspect symlinks, persist approvals, write files, run verification, or invoke Git. The approval constructor is a caller boundary: orchestration must call it only after explicit operator confirmation and must persist/authenticate that decision separately.

@@ -122,9 +122,47 @@ impl From<PatchError> for PatchApplicationError {
 /// policy authorization, and in-memory hunk preflight.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PatchApplicationResult {
-    pub files: BTreeMap<String, String>,
-    pub changed_paths: Vec<String>,
-    pub patch_digest: String,
+    files: BTreeMap<String, String>,
+    changed_paths: Vec<String>,
+    patch_digest: String,
+    binding: PatchApplicationBinding,
+    integrity_digest: [u8; 32],
+}
+
+impl PatchApplicationResult {
+    /// Returns the complete resulting snapshot without exposing mutable access.
+    pub fn files(&self) -> &BTreeMap<String, String> {
+        &self.files
+    }
+
+    /// Returns the paths changed by the approved patch.
+    pub fn changed_paths(&self) -> &[String] {
+        &self.changed_paths
+    }
+
+    /// Returns the SHA-256 digest of the reviewed patch bytes.
+    pub fn patch_digest(&self) -> &str {
+        &self.patch_digest
+    }
+
+    /// Returns the immutable task/workspace binding captured during application.
+    pub fn binding(&self) -> &PatchApplicationBinding {
+        &self.binding
+    }
+
+    /// Detects any post-application mutation of the snapshot or its metadata.
+    ///
+    /// The private integrity field prevents safe external construction of a
+    /// result and this check detects mutation through any future internal API.
+    pub fn verify_integrity(&self) -> bool {
+        self.integrity_digest
+            == result_integrity_digest(
+                &self.files,
+                &self.changed_paths,
+                &self.patch_digest,
+                &self.binding,
+            )
+    }
 }
 
 /// Inputs for one approval-bound snapshot application.
@@ -194,11 +232,15 @@ pub fn apply_reviewed_patch_to_snapshot(
         files.insert(path, replacement);
     }
 
-    let changed_paths = review.files.iter().map(|file| file.path.clone()).collect();
+    let changed_paths: Vec<String> = review.files.iter().map(|file| file.path.clone()).collect();
+    let patch_digest = hex_digest(&Sha256::digest(patch.as_bytes()));
+    let integrity_digest = result_integrity_digest(&files, &changed_paths, &patch_digest, binding);
     Ok(PatchApplicationResult {
         files,
         changed_paths,
-        patch_digest: hex_digest(&Sha256::digest(patch.as_bytes())),
+        patch_digest,
+        binding: binding.clone(),
+        integrity_digest,
     })
 }
 
@@ -267,6 +309,28 @@ fn validate_snapshot_bounds(
 fn hash_field(hasher: &mut Sha256, value: &[u8]) {
     hasher.update((value.len() as u64).to_be_bytes());
     hasher.update(value);
+}
+
+fn result_integrity_digest(
+    files: &BTreeMap<String, String>,
+    changed_paths: &[String],
+    patch_digest: &str,
+    binding: &PatchApplicationBinding,
+) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update(b"DANAI_PATCH_APPLICATION_RESULT_V1");
+    hash_field(&mut hasher, binding.task_id.as_bytes());
+    hash_field(&mut hasher, binding.base_revision.as_bytes());
+    hash_field(&mut hasher, binding.workspace_id.as_bytes());
+    hash_field(&mut hasher, patch_digest.as_bytes());
+    for (path, contents) in files {
+        hash_field(&mut hasher, path.as_bytes());
+        hash_field(&mut hasher, contents.as_bytes());
+    }
+    for path in changed_paths {
+        hash_field(&mut hasher, path.as_bytes());
+    }
+    hasher.finalize().into()
 }
 
 fn hex_digest(bytes: &[u8]) -> String {
@@ -505,11 +569,13 @@ mod tests {
 
         assert_eq!(source["crates/danai-core/src/lib.rs"], original);
         assert_eq!(
-            result.files["crates/danai-core/src/lib.rs"],
+            result.files()["crates/danai-core/src/lib.rs"],
             "pub fn old() {}\n// added\npub fn tail() {}\n"
         );
-        assert_eq!(result.changed_paths, vec!["crates/danai-core/src/lib.rs"]);
-        assert_eq!(result.patch_digest.len(), 64);
+        assert_eq!(result.changed_paths(), ["crates/danai-core/src/lib.rs"]);
+        assert_eq!(result.patch_digest().len(), 64);
+        assert_eq!(result.binding(), &binding());
+        assert!(result.verify_integrity());
     }
 
     #[test]
@@ -528,7 +594,10 @@ mod tests {
             &mut apply,
         )
         .expect("insertion");
-        assert_eq!(result.files[path], "pub fn first() {}\npub fn tail() {}\n");
+        assert_eq!(
+            result.files()[path],
+            "pub fn first() {}\npub fn tail() {}\n"
+        );
 
         let deletion = format!(
             "diff --git a/{path} b/{path}\nindex 1234567..abcdef0 100644\n--- a/{path}\n+++ b/{path}\n@@ -1,1 +0,0 @@\n-pub fn tail() {{}}\n"
@@ -543,7 +612,7 @@ mod tests {
             &mut apply,
         )
         .expect("deletion");
-        assert_eq!(result.files[path], "");
+        assert_eq!(result.files()[path], "");
     }
 
     #[test]

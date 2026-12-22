@@ -1,0 +1,634 @@
+//! Capability-rooted, no-symlink workspace reads.
+//!
+//! This first slice deliberately exposes read-only operations. Filesystem
+//! mutation remains disabled until staged replacement and failure semantics
+//! are implemented and tested separately.
+
+#![forbid(unsafe_code)]
+
+use danai_patch::{MAX_PATCH_FILES, PatchApplicationBinding, PatchApplicationResult};
+use std::collections::BTreeSet;
+use std::error::Error;
+use std::fmt::{Display, Formatter};
+
+pub const MAX_WORKSPACE_BINDING_BYTES: usize = 256;
+pub const MAX_WORKSPACE_PATH_BYTES: usize = 4 * 1024;
+pub const MAX_WORKSPACE_FILE_BYTES: usize = 8 * 1024 * 1024;
+pub const MAX_WORKSPACE_SNAPSHOT_FILES: usize = 4_096;
+pub const MAX_WORKSPACE_SNAPSHOT_BYTES: usize = 64 * 1024 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceBinding {
+    pub task_id: String,
+    pub base_revision: String,
+    pub workspace_id: String,
+}
+
+impl WorkspaceBinding {
+    fn validate(&self) -> Result<(), WorkspaceError> {
+        for value in [&self.task_id, &self.base_revision, &self.workspace_id] {
+            if value.trim().is_empty()
+                || value.len() > MAX_WORKSPACE_BINDING_BYTES
+                || value.chars().any(char::is_control)
+            {
+                return Err(WorkspaceError::new(
+                    WorkspaceErrorKind::InvalidBinding,
+                    "task, base revision, and workspace identifiers must be bounded non-empty text",
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkspaceErrorKind {
+    UnsupportedPlatform,
+    InvalidBinding,
+    InvalidRoot,
+    InvalidPath,
+    Io,
+    NotRegularFile,
+    HardLinkedFile,
+    FileTooLarge,
+    InvalidPatchSnapshot,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceError {
+    pub kind: WorkspaceErrorKind,
+    message: String,
+}
+
+impl WorkspaceError {
+    fn new(kind: WorkspaceErrorKind, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            message: message.into(),
+        }
+    }
+}
+
+impl Display for WorkspaceError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{:?}: {}", self.kind, self.message)
+    }
+}
+
+impl Error for WorkspaceError {}
+
+/// Verifies that an M024 patch result is being considered for the exact
+/// task, base revision, and workspace that received its approval.
+pub fn validate_patch_application_binding(
+    result: &PatchApplicationResult,
+    patch_binding: &PatchApplicationBinding,
+    workspace_binding: &WorkspaceBinding,
+) -> Result<(), WorkspaceError> {
+    workspace_binding.validate()?;
+    if result.binding() != patch_binding
+        || patch_binding.task_id != workspace_binding.task_id
+        || patch_binding.base_revision != workspace_binding.base_revision
+        || patch_binding.workspace_id != workspace_binding.workspace_id
+    {
+        return Err(WorkspaceError::new(
+            WorkspaceErrorKind::InvalidPatchSnapshot,
+            "patch approval binding does not match the retained workspace binding",
+        ));
+    }
+    validate_patch_application_result(result)
+}
+
+/// Verifies that an M024 result is a complete, bounded replacement of the
+/// supplied source snapshot and that its changed-path list is exact.
+pub fn validate_patch_snapshot_transition(
+    source_files: &std::collections::BTreeMap<String, String>,
+    result: &PatchApplicationResult,
+) -> Result<(), WorkspaceError> {
+    validate_patch_application_result(result)?;
+    if source_files.len() > MAX_WORKSPACE_SNAPSHOT_FILES
+        || source_files.len() != result.files().len()
+        || source_files.keys().ne(result.files().keys())
+    {
+        return Err(WorkspaceError::new(
+            WorkspaceErrorKind::InvalidPatchSnapshot,
+            "patch result must preserve the complete source file set",
+        ));
+    }
+
+    let mut expected_changed = BTreeSet::new();
+    for (path, original) in source_files {
+        validate_relative_path(path)?;
+        if original != &result.files()[path] {
+            expected_changed.insert(path.as_str());
+        }
+    }
+    let reported_changed: BTreeSet<&str> =
+        result.changed_paths().iter().map(String::as_str).collect();
+    if expected_changed != reported_changed {
+        return Err(WorkspaceError::new(
+            WorkspaceErrorKind::InvalidPatchSnapshot,
+            "changed paths do not exactly match the snapshot content differences",
+        ));
+    }
+    Ok(())
+}
+
+/// Validates an M024 in-memory patch result before a workspace adapter uses it.
+///
+/// This is validation only: it does not write, stage, or materialize files.
+/// Filesystem mutation remains a separate capability that must be explicitly
+/// approved and implemented by the caller.
+pub fn validate_patch_application_result(
+    result: &PatchApplicationResult,
+) -> Result<(), WorkspaceError> {
+    if !result.verify_integrity()
+        || result.files().is_empty()
+        || result.files().len() > MAX_WORKSPACE_SNAPSHOT_FILES
+        || result.changed_paths().is_empty()
+        || result.changed_paths().len() > MAX_PATCH_FILES
+        || result.patch_digest().len() != 64
+        || !result
+            .patch_digest()
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit())
+    {
+        return Err(WorkspaceError::new(
+            WorkspaceErrorKind::InvalidPatchSnapshot,
+            "patch result metadata or collection bounds are invalid",
+        ));
+    }
+
+    let mut total_bytes = 0usize;
+    for (path, contents) in result.files() {
+        validate_relative_path(path)?;
+        if contents.len() > MAX_WORKSPACE_FILE_BYTES {
+            return Err(WorkspaceError::new(
+                WorkspaceErrorKind::FileTooLarge,
+                "patch snapshot contains a file above the workspace file limit",
+            ));
+        }
+        total_bytes = total_bytes.checked_add(contents.len()).ok_or_else(|| {
+            WorkspaceError::new(
+                WorkspaceErrorKind::InvalidPatchSnapshot,
+                "patch snapshot byte count overflowed",
+            )
+        })?;
+        if total_bytes > MAX_WORKSPACE_SNAPSHOT_BYTES {
+            return Err(WorkspaceError::new(
+                WorkspaceErrorKind::InvalidPatchSnapshot,
+                "patch snapshot exceeds the aggregate workspace limit",
+            ));
+        }
+    }
+
+    let mut changed = BTreeSet::new();
+    for path in result.changed_paths() {
+        validate_relative_path(path)?;
+        if !result.files().contains_key(path) || !changed.insert(path) {
+            return Err(WorkspaceError::new(
+                WorkspaceErrorKind::InvalidPatchSnapshot,
+                "changed paths must be unique and present in the resulting snapshot",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Validates a strictly relative, UTF-8 repository path without normalization.
+pub fn validate_relative_path(path: &str) -> Result<(), WorkspaceError> {
+    if path.is_empty()
+        || path.len() > MAX_WORKSPACE_PATH_BYTES
+        || path.starts_with('/')
+        || path.contains('\\')
+        || path.chars().any(char::is_control)
+        || path
+            .split('/')
+            .next()
+            .is_some_and(|component| component.contains(':'))
+        || path
+            .split('/')
+            .any(|component| component.is_empty() || component == "." || component == "..")
+    {
+        return Err(WorkspaceError::new(
+            WorkspaceErrorKind::InvalidPath,
+            "path must contain only non-empty normal relative components",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use super::*;
+    use rustix::fd::OwnedFd;
+    use rustix::fs::{FileType, Mode, OFlags, ResolveFlags, fstat, open, openat2};
+    use std::fs::File;
+    use std::io::Read;
+    use std::path::{Path, PathBuf};
+
+    fn root_resolve() -> ResolveFlags {
+        ResolveFlags::BENEATH | ResolveFlags::NO_MAGICLINKS | ResolveFlags::NO_SYMLINKS
+    }
+
+    fn workspace_resolve() -> ResolveFlags {
+        root_resolve() | ResolveFlags::NO_XDEV
+    }
+
+    /// Retains an open directory handle; all workspace reads are relative to it.
+    #[derive(Debug)]
+    pub struct WorkspaceRoot {
+        root: OwnedFd,
+        binding: WorkspaceBinding,
+        display_path: PathBuf,
+    }
+
+    impl WorkspaceRoot {
+        /// Opens an absolute workspace root without traversing symlinks.
+        ///
+        /// The kernel must support openat2; there is intentionally no
+        /// check-then-open fallback when the required resolution flags fail.
+        pub fn open(
+            path: impl AsRef<Path>,
+            binding: WorkspaceBinding,
+        ) -> Result<Self, WorkspaceError> {
+            binding.validate()?;
+            let path = path.as_ref();
+            let raw = path.to_str().ok_or_else(|| {
+                WorkspaceError::new(
+                    WorkspaceErrorKind::InvalidRoot,
+                    "workspace root path must be UTF-8",
+                )
+            })?;
+            let relative = raw.strip_prefix('/').ok_or_else(|| {
+                WorkspaceError::new(
+                    WorkspaceErrorKind::InvalidRoot,
+                    "workspace root must be absolute",
+                )
+            })?;
+            validate_relative_path(relative)?;
+
+            let filesystem_root = open(
+                "/",
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+                Mode::empty(),
+            )
+            .map_err(|error| WorkspaceError::new(WorkspaceErrorKind::Io, error.to_string()))?;
+            let root = openat2(
+                &filesystem_root,
+                relative,
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+                Mode::empty(),
+                root_resolve(),
+            )
+            .map_err(|error| {
+                WorkspaceError::new(
+                    WorkspaceErrorKind::Io,
+                    format!(
+                        "workspace root could not be opened with no-symlink resolution: {error}"
+                    ),
+                )
+            })?;
+            let metadata = fstat(&root)
+                .map_err(|error| WorkspaceError::new(WorkspaceErrorKind::Io, error.to_string()))?;
+            if FileType::from_raw_mode(metadata.st_mode) != FileType::Directory {
+                return Err(WorkspaceError::new(
+                    WorkspaceErrorKind::InvalidRoot,
+                    "workspace root is not a directory",
+                ));
+            }
+            if metadata.st_mode & 0o077 != 0 {
+                return Err(WorkspaceError::new(
+                    WorkspaceErrorKind::InvalidRoot,
+                    "workspace root must not be accessible to group or other users",
+                ));
+            }
+
+            Ok(Self {
+                root,
+                binding,
+                display_path: path.to_path_buf(),
+            })
+        }
+
+        pub fn binding(&self) -> &WorkspaceBinding {
+            &self.binding
+        }
+
+        /// A display-only path. Operations never resolve paths through it.
+        pub fn display_path(&self) -> &Path {
+            &self.display_path
+        }
+
+        /// Reads one bounded regular file beneath the retained root capability.
+        /// Symlinks, hard-linked files, and special files are rejected.
+        pub fn read_file(&self, path: &str, max_bytes: usize) -> Result<Vec<u8>, WorkspaceError> {
+            validate_relative_path(path)?;
+            if max_bytes == 0 || max_bytes > MAX_WORKSPACE_FILE_BYTES {
+                return Err(WorkspaceError::new(
+                    WorkspaceErrorKind::FileTooLarge,
+                    "requested read limit is outside the supported range",
+                ));
+            }
+
+            let file = openat2(
+                &self.root,
+                path,
+                OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
+                Mode::empty(),
+                workspace_resolve(),
+            )
+            .map_err(|error| {
+                WorkspaceError::new(
+                    WorkspaceErrorKind::Io,
+                    format!("workspace file could not be opened safely: {error}"),
+                )
+            })?;
+            let metadata = fstat(&file)
+                .map_err(|error| WorkspaceError::new(WorkspaceErrorKind::Io, error.to_string()))?;
+            if FileType::from_raw_mode(metadata.st_mode) != FileType::RegularFile {
+                return Err(WorkspaceError::new(
+                    WorkspaceErrorKind::NotRegularFile,
+                    "workspace target is not a regular file",
+                ));
+            }
+            if metadata.st_nlink != 1 {
+                return Err(WorkspaceError::new(
+                    WorkspaceErrorKind::HardLinkedFile,
+                    "workspace target has unexpected hard links",
+                ));
+            }
+            if metadata.st_size < 0 || metadata.st_size as u64 > max_bytes as u64 {
+                return Err(WorkspaceError::new(
+                    WorkspaceErrorKind::FileTooLarge,
+                    "workspace file exceeds the configured read limit",
+                ));
+            }
+
+            let mut file = File::from(file);
+            let mut contents = Vec::with_capacity(metadata.st_size as usize);
+            file.by_ref()
+                .take(max_bytes as u64 + 1)
+                .read_to_end(&mut contents)
+                .map_err(|error| WorkspaceError::new(WorkspaceErrorKind::Io, error.to_string()))?;
+            if contents.len() > max_bytes {
+                return Err(WorkspaceError::new(
+                    WorkspaceErrorKind::FileTooLarge,
+                    "workspace file grew beyond the configured read limit",
+                ));
+            }
+            Ok(contents)
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub use linux::WorkspaceRoot;
+
+#[cfg(not(target_os = "linux"))]
+#[derive(Debug)]
+pub struct WorkspaceRoot;
+
+#[cfg(not(target_os = "linux"))]
+impl WorkspaceRoot {
+    pub fn open(
+        _path: impl AsRef<std::path::Path>,
+        _binding: WorkspaceBinding,
+    ) -> Result<Self, WorkspaceError> {
+        Err(WorkspaceError::new(
+            WorkspaceErrorKind::UnsupportedPlatform,
+            "capability-safe workspaces currently require Linux openat2 support",
+        ))
+    }
+
+    pub fn read_file(&self, _path: &str, _max_bytes: usize) -> Result<Vec<u8>, WorkspaceError> {
+        Err(WorkspaceError::new(
+            WorkspaceErrorKind::UnsupportedPlatform,
+            "capability-safe workspaces currently require Linux openat2 support",
+        ))
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::os::unix::fs::symlink;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new() -> Self {
+            let id = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
+            let path =
+                std::env::temp_dir().join(format!("danai-workspace-{}-{id}", std::process::id()));
+            fs::create_dir(&path).expect("create temp directory");
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o700))
+                .expect("restrict temp directory permissions");
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn binding() -> WorkspaceBinding {
+        WorkspaceBinding {
+            task_id: "task-1".to_owned(),
+            base_revision: "base-1".to_owned(),
+            workspace_id: "workspace-1".to_owned(),
+        }
+    }
+
+    #[test]
+    fn validates_relative_paths_without_normalizing_them() {
+        for path in [
+            "",
+            "/etc/passwd",
+            "../secret",
+            "src/../secret",
+            "./src/lib.rs",
+            "src//lib.rs",
+            "src/",
+            r"C:\Windows\system.ini",
+            "C:/Windows/system.ini",
+            "src/\0lib.rs",
+            "src/line\nfeed.rs",
+            &"a".repeat(MAX_WORKSPACE_PATH_BYTES + 1),
+        ] {
+            assert_eq!(
+                validate_relative_path(path).expect_err("unsafe path").kind,
+                WorkspaceErrorKind::InvalidPath
+            );
+        }
+        assert!(validate_relative_path("crates/danai-core/src/lib.rs").is_ok());
+    }
+
+    #[test]
+    fn rejects_invalid_workspace_bindings_and_root_paths() {
+        let temp = TempDir::new();
+        let mut invalid = binding();
+        invalid.task_id = "  ".to_owned();
+        assert_eq!(
+            WorkspaceRoot::open(&temp.0, invalid)
+                .expect_err("empty task id")
+                .kind,
+            WorkspaceErrorKind::InvalidBinding
+        );
+
+        let relative = PathBuf::from("relative/workspace");
+        assert_eq!(
+            WorkspaceRoot::open(relative, binding())
+                .expect_err("relative root")
+                .kind,
+            WorkspaceErrorKind::InvalidRoot
+        );
+    }
+
+    #[test]
+    fn rejects_directory_targets_as_non_regular_files() {
+        let temp = TempDir::new();
+        fs::create_dir(temp.0.join("directory")).expect("create directory");
+        let root = WorkspaceRoot::open(&temp.0, binding()).expect("open root");
+        assert_eq!(
+            root.read_file("directory", 128)
+                .expect_err("directory target")
+                .kind,
+            WorkspaceErrorKind::NotRegularFile
+        );
+    }
+
+    #[test]
+    fn rejects_group_or_world_accessible_workspace_roots() {
+        let temp = TempDir::new();
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&temp.0, fs::Permissions::from_mode(0o755))
+            .expect("make directory shared");
+        assert_eq!(
+            WorkspaceRoot::open(&temp.0, binding())
+                .expect_err("shared root")
+                .kind,
+            WorkspaceErrorKind::InvalidRoot
+        );
+    }
+
+    #[test]
+    fn reads_regular_file_beneath_retained_root() {
+        let temp = TempDir::new();
+        fs::create_dir(temp.0.join("src")).expect("create src");
+        fs::write(temp.0.join("src/lib.rs"), b"pub fn safe() {}").expect("write source");
+        let root = WorkspaceRoot::open(&temp.0, binding()).expect("open root");
+        assert_eq!(
+            root.read_file("src/lib.rs", 128).expect("read source"),
+            b"pub fn safe() {}"
+        );
+        assert_eq!(root.binding(), &binding());
+    }
+
+    #[test]
+    fn retained_root_handle_is_not_redirected_by_path_replacement() {
+        let temp = TempDir::new();
+        let active = temp.0.join("active");
+        fs::create_dir(&active).expect("create active workspace");
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&active, fs::Permissions::from_mode(0o700))
+            .expect("restrict active workspace");
+        fs::write(active.join("original.txt"), b"original").expect("write original");
+
+        let root = WorkspaceRoot::open(&active, binding()).expect("open workspace capability");
+        let detached = temp.0.join("detached");
+        fs::rename(&active, &detached).expect("move opened workspace");
+        fs::create_dir(&active).expect("replace original path");
+        fs::set_permissions(&active, fs::Permissions::from_mode(0o700))
+            .expect("restrict replacement workspace");
+        fs::write(active.join("original.txt"), b"replacement").expect("write replacement");
+
+        assert_eq!(
+            root.read_file("original.txt", 128)
+                .expect("read retained workspace"),
+            b"original"
+        );
+    }
+
+    #[test]
+    fn rejects_symlinked_root_and_file_components() {
+        let temp = TempDir::new();
+        let real = temp.0.join("real");
+        fs::create_dir(&real).expect("create real");
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o700))
+            .expect("restrict real directory permissions");
+        fs::write(real.join("secret.txt"), b"secret").expect("write secret");
+        let link = temp.0.join("link");
+        symlink(&real, &link).expect("create root symlink");
+
+        assert_eq!(
+            WorkspaceRoot::open(&link, binding())
+                .expect_err("root symlink")
+                .kind,
+            WorkspaceErrorKind::Io
+        );
+
+        let root = WorkspaceRoot::open(&real, binding()).expect("open real root");
+        symlink(real.join("secret.txt"), real.join("linked.txt")).expect("create file symlink");
+        assert_eq!(
+            root.read_file("linked.txt", 128)
+                .expect_err("file symlink")
+                .kind,
+            WorkspaceErrorKind::Io
+        );
+    }
+
+    #[test]
+    fn rejects_symlinked_parent_and_hard_link_targets() {
+        let temp = TempDir::new();
+        let real = temp.0.join("real");
+        fs::create_dir(&real).expect("create real");
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o700))
+            .expect("restrict real directory permissions");
+        fs::create_dir(real.join("inside")).expect("create inside");
+        fs::write(real.join("inside/data.txt"), b"data").expect("write data");
+        symlink(real.join("inside"), real.join("linked-dir")).expect("create directory symlink");
+        fs::hard_link(real.join("inside/data.txt"), real.join("hard-linked.txt"))
+            .expect("create hard link");
+        let root = WorkspaceRoot::open(&real, binding()).expect("open root");
+
+        assert_eq!(
+            root.read_file("linked-dir/data.txt", 128)
+                .expect_err("parent symlink")
+                .kind,
+            WorkspaceErrorKind::Io
+        );
+        assert_eq!(
+            root.read_file("hard-linked.txt", 128)
+                .expect_err("hard link")
+                .kind,
+            WorkspaceErrorKind::HardLinkedFile
+        );
+    }
+
+    #[test]
+    fn enforces_read_limits() {
+        let temp = TempDir::new();
+        fs::write(temp.0.join("large.txt"), b"12345").expect("write file");
+        let root = WorkspaceRoot::open(&temp.0, binding()).expect("open root");
+        assert_eq!(
+            root.read_file("large.txt", 4).expect_err("size limit").kind,
+            WorkspaceErrorKind::FileTooLarge
+        );
+        assert_eq!(
+            root.read_file("large.txt", MAX_WORKSPACE_FILE_BYTES + 1)
+                .expect_err("invalid limit")
+                .kind,
+            WorkspaceErrorKind::FileTooLarge
+        );
+    }
+}
