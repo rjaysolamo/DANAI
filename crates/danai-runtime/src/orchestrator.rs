@@ -188,9 +188,6 @@ impl TaskScheduler {
             correlation_id.clone(),
         )?;
         let id = summary.id;
-        if spec.dependencies.contains(&id) {
-            return Err(SchedulerError::DependencyCycle);
-        }
         state.tasks.insert(
             id,
             TaskRecord {
@@ -221,6 +218,25 @@ impl TaskScheduler {
         let available = self.limits.max_concurrent_tasks.saturating_sub(state.active_count);
         if available == 0 {
             return Ok(Vec::new());
+        }
+        let blocked: Vec<TaskId> = state.tasks.iter()
+            .filter(|(_, task)| {
+                !task.active
+                    && task.terminal.is_none()
+                    && task.dependencies.iter().any(|dependency| {
+                        state.tasks.get(dependency)
+                            .and_then(|parent| parent.terminal)
+                            .is_some_and(|status| status != TaskStatus::Succeeded)
+                    })
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        for id in blocked {
+            self.store.transition(id, TaskEvent::Cancel, actor, correlation_id.clone())?;
+            if let Some(task) = state.tasks.get_mut(&id) {
+                task.terminal = Some(TaskStatus::Cancelled);
+                task.cancellation.store(true, Ordering::Release);
+            }
         }
         let succeeded: HashSet<TaskId> = state.tasks.iter()
             .filter(|(_, task)| task.terminal == Some(TaskStatus::Succeeded))
