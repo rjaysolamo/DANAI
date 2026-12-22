@@ -104,9 +104,13 @@ mod linux {
     use std::io::Read;
     use std::path::{Path, PathBuf};
 
-    const ROOT_RESOLVE: ResolveFlags =
-        ResolveFlags::BENEATH | ResolveFlags::NO_MAGICLINKS | ResolveFlags::NO_SYMLINKS;
-    const WORKSPACE_RESOLVE: ResolveFlags = ROOT_RESOLVE | ResolveFlags::NO_XDEV;
+    fn root_resolve() -> ResolveFlags {
+        ResolveFlags::BENEATH | ResolveFlags::NO_MAGICLINKS | ResolveFlags::NO_SYMLINKS
+    }
+
+    fn workspace_resolve() -> ResolveFlags {
+        root_resolve() | ResolveFlags::NO_XDEV
+    }
 
     /// Retains an open directory handle; all workspace reads are relative to it.
     #[derive(Debug)]
@@ -152,7 +156,7 @@ mod linux {
                 relative,
                 OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
                 Mode::empty(),
-                ROOT_RESOLVE,
+                root_resolve(),
             )
             .map_err(|error| {
                 WorkspaceError::new(
@@ -209,7 +213,7 @@ mod linux {
                 path,
                 OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
                 Mode::empty(),
-                WORKSPACE_RESOLVE,
+                workspace_resolve(),
             )
             .map_err(|error| {
                 WorkspaceError::new(
