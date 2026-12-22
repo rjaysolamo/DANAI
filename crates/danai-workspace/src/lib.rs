@@ -332,7 +332,18 @@ mod tests {
 
     #[test]
     fn validates_relative_paths_without_normalizing_them() {
-        for path in ["", "/etc/passwd", "../secret", "src/../secret", "./src/lib.rs", "src//lib.rs", "src/"] {
+        for path in [
+            "",
+            "/etc/passwd",
+            "../secret",
+            "src/../secret",
+            "./src/lib.rs",
+            "src//lib.rs",
+            "src/",
+            "src/\\0lib.rs",
+            "src/line\\nfeed.rs",
+            &"a".repeat(MAX_WORKSPACE_PATH_BYTES + 1),
+        ] {
             assert_eq!(
                 validate_relative_path(path).expect_err("unsafe path").kind,
                 WorkspaceErrorKind::InvalidPath
