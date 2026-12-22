@@ -429,6 +429,19 @@ mod tests {
     }
 
     #[test]
+    fn cancels_dependents_when_a_dependency_fails() {
+        let (scheduler, path) = scheduler(1);
+        let parent = scheduler.submit(spec("parent", Vec::new(), 0, 1, 0), "test", None).expect("parent");
+        let child = scheduler.submit(spec("child", vec![parent], 0, 1, 0), "test", None).expect("child");
+        let lease = scheduler.claim_ready(1, "test", None).expect("claim parent").remove(0);
+        scheduler.complete(lease, false, 1, "test", None).expect("fail parent");
+        assert!(scheduler.claim_ready(1, "test", None).expect("blocked child").is_empty());
+        assert_eq!(scheduler.get(child).expect("child summary").status, TaskStatus::Cancelled);
+        drop(scheduler);
+        fs::remove_file(path).expect("cleanup");
+    }
+
+    #[test]
     fn retries_with_bounded_backoff_then_marks_failed() {
         let (scheduler, path) = scheduler(1);
         let id = scheduler.submit(spec("retry", Vec::new(), 0, 2, 10), "test", None).expect("submit");
