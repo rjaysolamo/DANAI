@@ -102,6 +102,7 @@ pub struct OrchestrationCheckpoint {
     pub run_deadline_unix_ms: u64,
     pub paused: bool,
     pub cancelled: bool,
+    pub timed_out: bool,
     pub steps: BTreeMap<String, StepState>,
 }
 
@@ -172,6 +173,7 @@ impl PlanOrchestrator {
                 run_deadline_unix_ms,
                 paused: false,
                 cancelled: false,
+                timed_out: false,
                 steps,
             },
         })
@@ -222,6 +224,9 @@ impl PlanOrchestrator {
     pub fn status(&self) -> RunStatus {
         if self.checkpoint.cancelled {
             return RunStatus::Cancelled;
+        }
+        if self.checkpoint.timed_out {
+            return RunStatus::TimedOut;
         }
         if self.checkpoint.paused {
             return RunStatus::Paused;
@@ -368,6 +373,7 @@ impl PlanOrchestrator {
             return Ok(());
         }
         if now_unix_ms >= self.checkpoint.run_deadline_unix_ms {
+            self.checkpoint.timed_out = true;
             for state in self.checkpoint.steps.values_mut() {
                 let running_attempt = match state {
                     StepState::Running { attempt, .. } => Some(*attempt),
