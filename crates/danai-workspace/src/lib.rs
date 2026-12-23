@@ -1042,4 +1042,4 @@ mod tests {
 }
 
 mod git_worktree;
-pub use git_worktree::{GitWorktree, GitWorktreeError};
+pub use git_worktree::{GitWorktree, GitWorktreeError, GitWorktreeState};
