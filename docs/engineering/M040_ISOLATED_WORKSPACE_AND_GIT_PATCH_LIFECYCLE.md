@@ -25,13 +25,14 @@ This change hardens the existing task-scoped worktree boundary without adding an
 - Modified and untracked files are counted and preserved.
 - A worktree whose HEAD no longer matches its recorded base revision is rejected.
 - Audited worktree creation must append a durable `WorkspaceCreated` record before returning; audit failure triggers non-forcing cleanup.
+- Audited worktree removal requires a durable start record, never uses force, and records success or failure; dirty worktrees remain intact.
 - Audited patch application must append a start record before mutation and a success/failure outcome afterward. If the final record fails, the workspace is invalidated.
 - Audit records contain bounded task IDs and byte/duration metadata, not source contents, patch text, or local absolute paths.
 - Existing source-checkout preservation and non-forcing removal tests remain in place.
 
 ## Remaining M040 work
 
-This slice does not claim the entire milestone complete. Remaining work includes deterministic interruption and concurrent-modification tests around transaction rollback, a separately authorized commit capability with recorded commit/tree identity, and audit coverage for additional lifecycle transitions such as removal and commit proposals. Remote Git operations must remain independently gated.
+This slice does not claim the entire milestone complete. Remaining work includes deterministic interruption and concurrent-modification tests around transaction rollback, a separately authorized commit capability with recorded commit/tree identity, and audit coverage for commit proposals. Remote Git operations must remain independently gated.
 
 ## Validation
 
