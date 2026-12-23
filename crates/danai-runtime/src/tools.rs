@@ -913,6 +913,108 @@ mod tests {
     }
 
     #[test]
+    fn high_risk_tool_requires_exact_one_shot_approval() {
+        let registry = CapabilityRegistry::new();
+        let high_risk = descriptor("high-risk")
+            .with_security_classification(ToolSideEffect::ReadOnly, ToolRiskClass::High);
+        registry.register(high_risk.clone(), EchoTool).expect("register");
+        let (audit, path) = audit();
+        let issuer = ToolApprovalIssuer::new();
+        let input = r#"{"value":"approved"}"#;
+        let step = step(RiskLevel::Low);
+        let mut policy = PolicySession::new(Policy::default()).expect("policy");
+
+        let mut missing = invocation("high-risk", input);
+        missing.approval = None;
+        let result = ToolGateway::new(&registry, &mut policy, &audit).invoke(&step, missing);
+        assert!(matches!(result, Err(ToolGatewayError::ApprovalRequired)));
+
+        let approval = issuer
+            .issue_after_explicit_approval(
+                &step,
+                &high_risk,
+                Some("src/lib.rs"),
+                input.as_bytes(),
+                Duration::from_secs(30),
+            )
+            .expect("issue approval");
+        let mut approved = invocation("high-risk", input);
+        approved.approval = Some(approval);
+        let output = ToolGateway::new(&registry, &mut policy, &audit)
+            .invoke(&step, approved)
+            .expect("approved invocation");
+        assert_eq!(output.bytes, br#"{"value":"approved"}"#);
+        drop(audit);
+        fs::remove_file(path).expect("cleanup");
+    }
+
+    #[test]
+    fn rejects_approval_reused_for_different_arguments_or_target() {
+        let registry = CapabilityRegistry::new();
+        let high_risk = descriptor("high-risk")
+            .with_security_classification(ToolSideEffect::ReadOnly, ToolRiskClass::High);
+        registry.register(high_risk.clone(), EchoTool).expect("register");
+        let (audit, path) = audit();
+        let issuer = ToolApprovalIssuer::new();
+        let step = step(RiskLevel::Low);
+        let input = r#"{"value":"original"}"#;
+        let approval = issuer
+            .issue_after_explicit_approval(
+                &step,
+                &high_risk,
+                Some("src/lib.rs"),
+                input.as_bytes(),
+                Duration::from_secs(30),
+            )
+            .expect("issue approval");
+        let mut changed = invocation("high-risk", r#"{"value":"changed"}"#);
+        changed.approval = Some(approval);
+        let mut policy = PolicySession::new(Policy::default()).expect("policy");
+        let result = ToolGateway::new(&registry, &mut policy, &audit).invoke(&step, changed);
+        assert!(matches!(result, Err(ToolGatewayError::InvalidApproval)));
+        drop(audit);
+        fs::remove_file(path).expect("cleanup");
+    }
+
+    #[test]
+    fn rejects_expired_approval_and_unbounded_lifetime() {
+        let issuer = ToolApprovalIssuer::new();
+        let high_risk = descriptor("high-risk")
+            .with_security_classification(ToolSideEffect::ReadOnly, ToolRiskClass::High);
+        let step = step(RiskLevel::Low);
+        assert!(matches!(
+            issuer.issue_after_explicit_approval(
+                &step,
+                &high_risk,
+                Some("src/lib.rs"),
+                br#"{"value":"x"}"#,
+                MAX_APPROVAL_LIFETIME + Duration::from_secs(1),
+            ),
+            Err(ToolGatewayError::InvalidApproval)
+        ));
+        let mut expired = issuer
+            .issue_after_explicit_approval(
+                &step,
+                &high_risk,
+                Some("src/lib.rs"),
+                br#"{"value":"x"}"#,
+                Duration::from_secs(30),
+            )
+            .expect("issue approval");
+        expired.expires_at_ms = 0;
+        assert!(matches!(
+            validate_approval(
+                &expired,
+                &step,
+                &high_risk,
+                Some("src/lib.rs"),
+                br#"{"value":"x"}"#,
+            ),
+            Err(ToolGatewayError::InvalidApproval)
+        ));
+    }
+
+    #[test]
     fn rejects_invalid_tool_deadline_configuration() {
         let descriptor = descriptor("deadline");
         assert!(matches!(
