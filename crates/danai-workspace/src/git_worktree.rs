@@ -14,6 +14,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use danai_audit::{AuditEvent, AuditEventKind, AuditLog, AuditOutcome};
 use super::{MAX_WORKSPACE_BINDING_BYTES, WorkspaceBinding};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,6 +26,7 @@ pub enum GitWorktreeError {
     AlreadyExists,
     EscapedWorkspace,
     IdentityMismatch,
+    Audit(String),
     Git(String),
     Io(String),
 }
@@ -44,6 +46,7 @@ impl Display for GitWorktreeError {
                 f,
                 "worktree identity or base revision no longer matches its binding"
             ),
+            Self::Audit(message) => write!(f, "workspace audit failed: {message}"),
             Self::Git(message) | Self::Io(message) => f.write_str(message),
         }
     }
@@ -163,6 +166,33 @@ impl GitWorktree {
         })
     }
 
+    /// Creates a task worktree and durably records its creation before returning it.
+    /// If the audit append fails, the new worktree is removed without force.
+    pub fn create_audited(
+        repository: impl AsRef<Path>,
+        managed_parent: impl AsRef<Path>,
+        binding: WorkspaceBinding,
+        audit: &AuditLog,
+    ) -> Result<Self, GitWorktreeError> {
+        let worktree = Self::create(repository, managed_parent, binding)?;
+        let event = AuditEvent {
+            kind: AuditEventKind::WorkspaceCreated,
+            outcome: AuditOutcome::Succeeded,
+            step_id: audit_step_id(&worktree.binding.task_id),
+            resource_path: None,
+            input_bytes: 0,
+            output_bytes: 0,
+            duration_ms: 0,
+        };
+        if let Err(error) = audit.append(event) {
+            let cleanup = worktree.remove().err().map(|cleanup| {
+                format!("; safe worktree cleanup also failed: {cleanup}")
+            }).unwrap_or_default();
+            return Err(GitWorktreeError::Audit(format!("{error}{cleanup}")));
+        }
+        Ok(worktree)
+    }
+
     /// Verifies that the registered path still names this detached worktree
     /// at the approved base revision, then reports bounded Git status metadata.
     /// Dirty entries are reported, never reset or cleaned.
@@ -244,6 +274,21 @@ impl GitWorktree {
         )
         .map_err(GitWorktreeError::Git)?;
         Ok(())
+    }
+}
+
+fn audit_step_id(task_id: &str) -> Option<String> {
+    if task_id.len() <= danai_audit::MAX_AUDIT_STEP_ID_BYTES
+        && task_id
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        && !task_id.starts_with('-')
+        && !task_id.ends_with('-')
+        && !task_id.contains("--")
+    {
+        Some(task_id.to_owned())
+    } else {
+        None
     }
 }
 
