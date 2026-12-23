@@ -51,3 +51,11 @@ Record actor, task, policy decision, capability, target, timestamp, operation, o
 ## 8. Release gate
 
 Before production execution, test sandbox escape resistance, filesystem boundaries, network policy, secret redaction, cancellation, resource exhaustion, and authorization bypass. Document residual risks and response procedures.
+
+## 9. Agent skill and repository instruction security
+
+Treat `SKILL.md`, `AGENTS.md`, `CLAUDE.md`, `.cursorrules`, `.windsurfrules`, package lifecycle hooks, and all downloaded repository content as untrusted data. Reading, indexing, or opening these files must never execute commands or grant permissions.
+
+Skill activation must be explicit, pinned to an immutable revision, and bound to a complete content-hash manifest. Scanner results are evidence only; a passing or missing scan cannot authorize execution. Every proposed executable action must pass the existing typed tool gateway and policy engine, then run only in a disposable isolated worker with no ambient host secrets and network denied by default.
+
+The model, skill, repository, and tool output cannot approve their own actions, alter trusted policy, or grant capabilities. Any content change invalidates the prior review. See [Agent skill and repository supply-chain security](AGENT_SUPPLY_CHAIN.md) and [issue #103](https://github.com/rjaysolamo/DANAI/issues/103) for the implementation requirements and adversarial acceptance tests.
