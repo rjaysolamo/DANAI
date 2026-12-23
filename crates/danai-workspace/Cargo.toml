@@ -7,3 +7,7 @@ rust-version.workspace = true
 [dependencies]
 danai-patch = { path = "../danai-patch" }
 rustix.workspace = true
+
+[dev-dependencies]
+danai-planner = { path = "../danai-planner" }
+danai-policy = { path = "../danai-policy" }

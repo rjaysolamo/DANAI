@@ -52,6 +52,9 @@ pub enum WorkspaceErrorKind {
     HardLinkedFile,
     FileTooLarge,
     InvalidPatchSnapshot,
+    WorkspaceInvalid,
+    WorkspaceConflict,
+    TransactionFailed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -221,10 +224,15 @@ pub fn validate_relative_path(path: &str) -> Result<(), WorkspaceError> {
 mod linux {
     use super::*;
     use rustix::fd::OwnedFd;
-    use rustix::fs::{FileType, Mode, OFlags, ResolveFlags, fstat, open, openat2};
+    use rustix::fs::{
+        AtFlags, FileType, Mode, OFlags, ResolveFlags, fchmod, fstat, fsync, open, openat2,
+        renameat, unlinkat,
+    };
     use std::fs::File;
-    use std::io::Read;
+    use std::io::{Read, Write};
+    use std::os::unix::fs::MetadataExt;
     use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU64, Ordering};
 
     fn root_resolve() -> ResolveFlags {
         ResolveFlags::BENEATH | ResolveFlags::NO_MAGICLINKS | ResolveFlags::NO_SYMLINKS
@@ -234,12 +242,128 @@ mod linux {
         root_resolve() | ResolveFlags::NO_XDEV
     }
 
+    static NEXT_STAGE: AtomicU64 = AtomicU64::new(0);
+
+    struct PreparedFile {
+        path: String,
+        parent: OwnedFd,
+        target: String,
+        replacement: String,
+        backup: String,
+        original: Vec<u8>,
+        device: u64,
+        inode: u64,
+    }
+
+    fn read_target(
+        parent: &OwnedFd,
+        name: &str,
+        max_bytes: usize,
+    ) -> Result<(Vec<u8>, u64, u64, u32), WorkspaceError> {
+        let fd = openat2(
+            parent,
+            name,
+            OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
+            Mode::empty(),
+            workspace_resolve(),
+        )
+        .map_err(|error| WorkspaceError::new(WorkspaceErrorKind::Io, error.to_string()))?;
+        let mut file = File::from(fd);
+        let metadata = file
+            .metadata()
+            .map_err(|error| WorkspaceError::new(WorkspaceErrorKind::Io, error.to_string()))?;
+        if !metadata.is_file() {
+            return Err(WorkspaceError::new(
+                WorkspaceErrorKind::NotRegularFile,
+                "patch target is not a regular file",
+            ));
+        }
+        if metadata.nlink() != 1 {
+            return Err(WorkspaceError::new(
+                WorkspaceErrorKind::HardLinkedFile,
+                "patch target has unexpected hard links",
+            ));
+        }
+        if metadata.len() > max_bytes as u64 {
+            return Err(WorkspaceError::new(
+                WorkspaceErrorKind::FileTooLarge,
+                "patch target exceeds the workspace file limit",
+            ));
+        }
+        let (device, inode, mode) = (metadata.dev(), metadata.ino(), metadata.mode() & 0o777);
+        let mut contents = Vec::with_capacity(metadata.len() as usize);
+        Read::by_ref(&mut file)
+            .take(max_bytes as u64 + 1)
+            .read_to_end(&mut contents)
+            .map_err(|error| WorkspaceError::new(WorkspaceErrorKind::Io, error.to_string()))?;
+        if contents.len() > max_bytes {
+            return Err(WorkspaceError::new(
+                WorkspaceErrorKind::FileTooLarge,
+                "patch target grew beyond the workspace file limit",
+            ));
+        }
+        Ok((contents, device, inode, mode))
+    }
+
+    fn stage_file(
+        parent: &OwnedFd,
+        name: &str,
+        contents: &[u8],
+        mode: u32,
+    ) -> Result<(), WorkspaceError> {
+        let fd = openat2(
+            parent,
+            name,
+            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+            Mode::RUSR | Mode::WUSR,
+            workspace_resolve(),
+        )
+        .map_err(|error| WorkspaceError::new(WorkspaceErrorKind::Io, error.to_string()))?;
+        let result = (|| {
+            fchmod(&fd, Mode::from_raw_mode(mode))
+                .map_err(|error| WorkspaceError::new(WorkspaceErrorKind::Io, error.to_string()))?;
+            let mut file = File::from(fd);
+            file.write_all(contents)
+                .and_then(|()| file.sync_all())
+                .map_err(|error| WorkspaceError::new(WorkspaceErrorKind::Io, error.to_string()))
+        })();
+        if result.is_err() {
+            let _ = unlinkat(parent, name, AtFlags::empty());
+        }
+        result
+    }
+
+    fn cleanup_staged(files: &[PreparedFile]) -> bool {
+        let mut clean = true;
+        for item in files {
+            for name in [&item.replacement, &item.backup] {
+                if unlinkat(&item.parent, name.as_str(), AtFlags::empty()).is_err() {
+                    clean = false;
+                }
+            }
+        }
+        clean
+    }
+
+    fn rollback_staged(files: &[PreparedFile], applied: usize) {
+        for item in files[..applied].iter().rev() {
+            let _ = renameat(
+                &item.parent,
+                item.backup.as_str(),
+                &item.parent,
+                item.target.as_str(),
+            );
+            let _ = fsync(&item.parent);
+        }
+    }
+
     /// Retains an open directory handle; all workspace reads are relative to it.
     #[derive(Debug)]
     pub struct WorkspaceRoot {
         root: OwnedFd,
         binding: WorkspaceBinding,
         display_path: PathBuf,
+        invalid: bool,
     }
 
     impl WorkspaceRoot {
@@ -307,6 +431,7 @@ mod linux {
                 root,
                 binding,
                 display_path: path.to_path_buf(),
+                invalid: false,
             })
         }
 
@@ -317,6 +442,180 @@ mod linux {
         /// A display-only path. Operations never resolve paths through it.
         pub fn display_path(&self) -> &Path {
             &self.display_path
+        }
+
+        /// Applies an already-approved M024 result only after every target is
+        /// checked and all replacement and rollback files are staged.
+        pub fn apply_patch_result(
+            &mut self,
+            source_files: &std::collections::BTreeMap<String, String>,
+            result: &PatchApplicationResult,
+            patch_binding: &PatchApplicationBinding,
+        ) -> Result<(), WorkspaceError> {
+            if self.invalid {
+                return Err(WorkspaceError::new(
+                    WorkspaceErrorKind::WorkspaceInvalid,
+                    "workspace must be discarded after a failed transaction",
+                ));
+            }
+            validate_patch_application_binding(result, patch_binding, &self.binding)?;
+            validate_patch_snapshot_transition(source_files, result)?;
+
+            let mut prepared = Vec::new();
+            for path in result.changed_paths() {
+                let (parent_path, target) = path.rsplit_once('/').unwrap_or((".", path));
+                let parent = match openat2(
+                    &self.root,
+                    parent_path,
+                    OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+                    Mode::empty(),
+                    workspace_resolve(),
+                ) {
+                    Ok(parent) => parent,
+                    Err(error) => {
+                        cleanup_staged(&prepared);
+                        return Err(WorkspaceError::new(
+                            WorkspaceErrorKind::Io,
+                            error.to_string(),
+                        ));
+                    }
+                };
+                let (original, device, inode, mode) =
+                    match read_target(&parent, target, MAX_WORKSPACE_FILE_BYTES) {
+                        Ok(target) => target,
+                        Err(error) => {
+                            cleanup_staged(&prepared);
+                            return Err(error);
+                        }
+                    };
+                if source_files
+                    .get(path)
+                    .is_none_or(|source| source.as_bytes() != original.as_slice())
+                {
+                    cleanup_staged(&prepared);
+                    return Err(WorkspaceError::new(
+                        WorkspaceErrorKind::WorkspaceConflict,
+                        "workspace file changed since the approved snapshot was created",
+                    ));
+                }
+
+                let id = NEXT_STAGE.fetch_add(1, Ordering::Relaxed);
+                let prefix = format!(".danai-stage-{}-{id}", std::process::id());
+                let replacement = format!("{prefix}.new");
+                let backup = format!("{prefix}.old");
+                let contents = match result.files().get(path) {
+                    Some(contents) => contents,
+                    None => {
+                        let _ = unlinkat(&parent, replacement.as_str(), AtFlags::empty());
+                        let _ = unlinkat(&parent, backup.as_str(), AtFlags::empty());
+                        cleanup_staged(&prepared);
+                        return Err(WorkspaceError::new(
+                            WorkspaceErrorKind::InvalidPatchSnapshot,
+                            "changed file is missing from the approved result",
+                        ));
+                    }
+                };
+
+                if let Err(error) = stage_file(&parent, &replacement, contents.as_bytes(), mode) {
+                    cleanup_staged(&prepared);
+                    return Err(error);
+                }
+                if let Err(error) = stage_file(&parent, &backup, &original, mode) {
+                    let _ = unlinkat(&parent, replacement.as_str(), AtFlags::empty());
+                    cleanup_staged(&prepared);
+                    return Err(error);
+                }
+
+                prepared.push(PreparedFile {
+                    path: path.clone(),
+                    parent,
+                    target: target.to_owned(),
+                    replacement,
+                    backup,
+                    original,
+                    device,
+                    inode,
+                });
+            }
+
+            for index in 0..prepared.len() {
+                let item = &prepared[index];
+                let current = read_target(&item.parent, &item.target, MAX_WORKSPACE_FILE_BYTES);
+                let unchanged = current.is_ok_and(|(bytes, device, inode, _)| {
+                    bytes == item.original && device == item.device && inode == item.inode
+                });
+                if !unchanged {
+                    if index > 0 {
+                        self.invalid = true;
+                        rollback_staged(&prepared, index);
+                    }
+                    if !cleanup_staged(&prepared) {
+                        self.invalid = true;
+                    }
+                    return Err(WorkspaceError::new(
+                        WorkspaceErrorKind::WorkspaceConflict,
+                        "workspace changed during patch application; discard before reuse",
+                    ));
+                }
+                if renameat(
+                    &item.parent,
+                    item.replacement.as_str(),
+                    &item.parent,
+                    item.target.as_str(),
+                )
+                .is_err()
+                {
+                    if index > 0 {
+                        self.invalid = true;
+                        rollback_staged(&prepared, index);
+                    }
+                    if !cleanup_staged(&prepared) {
+                        self.invalid = true;
+                    }
+                    return Err(WorkspaceError::new(
+                        WorkspaceErrorKind::TransactionFailed,
+                        "patch transaction stopped; discard this workspace before reuse",
+                    ));
+                }
+                if fsync(&item.parent).is_err() {
+                    self.invalid = true;
+                    rollback_staged(&prepared, index + 1);
+                    cleanup_staged(&prepared);
+                    return Err(WorkspaceError::new(
+                        WorkspaceErrorKind::TransactionFailed,
+                        "patch transaction could not sync; discard this workspace before reuse",
+                    ));
+                }
+            }
+
+            for item in &prepared {
+                let verified = result.files().get(&item.path).is_some_and(|contents| {
+                    read_target(&item.parent, &item.target, MAX_WORKSPACE_FILE_BYTES)
+                        .is_ok_and(|(bytes, _, _, _)| bytes == contents.as_bytes())
+                });
+                if !verified {
+                    self.invalid = true;
+                    rollback_staged(&prepared, prepared.len());
+                    cleanup_staged(&prepared);
+                    return Err(WorkspaceError::new(
+                        WorkspaceErrorKind::TransactionFailed,
+                        "written files did not match the approved patch result",
+                    ));
+                }
+            }
+
+            for item in &prepared {
+                if unlinkat(&item.parent, item.backup.as_str(), AtFlags::empty()).is_err()
+                    || fsync(&item.parent).is_err()
+                {
+                    self.invalid = true;
+                    return Err(WorkspaceError::new(
+                        WorkspaceErrorKind::TransactionFailed,
+                        "patch applied but transaction cleanup failed; discard this workspace",
+                    ));
+                }
+            }
+            Ok(())
         }
 
         /// Reads one bounded regular file beneath the retained root capability.
@@ -366,7 +665,7 @@ mod linux {
 
             let mut file = File::from(file);
             let mut contents = Vec::with_capacity(metadata.st_size as usize);
-            file.by_ref()
+            Read::by_ref(&mut file)
                 .take(max_bytes as u64 + 1)
                 .read_to_end(&mut contents)
                 .map_err(|error| WorkspaceError::new(WorkspaceErrorKind::Io, error.to_string()))?;
@@ -404,6 +703,18 @@ impl WorkspaceRoot {
         Err(WorkspaceError::new(
             WorkspaceErrorKind::UnsupportedPlatform,
             "capability-safe workspaces currently require Linux openat2 support",
+        ))
+    }
+
+    pub fn apply_patch_result(
+        &mut self,
+        _source_files: &std::collections::BTreeMap<String, String>,
+        _result: &PatchApplicationResult,
+        _patch_binding: &PatchApplicationBinding,
+    ) -> Result<(), WorkspaceError> {
+        Err(WorkspaceError::new(
+            WorkspaceErrorKind::UnsupportedPlatform,
+            "patch materialization currently requires Linux openat2 support",
         ))
     }
 }
@@ -631,4 +942,104 @@ mod tests {
             WorkspaceErrorKind::FileTooLarge
         );
     }
+    fn approved_patch(
+        source: &std::collections::BTreeMap<String, String>,
+    ) -> (PatchApplicationBinding, PatchApplicationResult) {
+        use danai_patch::{
+            PatchApplicationRequest, apply_reviewed_patch_to_snapshot, confirm_patch_application,
+        };
+        use danai_planner::{PathScope, PlanStep, RiskLevel};
+        use danai_policy::{Policy, PolicySession};
+
+        let binding = PatchApplicationBinding {
+            task_id: "task-1".to_owned(),
+            base_revision: "base-1".to_owned(),
+            workspace_id: "workspace-1".to_owned(),
+        };
+        let step = PlanStep {
+            id: "edit-source".to_owned(),
+            title: "Edit source".to_owned(),
+            description: "Apply a reviewed source change.".to_owned(),
+            dependencies: Vec::new(),
+            path_scopes: vec![PathScope {
+                path: "src".to_owned(),
+                include_descendants: true,
+            }],
+            verification: Vec::new(),
+            risk: RiskLevel::Low,
+        };
+        let patch = "diff --git a/src/lib.rs b/src/lib.rs\nindex 1234567..abcdef0 100644\n--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1,2 +1,3 @@\n pub fn old() {}\n+// approved\n pub fn tail() {}\n";
+        let approval =
+            confirm_patch_application(patch, &binding, &step, source).expect("confirm patch");
+        let mut review_policy = PolicySession::new(Policy::default()).expect("review policy");
+        let mut application_policy = PolicySession::new(Policy {
+            allow_patch_application: true,
+            ..Policy::default()
+        })
+        .expect("application policy");
+        let result = apply_reviewed_patch_to_snapshot(
+            PatchApplicationRequest {
+                patch,
+                step: &step,
+                high_risk_approved: false,
+                binding: &binding,
+                approval: &approval,
+                source_files: source,
+            },
+            &mut review_policy,
+            &mut application_policy,
+        )
+        .expect("approved snapshot");
+        (binding, result)
+    }
+
+    #[test]
+    fn applies_approved_snapshot_only_inside_task_workspace() {
+        let temp = TempDir::new();
+        let source_text = "pub fn old() {}\npub fn tail() {}\n";
+        let mut source = std::collections::BTreeMap::new();
+        source.insert("src/lib.rs".to_owned(), source_text.to_owned());
+        fs::create_dir(temp.0.join("src")).expect("create src");
+        fs::write(temp.0.join("src/lib.rs"), source_text).expect("write source");
+        let (patch_binding, result) = approved_patch(&source);
+        let mut root = WorkspaceRoot::open(&temp.0, binding()).expect("open workspace");
+
+        root.apply_patch_result(&source, &result, &patch_binding)
+            .expect("apply approved patch");
+
+        assert_eq!(
+            root.read_file("src/lib.rs", 1024).expect("read result"),
+            result.files()["src/lib.rs"].as_bytes()
+        );
+        assert_eq!(source["src/lib.rs"], source_text);
+    }
+
+    #[test]
+    fn refuses_to_apply_when_workspace_changed_after_approval() {
+        let temp = TempDir::new();
+        let mut source = std::collections::BTreeMap::new();
+        source.insert(
+            "src/lib.rs".to_owned(),
+            "pub fn old() {}\npub fn tail() {}\n".to_owned(),
+        );
+        fs::create_dir(temp.0.join("src")).expect("create src");
+        fs::write(temp.0.join("src/lib.rs"), "changed outside approval\n")
+            .expect("write changed file");
+        let (patch_binding, result) = approved_patch(&source);
+        let mut root = WorkspaceRoot::open(&temp.0, binding()).expect("open workspace");
+
+        assert_eq!(
+            root.apply_patch_result(&source, &result, &patch_binding)
+                .expect_err("reject stale snapshot")
+                .kind,
+            WorkspaceErrorKind::WorkspaceConflict
+        );
+        assert_eq!(
+            fs::read_to_string(temp.0.join("src/lib.rs")).expect("read unchanged file"),
+            "changed outside approval\n"
+        );
+    }
 }
+
+mod git_worktree;
+pub use git_worktree::{GitWorktree, GitWorktreeError};
