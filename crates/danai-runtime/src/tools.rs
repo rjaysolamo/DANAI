@@ -182,14 +182,6 @@ impl ToolDescriptor {
         if self.required_capabilities != [required_capability]
             || self.side_effect != expected_side_effect
             || self.schema_version != TOOL_DESCRIPTOR_SCHEMA_VERSION
-            || self.required_capabilities.is_empty()
-            || self.required_capabilities.len() > 8
-            || self
-                .required_capabilities
-                .iter()
-                .collect::<std::collections::BTreeSet<_>>()
-                .len()
-                != self.required_capabilities.len()
             || self.description.trim().is_empty()
             || self.description.len() > MAX_TOOL_DESCRIPTION_BYTES
             || self.description.chars().any(char::is_control)
