@@ -457,13 +457,21 @@ mod tests {
         assert_eq!(clean.dirty_entries, 0);
         assert_eq!(clean.head_revision, clean.base_revision);
 
-        fs::write(worktree.path().join("source.txt"), "task change\\n").expect("modify task file");
-        fs::write(worktree.path().join("untracked.txt"), "keep me\\n").expect("add untracked file");
+        fs::write(worktree.path().join("source.txt"), "task change\n")
+            .expect("modify task file");
+        fs::write(worktree.path().join("untracked.txt"), "keep me\n")
+            .expect("add untracked file");
         let dirty = worktree.inspect().expect("inspect dirty worktree");
         assert!(!dirty.clean);
         assert_eq!(dirty.dirty_entries, 2);
-        assert_eq!(fs::read_to_string(worktree.path().join("source.txt")).expect("read change"), "task change\\n");
-        assert_eq!(fs::read_to_string(repository.join("source.txt")).expect("read source"), "base\\n");
+        assert_eq!(
+            fs::read_to_string(worktree.path().join("source.txt")).expect("read change"),
+            "task change\n"
+        );
+        assert_eq!(
+            fs::read_to_string(repository.join("source.txt")).expect("read source"),
+            "base\n"
+        );
     }
 
     #[test]
@@ -472,7 +480,8 @@ mod tests {
         let worktree = GitWorktree::create(&repository, &parent, binding).expect("create worktree");
         git(worktree.path(), &["config", "user.email", "danai-test@example.invalid"]);
         git(worktree.path(), &["config", "user.name", "DANAI test"]);
-        fs::write(worktree.path().join("source.txt"), "different base\\n").expect("change file");
+        fs::write(worktree.path().join("source.txt"), "different base\n")
+            .expect("change file");
         git(worktree.path(), &["add", "source.txt"]);
         git(worktree.path(), &["commit", "-qm", "unexpected commit"]);
 
