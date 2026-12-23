@@ -35,6 +35,8 @@ pub enum AuditEventKind {
     PatchApplicationStarted,
     PatchApplicationFailed,
     WorkspaceCreated,
+    WorkspaceRemovalStarted,
+    WorkspaceRemovalFailed,
     WorkspaceRemoved,
     VerificationCompleted,
     RuntimeFailed,
