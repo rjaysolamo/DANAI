@@ -482,6 +482,7 @@ pub struct ToolApproval {
     action: ActionKind,
     target_path: Option<String>,
     input_digest: [u8; 32],
+    context_digest: Option<[u8; 32]>,
     expires_at_ms: u128,
 }
 
@@ -504,6 +505,27 @@ impl ToolApprovalIssuer {
         input: &[u8],
         lifetime: Duration,
     ) -> Result<ToolApproval, ToolGatewayError> {
+        self.issue_after_explicit_approval_with_context(
+            step,
+            descriptor,
+            target_path,
+            input,
+            None,
+            lifetime,
+        )
+    }
+
+    /// Binds approval to additional reviewed context, such as a skill manifest digest.
+    /// Context binding narrows approval scope; it does not grant permission by itself.
+    pub fn issue_after_explicit_approval_with_context(
+        &self,
+        step: &PlanStep,
+        descriptor: &ToolDescriptor,
+        target_path: Option<&str>,
+        input: &[u8],
+        context: Option<&[u8]>,
+        lifetime: Duration,
+    ) -> Result<ToolApproval, ToolGatewayError> {
         if lifetime.is_zero() || lifetime > MAX_APPROVAL_LIFETIME {
             return Err(ToolGatewayError::InvalidApproval);
         }
@@ -520,6 +542,7 @@ impl ToolApprovalIssuer {
             action: descriptor.action,
             target_path: target_path.map(str::to_owned),
             input_digest: Sha256::digest(input).into(),
+            context_digest: context.map(|value| Sha256::digest(value).into()),
             expires_at_ms,
         })
     }
@@ -531,18 +554,21 @@ fn validate_approval(
     descriptor: &ToolDescriptor,
     target_path: Option<&str>,
     input: &[u8],
+    context: Option<&[u8]>,
 ) -> Result<(), ToolGatewayError> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| ToolGatewayError::InvalidApproval)?
         .as_millis();
     let digest: [u8; 32] = Sha256::digest(input).into();
+    let context_digest = context.map(|value| Sha256::digest(value).into());
     if approval.expires_at_ms <= now
         || approval.step_id != step.id
         || approval.tool_id != descriptor.id
         || approval.action != descriptor.action
         || approval.target_path.as_deref() != target_path
         || approval.input_digest != digest
+        || approval.context_digest != context_digest
     {
         return Err(ToolGatewayError::InvalidApproval);
     }
@@ -557,6 +583,8 @@ pub struct ToolInvocation {
     pub input: Vec<u8>,
     pub target_path: Option<String>,
     pub approval: Option<ToolApproval>,
+    /// Optional reviewed context bound to the one-shot approval.
+    pub approval_context: Option<Vec<u8>>,
     pub cancellation: ToolCancellationToken,
 }
 
@@ -701,6 +729,7 @@ impl<'a> ToolGateway<'a> {
                 descriptor,
                 invocation.target_path.as_deref(),
                 &invocation.input,
+                invocation.approval_context.as_deref(),
             ) {
                 self.append_audit(AuditRecord {
                     kind: AuditEventKind::ActionDenied,
@@ -917,6 +946,7 @@ mod tests {
             input: input.as_bytes().to_vec(),
             target_path: Some("src/lib.rs".to_owned()),
             approval: None,
+            approval_context: None,
             cancellation: ToolCancellationToken::default(),
         }
     }
@@ -1037,6 +1067,58 @@ mod tests {
     }
 
     #[test]
+    fn approval_is_bound_to_exact_skill_manifest_context() {
+        let registry = CapabilityRegistry::new();
+        let high_risk = descriptor("high-risk").with_risk_class(ToolRiskClass::High);
+        registry
+            .register(high_risk.clone(), EchoTool)
+            .expect("register");
+        let (audit, path) = audit();
+        let issuer = ToolApprovalIssuer::new();
+        let step = step(RiskLevel::Low);
+        let input = r#"{"value":"run reviewed skill"}"#;
+        let reviewed_manifest = b"manifest-digest-v1";
+
+        let approval = issuer
+            .issue_after_explicit_approval_with_context(
+                &step,
+                &high_risk,
+                Some("src/lib.rs"),
+                input.as_bytes(),
+                Some(reviewed_manifest),
+                Duration::from_secs(30),
+            )
+            .expect("issue context-bound approval");
+        let mut approved = invocation("high-risk", input);
+        approved.approval_context = Some(reviewed_manifest.to_vec());
+        approved.approval = Some(approval);
+        let mut policy = PolicySession::new(Policy::default()).expect("policy");
+        ToolGateway::new(&registry, &mut policy, &audit)
+            .invoke(&step, approved)
+            .expect("matching manifest context is approved");
+
+        let approval = issuer
+            .issue_after_explicit_approval_with_context(
+                &step,
+                &high_risk,
+                Some("src/lib.rs"),
+                input.as_bytes(),
+                Some(reviewed_manifest),
+                Duration::from_secs(30),
+            )
+            .expect("issue another context-bound approval");
+        let mut changed = invocation("high-risk", input);
+        changed.approval_context = Some(b"manifest-digest-v2".to_vec());
+        changed.approval = Some(approval);
+        assert!(matches!(
+            ToolGateway::new(&registry, &mut policy, &audit).invoke(&step, changed),
+            Err(ToolGatewayError::InvalidApproval)
+        ));
+        drop(audit);
+        fs::remove_file(path).expect("cleanup");
+    }
+
+    #[test]
     fn rejects_expired_approval_and_unbounded_lifetime() {
         let issuer = ToolApprovalIssuer::new();
         let high_risk = descriptor("high-risk").with_risk_class(ToolRiskClass::High);
@@ -1068,6 +1150,7 @@ mod tests {
                 &high_risk,
                 Some("src/lib.rs"),
                 br#"{"value":"x"}"#,
+                None,
             ),
             Err(ToolGatewayError::InvalidApproval)
         ));

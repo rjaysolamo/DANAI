@@ -42,3 +42,10 @@ cargo test --locked --workspace
 ```
 
 The CI result is the acceptance evidence; this document does not claim those commands have passed locally.
+
+
+## Approval binding follow-up
+
+The runtime tool gateway can bind a one-shot human approval to additional reviewed context. Skill activation callers must pass the verified manifest digest as this context when issuing and consuming approval. A changed or omitted digest invalidates the approval, even when the tool, task, target, and input are otherwise unchanged.
+
+This is an additional scope constraint, not an authorization source: the host still issues approval only after an explicit human or trusted approval-service decision, and the existing policy session must independently allow the action. The manifest digest does not establish publisher trust or safety. General skill execution remains disabled until the remaining isolation, secret, network, audit, and adversarial runtime controls are complete.
