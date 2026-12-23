@@ -619,9 +619,8 @@ mod tests {
         let (_temp, repository, parent, binding) = fixture();
         let audit_path = parent.join("audit.jsonl");
         let audit = AuditLog::open(&audit_path).expect("open audit log");
-        let worktree =
-            GitWorktree::create_audited(&repository, &parent, binding, &audit)
-                .expect("create audited worktree");
+        let worktree = GitWorktree::create_audited(&repository, &parent, binding, &audit)
+            .expect("create audited worktree");
         let path = worktree.path().to_path_buf();
         fs::write(path.join("source.txt"), "uncommitted\\n").expect("modify task workspace");
 
