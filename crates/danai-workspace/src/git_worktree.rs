@@ -140,6 +140,13 @@ impl GitWorktree {
         &self.binding
     }
 
+    /// Opens the task worktree with its recorded task and workspace binding.
+    pub fn open_workspace_root(
+        &self,
+    ) -> Result<super::WorkspaceRoot, super::WorkspaceError> {
+        super::WorkspaceRoot::open(&self.path, self.binding.clone())
+    }
+
     /// Remove only this registered worktree. Git refuses removal when it
     /// contains uncommitted changes; force is intentionally never used.
     pub fn remove(self) -> Result<(), GitWorktreeError> {
@@ -345,6 +352,13 @@ mod tests {
             "base\n"
         );
         assert_eq!(worktree.binding(), &binding);
+        #[cfg(target_os = "linux")]
+        {
+            let root = worktree
+                .open_workspace_root()
+                .expect("open bound workspace root");
+            assert_eq!(root.binding(), &binding);
+        }
         worktree.remove().expect("remove clean worktree");
     }
 
