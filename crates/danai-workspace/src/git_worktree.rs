@@ -190,7 +190,12 @@ impl GitWorktree {
 
         let status = git_output(
             &current,
-            ["--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=all"],
+            [
+                "--no-optional-locks",
+                "status",
+                "--porcelain=v1",
+                "--untracked-files=all",
+            ],
         )
         .map_err(GitWorktreeError::Git)?;
         let dirty_entries = status.lines().filter(|line| !line.is_empty()).count();
@@ -457,10 +462,8 @@ mod tests {
         assert_eq!(clean.dirty_entries, 0);
         assert_eq!(clean.head_revision, clean.base_revision);
 
-        fs::write(worktree.path().join("source.txt"), "task change\n")
-            .expect("modify task file");
-        fs::write(worktree.path().join("untracked.txt"), "keep me\n")
-            .expect("add untracked file");
+        fs::write(worktree.path().join("source.txt"), "task change\n").expect("modify task file");
+        fs::write(worktree.path().join("untracked.txt"), "keep me\n").expect("add untracked file");
         let dirty = worktree.inspect().expect("inspect dirty worktree");
         assert!(!dirty.clean);
         assert_eq!(dirty.dirty_entries, 2);
@@ -483,8 +486,7 @@ mod tests {
             &["config", "user.email", "danai-test@example.invalid"],
         );
         git(worktree.path(), &["config", "user.name", "DANAI test"]);
-        fs::write(worktree.path().join("source.txt"), "different base\n")
-            .expect("change file");
+        fs::write(worktree.path().join("source.txt"), "different base\n").expect("change file");
         git(worktree.path(), &["add", "source.txt"]);
         git(worktree.path(), &["commit", "-qm", "unexpected commit"]);
 
