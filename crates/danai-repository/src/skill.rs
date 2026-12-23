@@ -441,12 +441,9 @@ mod tests {
                 SkillFileDigest::new(path.clone(), sha256_hex(bytes)).expect("valid digest")
             })
             .collect();
-        let manifest = SkillManifest::new(
-            "https://example.test/skills/demo",
-            "f".repeat(40),
-            digests,
-        )
-        .expect("valid manifest");
+        let manifest =
+            SkillManifest::new("https://example.test/skills/demo", "f".repeat(40), digests)
+                .expect("valid manifest");
         let files: Vec<SkillArtifactFile<'_>> = paths
             .iter()
             .zip(&contents)
