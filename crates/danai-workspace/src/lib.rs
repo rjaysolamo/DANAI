@@ -935,6 +935,105 @@ mod tests {
             WorkspaceErrorKind::FileTooLarge
         );
     }
+    fn approved_patch(
+        source: &std::collections::BTreeMap<String, String>,
+    ) -> (PatchApplicationBinding, PatchApplicationResult) {
+        use danai_patch::{
+            PatchApplicationRequest, apply_reviewed_patch_to_snapshot,
+            confirm_patch_application,
+        };
+        use danai_planner::{PathScope, PlanStep, RiskLevel};
+        use danai_policy::{Policy, PolicySession};
+
+        let binding = PatchApplicationBinding {
+            task_id: "task-1".to_owned(),
+            base_revision: "base-1".to_owned(),
+            workspace_id: "workspace-1".to_owned(),
+        };
+        let step = PlanStep {
+            id: "edit-source".to_owned(),
+            title: "Edit source".to_owned(),
+            description: "Apply a reviewed source change.".to_owned(),
+            dependencies: Vec::new(),
+            path_scopes: vec![PathScope {
+                path: "src".to_owned(),
+                include_descendants: true,
+            }],
+            verification: Vec::new(),
+            risk: RiskLevel::Low,
+        };
+        let patch = "diff --git a/src/lib.rs b/src/lib.rs\nindex 1234567..abcdef0 100644\n--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1,2 +1,3 @@\n pub fn old() {}\n+// approved\n pub fn tail() {}\n";
+        let approval = confirm_patch_application(patch, &binding, &step, source)
+            .expect("confirm patch");
+        let mut review_policy = PolicySession::new(Policy::default()).expect("review policy");
+        let mut application_policy = PolicySession::new(Policy {
+            allow_patch_application: true,
+            ..Policy::default()
+        })
+        .expect("application policy");
+        let result = apply_reviewed_patch_to_snapshot(
+            PatchApplicationRequest {
+                patch,
+                step: &step,
+                high_risk_approved: false,
+                binding: &binding,
+                approval: &approval,
+                source_files: source,
+            },
+            &mut review_policy,
+            &mut application_policy,
+        )
+        .expect("approved snapshot");
+        (binding, result)
+    }
+
+    #[test]
+    fn applies_approved_snapshot_only_inside_task_workspace() {
+        let temp = TempDir::new();
+        let source_text = "pub fn old() {}\npub fn tail() {}\n";
+        let mut source = std::collections::BTreeMap::new();
+        source.insert("src/lib.rs".to_owned(), source_text.to_owned());
+        fs::create_dir(temp.0.join("src")).expect("create src");
+        fs::write(temp.0.join("src/lib.rs"), source_text).expect("write source");
+        let (patch_binding, result) = approved_patch(&source);
+        let mut root = WorkspaceRoot::open(&temp.0, binding()).expect("open workspace");
+
+        root.apply_patch_result(&source, &result, &patch_binding)
+            .expect("apply approved patch");
+
+        assert_eq!(
+            root.read_file("src/lib.rs", 1024).expect("read result"),
+            result.files()["src/lib.rs"].as_bytes()
+        );
+        assert_eq!(source["src/lib.rs"], source_text);
+    }
+
+    #[test]
+    fn refuses_to_apply_when_workspace_changed_after_approval() {
+        let temp = TempDir::new();
+        let mut source = std::collections::BTreeMap::new();
+        source.insert(
+            "src/lib.rs".to_owned(),
+            "pub fn old() {}\npub fn tail() {}\n".to_owned(),
+        );
+        fs::create_dir(temp.0.join("src")).expect("create src");
+        fs::write(temp.0.join("src/lib.rs"), "changed outside approval\n")
+            .expect("write changed file");
+        let (patch_binding, result) = approved_patch(&source);
+        let mut root = WorkspaceRoot::open(&temp.0, binding()).expect("open workspace");
+
+        assert_eq!(
+            root.apply_patch_result(&source, &result, &patch_binding)
+                .expect_err("reject stale snapshot")
+                .kind,
+            WorkspaceErrorKind::WorkspaceConflict
+        );
+        assert_eq!(
+            fs::read_to_string(temp.0.join("src/lib.rs")).expect("read unchanged file"),
+            "changed outside approval\n"
+        );
+    }
+
 }
 
 mod git_worktree;
