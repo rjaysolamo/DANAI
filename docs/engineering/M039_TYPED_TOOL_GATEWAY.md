@@ -18,18 +18,26 @@ gateway is a foundation, not evidence that M039 is complete.
 1. **Versioned descriptors**
    - Add an explicit descriptor schema version.
    - Declare side-effect class, risk class, required capability set, input and
-     output budgets, and a bounded execution deadline.
+     output budgets, and a bounded cooperative execution deadline.
+   - Reject capability sets and side-effect metadata inconsistent with the
+     typed action; unsupported network, credential, and remote-Git actions
+     must not be disguised as repository-read capabilities.
    - Reject unsupported versions and inconsistent metadata at registration.
 
 2. **Approval binding**
-   - Replace caller-provided approval booleans with an approval artifact issued
-     by the host approval boundary.
+   - Replace caller-provided approval booleans with a non-cloneable, one-shot
+     approval artifact issued by the host approval boundary. The current
+     gateway binds it to step, tool, action, target, SHA-256 input digest, and
+     expiry; invalid and missing approvals are audited as denied.
    - Bind approval to task and step identity, tool identity, canonical target,
      argument digest, requested capability, and expiry.
    - Consume approvals once; reject replay, mutation, and expired artifacts.
    - Do not treat a boolean or a field inside tool JSON as approval.
 
 3. **Cooperative cancellation and deadlines**
+   - The current typed adapter API carries a cancellation token and deadline
+     context; adapters must check it before work and side effects. It cannot
+     forcibly stop non-cooperative blocking code.
    - Pass a cancellation/deadline context into typed tool implementations.
    - Require adapters to check it before expensive or side-effecting operations.
    - Treat non-cooperative blocking implementations as unsupported for bounded
