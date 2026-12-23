@@ -12,6 +12,4 @@ serde.workspace = true
 serde_json.workspace = true
 danai-audit = { path = "../danai-audit" }
 sha2.workspace = true
-
-[dev-dependencies]
 uuid.workspace = true
