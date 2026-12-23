@@ -157,14 +157,9 @@ impl ToolDescriptor {
         Ok(self)
     }
 
-    /// Overrides the declared side-effect and risk classification.
+    /// Raises the declared risk class without changing the action's side effect.
     #[must_use]
-    pub fn with_security_classification(
-        mut self,
-        side_effect: ToolSideEffect,
-        risk: ToolRiskClass,
-    ) -> Self {
-        self.side_effect = side_effect;
+    pub fn with_risk_class(mut self, risk: ToolRiskClass) -> Self {
         self.risk = risk;
         self
     }
@@ -177,13 +172,14 @@ impl ToolDescriptor {
     }
 
     fn validate(&self) -> Result<(), ToolGatewayError> {
-        let required_capability = match self.action {
-            ActionKind::ReadFile => ToolCapability::RepositoryRead,
-            ActionKind::ProposePatch => ToolCapability::PatchProposal,
-            ActionKind::ApplyPatch => ToolCapability::PatchApplication,
-            ActionKind::RunVerification => ToolCapability::Verification,
+        let (required_capability, expected_side_effect) = match self.action {
+            ActionKind::ReadFile => (ToolCapability::RepositoryRead, ToolSideEffect::ReadOnly),
+            ActionKind::ProposePatch => (ToolCapability::PatchProposal, ToolSideEffect::ProposalOnly),
+            ActionKind::ApplyPatch => (ToolCapability::PatchApplication, ToolSideEffect::WorkspaceMutation),
+            ActionKind::RunVerification => (ToolCapability::Verification, ToolSideEffect::WorkspaceMutation),
         };
-        if !self.required_capabilities.contains(&required_capability)
+        if self.required_capabilities != [required_capability]
+            || self.side_effect != expected_side_effect
             || self.schema_version != TOOL_DESCRIPTOR_SCHEMA_VERSION
             || self.required_capabilities.is_empty()
             || self.required_capabilities.len() > 8
@@ -916,7 +912,7 @@ mod tests {
     fn high_risk_tool_requires_exact_one_shot_approval() {
         let registry = CapabilityRegistry::new();
         let high_risk = descriptor("high-risk")
-            .with_security_classification(ToolSideEffect::ReadOnly, ToolRiskClass::High);
+            .with_risk_class(ToolRiskClass::High);
         registry.register(high_risk.clone(), EchoTool).expect("register");
         let (audit, path) = audit();
         let issuer = ToolApprovalIssuer::new();
@@ -952,7 +948,7 @@ mod tests {
     fn rejects_approval_reused_for_different_arguments_or_target() {
         let registry = CapabilityRegistry::new();
         let high_risk = descriptor("high-risk")
-            .with_security_classification(ToolSideEffect::ReadOnly, ToolRiskClass::High);
+            .with_risk_class(ToolRiskClass::High);
         registry.register(high_risk.clone(), EchoTool).expect("register");
         let (audit, path) = audit();
         let issuer = ToolApprovalIssuer::new();
@@ -980,7 +976,7 @@ mod tests {
     fn rejects_expired_approval_and_unbounded_lifetime() {
         let issuer = ToolApprovalIssuer::new();
         let high_risk = descriptor("high-risk")
-            .with_security_classification(ToolSideEffect::ReadOnly, ToolRiskClass::High);
+            .with_risk_class(ToolRiskClass::High);
         let step = step(RiskLevel::Low);
         assert!(matches!(
             issuer.issue_after_explicit_approval(
