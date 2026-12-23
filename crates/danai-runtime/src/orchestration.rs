@@ -720,7 +720,7 @@ mod tests {
         let mut scheduler = PlanOrchestrator::new(plan(), limits(), 10).unwrap();
         let batch = scheduler.dispatch_ready(11).unwrap();
         scheduler.advance_time(1_010).unwrap();
-        assert_eq!(scheduler.status(), RunStatus::Failed);
+        assert_eq!(scheduler.status(), RunStatus::TimedOut);
         assert!(matches!(
             scheduler.step_states()["test"],
             StepState::Blocked { .. }
