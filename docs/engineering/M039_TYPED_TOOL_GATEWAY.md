@@ -57,11 +57,18 @@ gateway is a foundation, not evidence that M039 is complete.
    - Bound and normalize error codes; never persist raw input, output, secrets,
      or transport response bodies in audit records.
 
+5. **Untrusted observations and provenance**
+   - Implemented a provenance envelope on tool outputs with tool ID, descriptor
+     schema version, step ID, and a fresh observation UUID. Output bytes remain
+     untrusted data and must not be promoted to instructions.
+
 6. **Adversarial verification**
-   - Cover descriptor spoofing and unsupported versions, malformed and
-     oversized schemas, capability mismatch, approval replay and expiry,
-     cancellation, deadline handling, output exhaustion, concurrency races,
-     audit failure, and attempts to bypass policy through alternate targets.
+   - Current tests cover unsupported descriptor versions, capability/side-effect
+     spoofing, malformed inputs, approval mismatch and expiry, cancellation,
+     bounded deadlines, output exhaustion, and policy path traversal.
+   - Still required: stronger concurrent race tests, explicit replay integration
+     tests at the host boundary, audit failure injection, timeout tests using a
+     controllable clock, and end-to-end adapter bypass tests.
 
 ## Implementation boundaries
 
