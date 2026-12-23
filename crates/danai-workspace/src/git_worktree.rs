@@ -88,8 +88,10 @@ impl GitWorktree {
         validate_private_directory(&managed_parent)?;
 
         let path = managed_parent.join(format!("task-{}", binding.task_id));
-        if fs::symlink_metadata(&path).is_ok() {
-            return Err(GitWorktreeError::AlreadyExists);
+        match fs::symlink_metadata(&path) {
+            Ok(_) => return Err(GitWorktreeError::AlreadyExists),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(GitWorktreeError::Io(error.to_string())),
         }
 
         // Resolve only a full hexadecimal object ID. No user-controlled
@@ -110,8 +112,16 @@ impl GitWorktree {
         )
         .map_err(GitWorktreeError::Git)?;
 
-        let canonical_worktree =
-            fs::canonicalize(&path).map_err(|error| GitWorktreeError::Io(error.to_string()))?;
+        let canonical_worktree = match fs::canonicalize(&path) {
+            Ok(path) => path,
+            Err(error) => {
+                let cleanup = remove_created_worktree(&repository, &path)
+                    .err()
+                    .map(|message| format!("; cleanup failed: {message}"))
+                    .unwrap_or_default();
+                return Err(GitWorktreeError::Io(format!("{error}{cleanup}")));
+            }
+        };
         if !canonical_worktree.starts_with(&managed_parent) || canonical_worktree == managed_parent
         {
             return Err(GitWorktreeError::EscapedWorkspace);
@@ -120,8 +130,15 @@ impl GitWorktree {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&canonical_worktree, fs::Permissions::from_mode(0o700))
-                .map_err(|error| GitWorktreeError::Io(error.to_string()))?;
+            if let Err(error) =
+                fs::set_permissions(&canonical_worktree, fs::Permissions::from_mode(0o700))
+            {
+                let cleanup = remove_created_worktree(&repository, &canonical_worktree)
+                    .err()
+                    .map(|message| format!("; cleanup failed: {message}"))
+                    .unwrap_or_default();
+                return Err(GitWorktreeError::Io(format!("{error}{cleanup}")));
+            }
         }
 
         Ok(Self {
@@ -164,6 +181,18 @@ impl GitWorktree {
         .map_err(GitWorktreeError::Git)?;
         Ok(())
     }
+}
+
+fn remove_created_worktree(repository: &Path, path: &Path) -> Result<(), String> {
+    git_output(
+        repository,
+        [
+            OsStr::new("worktree"),
+            OsStr::new("remove"),
+            path.as_os_str(),
+        ],
+    )
+    .map(|_| ())
 }
 
 fn validate_binding(binding: &WorkspaceBinding) -> Result<(), GitWorktreeError> {
