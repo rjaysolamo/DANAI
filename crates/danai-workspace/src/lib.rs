@@ -6,6 +6,7 @@
 
 #![forbid(unsafe_code)]
 
+use danai_audit::{AuditEvent, AuditEventKind, AuditLog, AuditOutcome};
 use danai_patch::{MAX_PATCH_FILES, PatchApplicationBinding, PatchApplicationResult};
 use std::collections::BTreeSet;
 use std::error::Error;
@@ -55,6 +56,7 @@ pub enum WorkspaceErrorKind {
     WorkspaceInvalid,
     WorkspaceConflict,
     TransactionFailed,
+    Audit,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,6 +81,27 @@ impl Display for WorkspaceError {
 }
 
 impl Error for WorkspaceError {}
+
+fn audit_step_id(task_id: &str) -> Option<String> {
+    if task_id.len() <= danai_audit::MAX_AUDIT_STEP_ID_BYTES
+        && task_id
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        && !task_id.starts_with('-')
+        && !task_id.ends_with('-')
+        && !task_id.contains("--")
+    {
+        Some(task_id.to_owned())
+    } else {
+        None
+    }
+}
+
+fn total_bytes<'a>(values: impl Iterator<Item = &'a [u8]>) -> u64 {
+    values.fold(0_u64, |total, bytes| {
+        total.saturating_add(u64::try_from(bytes.len()).unwrap_or(u64::MAX))
+    })
+}
 
 /// Verifies that an M024 patch result is being considered for the exact
 /// task, base revision, and workspace that received its approval.
@@ -618,6 +641,69 @@ mod linux {
             Ok(())
         }
 
+        /// Applies an approved patch only when the lifecycle audit can record
+        /// both the start and final outcome. If the final record fails after
+        /// mutation, the workspace is invalidated and must be discarded.
+        pub fn apply_patch_result_audited(
+            &mut self,
+            source_files: &std::collections::BTreeMap<String, String>,
+            result: &PatchApplicationResult,
+            patch_binding: &PatchApplicationBinding,
+            audit: &AuditLog,
+        ) -> Result<(), WorkspaceError> {
+            let input_bytes = total_bytes(source_files.values().map(String::as_bytes));
+            let output_bytes = total_bytes(result.files().values().map(String::as_bytes));
+            let step_id = audit_step_id(&self.binding.task_id);
+            audit
+                .append(AuditEvent {
+                    kind: AuditEventKind::PatchApplicationStarted,
+                    outcome: AuditOutcome::Allowed,
+                    step_id: step_id.clone(),
+                    resource_path: None,
+                    input_bytes,
+                    output_bytes: 0,
+                    duration_ms: 0,
+                })
+                .map_err(|error| {
+                    WorkspaceError::new(
+                        WorkspaceErrorKind::Audit,
+                        format!(
+                            "patch was not applied because its start could not be audited: {error}"
+                        ),
+                    )
+                })?;
+
+            let started = std::time::Instant::now();
+            let applied = self.apply_patch_result(source_files, result, patch_binding);
+            let event = AuditEvent {
+                kind: if applied.is_ok() {
+                    AuditEventKind::PatchApplied
+                } else {
+                    AuditEventKind::PatchApplicationFailed
+                },
+                outcome: if applied.is_ok() {
+                    AuditOutcome::Succeeded
+                } else {
+                    AuditOutcome::Failed
+                },
+                step_id,
+                resource_path: None,
+                input_bytes,
+                output_bytes: if applied.is_ok() { output_bytes } else { 0 },
+                duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            };
+            if let Err(error) = audit.append(event) {
+                self.invalid = true;
+                return Err(WorkspaceError::new(
+                    WorkspaceErrorKind::Audit,
+                    format!(
+                        "patch outcome could not be durably audited; discard this workspace: {error}"
+                    ),
+                ));
+            }
+            applied
+        }
+
         /// Reads one bounded regular file beneath the retained root capability.
         /// Symlinks, hard-linked files, and special files are rejected.
         pub fn read_file(&self, path: &str, max_bytes: usize) -> Result<Vec<u8>, WorkspaceError> {
@@ -703,6 +789,19 @@ impl WorkspaceRoot {
         Err(WorkspaceError::new(
             WorkspaceErrorKind::UnsupportedPlatform,
             "capability-safe workspaces currently require Linux openat2 support",
+        ))
+    }
+
+    pub fn apply_patch_result_audited(
+        &mut self,
+        _source_files: &std::collections::BTreeMap<String, String>,
+        _result: &PatchApplicationResult,
+        _patch_binding: &PatchApplicationBinding,
+        _audit: &AuditLog,
+    ) -> Result<(), WorkspaceError> {
+        Err(WorkspaceError::new(
+            WorkspaceErrorKind::UnsupportedPlatform,
+            "audited patch materialization currently requires Linux openat2 support",
         ))
     }
 
@@ -1012,6 +1111,56 @@ mod tests {
             result.files()["src/lib.rs"].as_bytes()
         );
         assert_eq!(source["src/lib.rs"], source_text);
+    }
+
+    #[test]
+    fn audited_patch_application_records_start_and_success() {
+        let temp = TempDir::new();
+        let source_text = "pub fn old() {}\npub fn tail() {}\n";
+        let mut source = std::collections::BTreeMap::new();
+        source.insert("src/lib.rs".to_owned(), source_text.to_owned());
+        fs::create_dir(temp.0.join("src")).expect("create src");
+        fs::write(temp.0.join("src/lib.rs"), source_text).expect("write source");
+        let (patch_binding, result) = approved_patch(&source);
+        let mut root = WorkspaceRoot::open(&temp.0, binding()).expect("open workspace");
+        let audit_path = temp.0.join("audit.jsonl");
+        let audit = AuditLog::open(&audit_path).expect("open audit log");
+
+        root.apply_patch_result_audited(&source, &result, &patch_binding, &audit)
+            .expect("apply and audit patch");
+
+        let verification = AuditLog::verify(&audit_path).expect("verify audit chain");
+        assert_eq!(verification.record_count, 2);
+        assert_eq!(
+            root.read_file("src/lib.rs", 1024).expect("read result"),
+            result.files()["src/lib.rs"].as_bytes()
+        );
+    }
+
+    #[test]
+    fn refuses_audited_patch_when_start_record_cannot_be_written() {
+        let temp = TempDir::new();
+        let source_text = "pub fn old() {}\npub fn tail() {}\n";
+        let mut source = std::collections::BTreeMap::new();
+        source.insert("src/lib.rs".to_owned(), source_text.to_owned());
+        fs::create_dir(temp.0.join("src")).expect("create src");
+        fs::write(temp.0.join("src/lib.rs"), source_text).expect("write source");
+        let (patch_binding, result) = approved_patch(&source);
+        let mut root = WorkspaceRoot::open(&temp.0, binding()).expect("open workspace");
+        let audit_path = temp.0.join("audit.jsonl");
+        let audit = AuditLog::open(&audit_path).expect("open audit log");
+        fs::write(&audit_path, b"corrupt\\n").expect("corrupt audit log");
+
+        assert_eq!(
+            root.apply_patch_result_audited(&source, &result, &patch_binding, &audit)
+                .expect_err("audit failure must stop mutation")
+                .kind,
+            WorkspaceErrorKind::Audit
+        );
+        assert_eq!(
+            fs::read_to_string(temp.0.join("src/lib.rs")).expect("read unchanged source"),
+            source_text
+        );
     }
 
     #[test]
