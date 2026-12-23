@@ -227,11 +227,17 @@ impl PlanOrchestrator {
             return RunStatus::Paused;
         }
         let states: Vec<&StepState> = self.checkpoint.steps.values().collect();
+        if states.iter().any(|state| matches!(state, StepState::Blocked { reason: BlockReason::RunDeadlineExceeded })) {
+            return RunStatus::TimedOut;
+        }
         if states.iter().all(|state| matches!(state, StepState::Succeeded { .. })) {
             return RunStatus::Succeeded;
         }
         if states.iter().any(|state| matches!(state, StepState::Running { .. })) {
             return RunStatus::Running;
+        }
+        if states.iter().any(|state| matches!(state, StepState::Pending { .. })) {
+            return RunStatus::Ready;
         }
         if states.iter().any(|state| matches!(state, StepState::Failed { .. } | StepState::Blocked { .. })) {
             return RunStatus::Failed;
@@ -363,8 +369,12 @@ impl PlanOrchestrator {
         }
         if now_unix_ms >= self.checkpoint.run_deadline_unix_ms {
             for state in self.checkpoint.steps.values_mut() {
-                if let StepState::Running { attempt, .. } = state {
-                    *state = StepState::Failed { attempts: *attempt, reason: FailureReason::StepTimedOut };
+                let running_attempt = match state {
+                    StepState::Running { attempt, .. } => Some(*attempt),
+                    _ => None,
+                };
+                if let Some(attempt) = running_attempt {
+                    *state = StepState::Failed { attempts: attempt, reason: FailureReason::StepTimedOut };
                 } else if !state.is_terminal() {
                     *state = StepState::Blocked { reason: BlockReason::RunDeadlineExceeded };
                 }
