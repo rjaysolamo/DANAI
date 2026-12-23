@@ -178,8 +178,8 @@ impl GitWorktree {
 
         let top_level = git_output(&current, ["rev-parse", "--show-toplevel"])
             .map_err(GitWorktreeError::Git)?;
-        let canonical_top_level = fs::canonicalize(top_level)
-            .map_err(|error| GitWorktreeError::Io(error.to_string()))?;
+        let canonical_top_level =
+            fs::canonicalize(top_level).map_err(|error| GitWorktreeError::Io(error.to_string()))?;
         let head_revision = git_output(&current, ["rev-parse", "--verify", "HEAD^{commit}"])
             .map_err(GitWorktreeError::Git)?;
         if canonical_top_level != current
@@ -478,7 +478,10 @@ mod tests {
     fn inspect_rejects_worktree_head_that_no_longer_matches_its_binding() {
         let (_temp, repository, parent, binding) = fixture();
         let worktree = GitWorktree::create(&repository, &parent, binding).expect("create worktree");
-        git(worktree.path(), &["config", "user.email", "danai-test@example.invalid"]);
+        git(
+            worktree.path(),
+            &["config", "user.email", "danai-test@example.invalid"],
+        );
         git(worktree.path(), &["config", "user.name", "DANAI test"]);
         fs::write(worktree.path().join("source.txt"), "different base\n")
             .expect("change file");
