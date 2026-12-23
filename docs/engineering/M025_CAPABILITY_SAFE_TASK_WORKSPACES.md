@@ -2,7 +2,7 @@
 
 ## Status
 
-Partially implemented: a Linux-only retained-root capability with no-symlink bounded reads is implemented. Staged writes, workspace creation, durable approval, and patch materialization are not implemented. M024 is merged and provides the pure in-memory patch transform.
+Partially implemented: a Linux-only retained-root capability supports bounded no-symlink reads and approved snapshot materialization. Materialization preflights every changed file, stages replacements and rollback copies in the same directory, rechecks file identity/content, and invalidates the workspace after partial failure. Worktree ownership records, durable approval, audit integration, and orchestration remain incomplete. M024 provides the pure in-memory patch transform.
 
 ## Objective
 
