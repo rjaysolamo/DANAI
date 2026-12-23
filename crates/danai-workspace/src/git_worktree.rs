@@ -307,7 +307,9 @@ impl GitWorktree {
                         duration_ms: 0,
                     })
                     .err()
-                    .map(|audit_error| format!("; removal failure audit also failed: {audit_error}"))
+                    .map(|audit_error| {
+                        format!("; removal failure audit also failed: {audit_error}")
+                    })
                     .unwrap_or_default();
                 Err(match error {
                     GitWorktreeError::Git(message) => {
@@ -599,9 +601,8 @@ mod tests {
         let (_temp, repository, parent, binding) = fixture();
         let audit_path = parent.join("audit.jsonl");
         let audit = AuditLog::open(&audit_path).expect("open audit log");
-        let worktree =
-            GitWorktree::create_audited(&repository, &parent, binding, &audit)
-                .expect("create audited worktree");
+        let worktree = GitWorktree::create_audited(&repository, &parent, binding, &audit)
+            .expect("create audited worktree");
         let path = worktree.path().to_path_buf();
 
         worktree
@@ -622,8 +623,7 @@ mod tests {
             GitWorktree::create_audited(&repository, &parent, binding, &audit)
                 .expect("create audited worktree");
         let path = worktree.path().to_path_buf();
-        fs::write(path.join("source.txt"), "uncommitted\\n")
-            .expect("modify task workspace");
+        fs::write(path.join("source.txt"), "uncommitted\\n").expect("modify task workspace");
 
         assert!(matches!(
             worktree.remove_audited(&audit),
