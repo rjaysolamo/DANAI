@@ -464,8 +464,8 @@ dependencies = [
  "anyhow",
  "ignore",
  "serde",
- "tempfile",
  "sha2",
+ "tempfile",
 ]
 
 [[package]]
