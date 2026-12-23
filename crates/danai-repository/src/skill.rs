@@ -429,6 +429,40 @@ mod tests {
     }
 
     #[test]
+    fn enforces_aggregate_byte_limit() {
+        let contents = vec![vec![0u8; MAX_SKILL_FILE_BYTES]; 17];
+        let paths: Vec<String> = (0..contents.len())
+            .map(|index| format!("file-{index}.bin"))
+            .collect();
+        let digests = paths
+            .iter()
+            .zip(&contents)
+            .map(|(path, bytes)| {
+                SkillFileDigest::new(path.clone(), sha256_hex(bytes)).expect("valid digest")
+            })
+            .collect();
+        let manifest = SkillManifest::new(
+            "https://example.test/skills/demo",
+            "f".repeat(40),
+            digests,
+        )
+        .expect("valid manifest");
+        let files: Vec<SkillArtifactFile<'_>> = paths
+            .iter()
+            .zip(&contents)
+            .map(|(path, bytes)| SkillArtifactFile {
+                path,
+                contents: bytes,
+            })
+            .collect();
+
+        assert_eq!(
+            manifest.verify(&files),
+            Err(SkillManifestError::ArtifactTooLarge)
+        );
+    }
+
+    #[test]
     fn manifest_digest_changes_when_source_revision_or_content_changes() {
         let first = SkillManifest::new(
             "https://example.test/skills/demo",
