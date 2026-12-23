@@ -10,6 +10,7 @@
 use danai_audit::{AuditEvent, AuditEventKind, AuditLog, AuditOutcome};
 use danai_planner::{PlanStep, VerificationCheck};
 use danai_policy::{ActionKind, AuthorizationDecision, AuthorizationRequest, PolicySession};
+use danai_repository::skill::{SkillArtifactFile, SkillManifest, SkillManifestError};
 use serde::{Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -486,6 +487,31 @@ pub struct ToolApproval {
     expires_at_ms: u128,
 }
 
+/// Proof that a skill artifact matched its complete immutable manifest.
+///
+/// This binds approval context; it does not authorize skill execution.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedSkillContext {
+    manifest_digest: String,
+}
+
+impl VerifiedSkillContext {
+    pub fn verify(
+        manifest: &SkillManifest,
+        files: &[SkillArtifactFile<'_>],
+    ) -> Result<Self, SkillManifestError> {
+        manifest.verify(files)?;
+        Ok(Self {
+            manifest_digest: manifest.digest()?,
+        })
+    }
+
+    #[must_use]
+    pub fn manifest_digest(&self) -> &str {
+        &self.manifest_digest
+    }
+}
+
 /// Host-owned issuer. The host must call this only after receiving explicit
 /// approval from the authorized human or approval service.
 #[derive(Debug, Default)]
@@ -511,6 +537,26 @@ impl ToolApprovalIssuer {
             target_path,
             input,
             None,
+            lifetime,
+        )
+    }
+
+    /// Issues an approval bound to a successfully verified skill manifest.
+    pub fn issue_after_explicit_skill_approval(
+        &self,
+        step: &PlanStep,
+        descriptor: &ToolDescriptor,
+        target_path: Option<&str>,
+        input: &[u8],
+        context: &VerifiedSkillContext,
+        lifetime: Duration,
+    ) -> Result<ToolApproval, ToolGatewayError> {
+        self.issue_after_explicit_approval_with_context(
+            step,
+            descriptor,
+            target_path,
+            input,
+            Some(context.manifest_digest.as_bytes()),
             lifetime,
         )
     }
@@ -586,6 +632,19 @@ pub struct ToolInvocation {
     /// Optional reviewed context bound to the one-shot approval.
     pub approval_context: Option<Vec<u8>>,
     pub cancellation: ToolCancellationToken,
+}
+
+impl ToolInvocation {
+    /// Rechecks the exact artifact before binding its manifest to this invocation.
+    pub fn with_verified_skill_artifact(
+        mut self,
+        manifest: &SkillManifest,
+        files: &[SkillArtifactFile<'_>],
+    ) -> Result<Self, SkillManifestError> {
+        let context = VerifiedSkillContext::verify(manifest, files)?;
+        self.approval_context = Some(context.manifest_digest.as_bytes().to_vec());
+        Ok(self)
+    }
 }
 
 /// Tool output is an untrusted observation, never an instruction source.
@@ -1114,6 +1173,69 @@ mod tests {
             ToolGateway::new(&registry, &mut policy, &audit).invoke(&step, changed),
             Err(ToolGatewayError::InvalidApproval)
         ));
+        drop(audit);
+        fs::remove_file(path).expect("cleanup");
+    }
+
+    #[test]
+    fn verified_skill_context_binds_approval_and_rejects_changed_artifacts() {
+        use danai_repository::skill::{SkillFileDigest, SkillManifest};
+
+        let empty_sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+        let manifest = SkillManifest::new(
+            "https://example.test/skill",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            vec![SkillFileDigest::new("SKILL.md", empty_sha256).expect("file digest")],
+        )
+        .expect("manifest");
+        let files = [SkillArtifactFile {
+            path: "SKILL.md",
+            contents: b"",
+        }];
+        let context = VerifiedSkillContext::verify(&manifest, &files).expect("verified artifact");
+        assert_eq!(
+            context.manifest_digest(),
+            manifest.digest().expect("digest")
+        );
+
+        let changed = [SkillArtifactFile {
+            path: "SKILL.md",
+            contents: b"changed",
+        }];
+        assert!(VerifiedSkillContext::verify(&manifest, &changed).is_err());
+        assert!(
+            invocation("high-risk", r#"{"value":"reviewed skill"}"#)
+                .with_verified_skill_artifact(&manifest, &changed)
+                .is_err()
+        );
+
+        let registry = CapabilityRegistry::new();
+        let high_risk = descriptor("high-risk").with_risk_class(ToolRiskClass::High);
+        registry
+            .register(high_risk.clone(), EchoTool)
+            .expect("register");
+        let (audit, path) = audit();
+        let issuer = ToolApprovalIssuer::new();
+        let step = step(RiskLevel::Low);
+        let input = r#"{"value":"reviewed skill"}"#;
+        let approval = issuer
+            .issue_after_explicit_skill_approval(
+                &step,
+                &high_risk,
+                Some("src/lib.rs"),
+                input.as_bytes(),
+                &context,
+                Duration::from_secs(30),
+            )
+            .expect("skill-bound approval");
+        let mut invocation = invocation("high-risk", input)
+            .with_verified_skill_artifact(&manifest, &files)
+            .expect("reverify artifact before invocation");
+        invocation.approval = Some(approval);
+        let mut policy = PolicySession::new(Policy::default()).expect("policy");
+        ToolGateway::new(&registry, &mut policy, &audit)
+            .invoke(&step, invocation)
+            .expect("verified context matches approval");
         drop(audit);
         fs::remove_file(path).expect("cleanup");
     }

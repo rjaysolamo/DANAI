@@ -7,6 +7,7 @@ rust-version.workspace = true
 [dependencies]
 danai-model = { path = "../danai-model" }
 danai-planner = { path = "../danai-planner" }
+danai-repository = { path = "../danai-repository" }
 danai-policy = { path = "../danai-policy" }
 serde.workspace = true
 serde_json.workspace = true
