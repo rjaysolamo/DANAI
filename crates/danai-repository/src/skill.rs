@@ -344,7 +344,10 @@ mod tests {
         )
         .expect("valid manifest");
 
-        assert_eq!(manifest.verify(&[]), Err(SkillManifestError::FileSetMismatch));
+        assert_eq!(
+            manifest.verify(&[]),
+            Err(SkillManifestError::FileSetMismatch)
+        );
         assert_eq!(
             manifest.verify(&[
                 SkillArtifactFile {
