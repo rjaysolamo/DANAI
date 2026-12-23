@@ -141,9 +141,7 @@ impl GitWorktree {
     }
 
     /// Opens the task worktree with its recorded task and workspace binding.
-    pub fn open_workspace_root(
-        &self,
-    ) -> Result<super::WorkspaceRoot, super::WorkspaceError> {
+    pub fn open_workspace_root(&self) -> Result<super::WorkspaceRoot, super::WorkspaceError> {
         super::WorkspaceRoot::open(&self.path, self.binding.clone())
     }
 
