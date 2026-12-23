@@ -14,8 +14,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use danai_audit::{AuditEvent, AuditEventKind, AuditLog, AuditOutcome};
 use super::{MAX_WORKSPACE_BINDING_BYTES, WorkspaceBinding};
+use danai_audit::{AuditEvent, AuditEventKind, AuditLog, AuditOutcome};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GitWorktreeError {
@@ -185,9 +185,11 @@ impl GitWorktree {
             duration_ms: 0,
         };
         if let Err(error) = audit.append(event) {
-            let cleanup = worktree.remove().err().map(|cleanup| {
-                format!("; safe worktree cleanup also failed: {cleanup}")
-            }).unwrap_or_default();
+            let cleanup = worktree
+                .remove()
+                .err()
+                .map(|cleanup| format!("; safe worktree cleanup also failed: {cleanup}"))
+                .unwrap_or_default();
             return Err(GitWorktreeError::Audit(format!("{error}{cleanup}")));
         }
         Ok(worktree)
@@ -504,13 +506,8 @@ mod tests {
         let audit_path = parent.join("audit.jsonl");
         let audit = AuditLog::open(&audit_path).expect("open audit log");
 
-        let worktree = GitWorktree::create_audited(
-            &repository,
-            &parent,
-            binding,
-            &audit,
-        )
-        .expect("create audited worktree");
+        let worktree = GitWorktree::create_audited(&repository, &parent, binding, &audit)
+            .expect("create audited worktree");
 
         assert!(worktree.path().is_dir());
         assert_eq!(
