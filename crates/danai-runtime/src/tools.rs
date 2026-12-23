@@ -17,7 +17,7 @@ use std::fmt::{Display, Formatter};
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 pub const DEFAULT_MAX_TOOL_INPUT_BYTES: usize = 64 * 1024;
 pub const DEFAULT_MAX_TOOL_OUTPUT_BYTES: usize = 256 * 1024;
@@ -26,6 +26,8 @@ pub const HARD_MAX_TOOL_OUTPUT_BYTES: usize = 1024 * 1024;
 pub const MAX_TOOL_ID_BYTES: usize = 128;
 pub const MAX_TOOL_DESCRIPTION_BYTES: usize = 512;
 pub const DEFAULT_MAX_CONCURRENT_INVOCATIONS: usize = 8;
+pub const DEFAULT_TOOL_TIMEOUT: Duration = Duration::from_secs(30);
+pub const MAX_TOOL_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// Stable, validated identifier for a registered capability.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -54,6 +56,23 @@ impl ToolId {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolSideEffect {
+    ReadOnly,
+    ProposalOnly,
+    WorkspaceMutation,
+    Network,
+    CredentialAccess,
+    RemoteGit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolRiskClass {
+    Low,
+    Medium,
+    High,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolDescriptor {
     pub id: ToolId,
@@ -62,6 +81,9 @@ pub struct ToolDescriptor {
     pub max_input_bytes: usize,
     pub max_output_bytes: usize,
     pub verification: Option<VerificationCheck>,
+    pub side_effect: ToolSideEffect,
+    pub risk: ToolRiskClass,
+    pub max_execution_time: Duration,
 }
 
 impl ToolDescriptor {
@@ -90,7 +112,36 @@ impl ToolDescriptor {
             max_input_bytes,
             max_output_bytes,
             verification: None,
+            side_effect: match action {
+                ActionKind::ReadFile => ToolSideEffect::ReadOnly,
+                ActionKind::ProposePatch => ToolSideEffect::ProposalOnly,
+                ActionKind::ApplyPatch => ToolSideEffect::WorkspaceMutation,
+                ActionKind::RunVerification => ToolSideEffect::WorkspaceMutation,
+            },
+            risk: match action {
+                ActionKind::ReadFile => ToolRiskClass::Low,
+                ActionKind::ProposePatch => ToolRiskClass::Medium,
+                ActionKind::ApplyPatch | ActionKind::RunVerification => ToolRiskClass::High,
+            },
+            max_execution_time: DEFAULT_TOOL_TIMEOUT,
         })
+    }
+
+    /// Sets a bounded cooperative execution deadline for this capability.
+    pub fn with_max_execution_time(mut self, timeout: Duration) -> Result<Self, ToolGatewayError> {
+        if timeout.is_zero() || timeout > MAX_TOOL_TIMEOUT {
+            return Err(ToolGatewayError::InvalidDescriptor);
+        }
+        self.max_execution_time = timeout;
+        Ok(self)
+    }
+
+    /// Overrides the declared side-effect and risk classification.
+    #[must_use]
+    pub fn with_security_classification(mut self, side_effect: ToolSideEffect, risk: ToolRiskClass) -> Self {
+        self.side_effect = side_effect;
+        self.risk = risk;
+        self
     }
 
     /// Associates a declared typed verification check with this capability.
@@ -108,12 +159,43 @@ impl ToolDescriptor {
             || self.max_input_bytes > HARD_MAX_TOOL_INPUT_BYTES
             || self.max_output_bytes == 0
             || self.max_output_bytes > HARD_MAX_TOOL_OUTPUT_BYTES
+            || self.max_execution_time.is_zero()
+            || self.max_execution_time > MAX_TOOL_TIMEOUT
             || (self.action == ActionKind::RunVerification && self.verification.is_none())
         {
             return Err(ToolGatewayError::InvalidDescriptor);
         }
         Ok(())
     }
+}
+
+/// Cooperative cancellation shared by the host and a running tool.
+#[derive(Clone, Default)]
+pub struct ToolCancellationToken(Arc<AtomicBool>);
+
+impl ToolCancellationToken {
+    pub fn cancel(&self) { self.0.store(true, Ordering::Release); }
+    #[must_use]
+    pub fn is_cancelled(&self) -> bool { self.0.load(Ordering::Acquire) }
+}
+
+/// Deadline and cancellation context passed to every typed implementation.
+/// Adapters must call `check` before expensive and side-effecting operations.
+#[derive(Debug, Clone)]
+pub struct ToolExecutionContext { deadline: Instant, cancellation: ToolCancellationToken }
+
+impl ToolExecutionContext {
+    fn new(timeout: Duration, cancellation: ToolCancellationToken) -> Result<Self, ToolGatewayError> {
+        let deadline = Instant::now().checked_add(timeout).ok_or(ToolGatewayError::InvalidDescriptor)?;
+        Ok(Self { deadline, cancellation })
+    }
+    pub fn check(&self) -> Result<(), ToolExecutionError> {
+        if self.cancellation.is_cancelled() { return Err(ToolExecutionError::new("cancelled")); }
+        if Instant::now() >= self.deadline { return Err(ToolExecutionError::new("deadline_exceeded")); }
+        Ok(())
+    }
+    #[must_use]
+    pub fn is_cancelled(&self) -> bool { self.cancellation.is_cancelled() }
 }
 
 /// Implement this for a concrete, statically typed capability.
@@ -129,6 +211,7 @@ pub trait TypedTool: Send + Sync + 'static {
         &self,
         input: Self::Input,
         authorization: &AuthorizationDecision,
+        context: &ToolExecutionContext,
     ) -> Result<Self::Output, ToolExecutionError>;
 }
 
@@ -138,6 +221,7 @@ trait ErasedTool: Send + Sync {
         &self,
         input: &[u8],
         authorization: &AuthorizationDecision,
+        context: &ToolExecutionContext,
     ) -> Result<Vec<u8>, ToolGatewayError>;
 }
 
@@ -155,12 +239,14 @@ impl<T: TypedTool> ErasedTool for RegisteredTool<T> {
         &self,
         input: &[u8],
         authorization: &AuthorizationDecision,
+        context: &ToolExecutionContext,
     ) -> Result<Vec<u8>, ToolGatewayError> {
+        context.check().map_err(ToolGatewayError::Execution)?;
         let typed_input = serde_json::from_slice::<T::Input>(input)
             .map_err(|_| ToolGatewayError::InvalidInput)?;
         let output = self
             .implementation
-            .execute(typed_input, authorization)
+            .execute(typed_input, authorization, context)
             .map_err(ToolGatewayError::Execution)?;
         let mut encoded = BoundedOutput::new(self.descriptor.max_output_bytes);
         if serde_json::to_writer(&mut encoded, &output).is_err() {
@@ -329,13 +415,14 @@ impl CapabilityRegistry {
 }
 
 /// Per-call security inputs. These values are never inferred from tool JSON.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct ToolInvocation {
     pub tool_id: ToolId,
     pub input: Vec<u8>,
     pub target_path: Option<String>,
     pub high_risk_approved: bool,
     pub patch_application_approved: bool,
+    pub cancellation: ToolCancellationToken,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -496,8 +583,9 @@ impl<'a> ToolGateway<'a> {
             duration_ms: 0,
         })?;
 
+        let context = ToolExecutionContext::new(descriptor.max_execution_time, invocation.cancellation.clone())?;
         let started = Instant::now();
-        let result = tool.invoke(&invocation.input, &authorization);
+        let result = tool.invoke(&invocation.input, &authorization, &context);
         let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         match result {
             Ok(bytes) => {
@@ -573,6 +661,7 @@ mod tests {
             &self,
             input: Self::Input,
             _authorization: &AuthorizationDecision,
+            _context: &ToolExecutionContext,
         ) -> Result<Self::Output, ToolExecutionError> {
             Ok(EchoOutput { value: input.value })
         }
@@ -588,6 +677,7 @@ mod tests {
             &self,
             _input: Self::Input,
             _authorization: &AuthorizationDecision,
+            _context: &ToolExecutionContext,
         ) -> Result<Self::Output, ToolExecutionError> {
             Err(ToolExecutionError::new("fixture_failure"))
         }
@@ -631,6 +721,7 @@ mod tests {
             target_path: Some("src/lib.rs".to_owned()),
             high_risk_approved: false,
             patch_application_approved: false,
+            cancellation: ToolCancellationToken::default(),
         }
     }
 
