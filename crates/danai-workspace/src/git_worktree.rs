@@ -14,7 +14,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use super::{WorkspaceBinding, MAX_WORKSPACE_BINDING_BYTES};
+use super::{MAX_WORKSPACE_BINDING_BYTES, WorkspaceBinding};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GitWorktreeError {
@@ -34,7 +34,9 @@ impl Display for GitWorktreeError {
             Self::InvalidBinding => write!(f, "invalid task/workspace binding"),
             Self::InvalidRevision => write!(f, "base revision must be a full Git object ID"),
             Self::InvalidRepository => write!(f, "repository root is not a Git working tree"),
-            Self::InvalidWorkspaceParent => write!(f, "workspace parent must be a private directory"),
+            Self::InvalidWorkspaceParent => {
+                write!(f, "workspace parent must be a private directory")
+            }
             Self::AlreadyExists => write!(f, "task workspace already exists"),
             Self::EscapedWorkspace => write!(f, "worktree path escaped its managed parent"),
             Self::Git(message) | Self::Io(message) => f.write_str(message),
@@ -108,10 +110,9 @@ impl GitWorktree {
         )
         .map_err(GitWorktreeError::Git)?;
 
-        let canonical_worktree = fs::canonicalize(&path)
-            .map_err(|error| GitWorktreeError::Io(error.to_string()))?;
-        if !canonical_worktree.starts_with(&managed_parent)
-            || canonical_worktree == managed_parent
+        let canonical_worktree =
+            fs::canonicalize(&path).map_err(|error| GitWorktreeError::Io(error.to_string()))?;
+        if !canonical_worktree.starts_with(&managed_parent) || canonical_worktree == managed_parent
         {
             return Err(GitWorktreeError::EscapedWorkspace);
         }
@@ -161,7 +162,11 @@ impl GitWorktree {
 }
 
 fn validate_binding(binding: &WorkspaceBinding) -> Result<(), GitWorktreeError> {
-    for value in [&binding.task_id, &binding.base_revision, &binding.workspace_id] {
+    for value in [
+        &binding.task_id,
+        &binding.base_revision,
+        &binding.workspace_id,
+    ] {
         if value.is_empty()
             || value.len() > MAX_WORKSPACE_BINDING_BYTES
             || value.chars().any(char::is_control)
@@ -169,9 +174,11 @@ fn validate_binding(binding: &WorkspaceBinding) -> Result<(), GitWorktreeError> 
             return Err(GitWorktreeError::InvalidBinding);
         }
     }
-    if !binding.task_id.bytes().all(|byte| {
-        byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'
-    }) || binding.task_id.starts_with('-')
+    if !binding
+        .task_id
+        .bytes()
+        .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        || binding.task_id.starts_with('-')
     {
         return Err(GitWorktreeError::InvalidBinding);
     }
@@ -179,8 +186,7 @@ fn validate_binding(binding: &WorkspaceBinding) -> Result<(), GitWorktreeError> 
 }
 
 fn validate_revision(revision: &str) -> Result<(), GitWorktreeError> {
-    if !matches!(revision.len(), 40 | 64)
-        || !revision.bytes().all(|byte| byte.is_ascii_hexdigit())
+    if !matches!(revision.len(), 40 | 64) || !revision.bytes().all(|byte| byte.is_ascii_hexdigit())
     {
         return Err(GitWorktreeError::InvalidRevision);
     }
@@ -188,8 +194,8 @@ fn validate_revision(revision: &str) -> Result<(), GitWorktreeError> {
 }
 
 fn validate_private_directory(path: &Path) -> Result<(), GitWorktreeError> {
-    let metadata = fs::symlink_metadata(path)
-        .map_err(|error| GitWorktreeError::Io(error.to_string()))?;
+    let metadata =
+        fs::symlink_metadata(path).map_err(|error| GitWorktreeError::Io(error.to_string()))?;
     if !metadata.is_dir() || metadata.file_type().is_symlink() {
         return Err(GitWorktreeError::InvalidWorkspaceParent);
     }
@@ -221,10 +227,16 @@ where
         .env_remove("GIT_ASKPASS")
         .env_remove("SSH_ASKPASS")
         .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", if cfg!(windows) { "NUL" } else { "/dev/null" })
+        .env(
+            "GIT_CONFIG_GLOBAL",
+            if cfg!(windows) { "NUL" } else { "/dev/null" },
+        )
         .env("GIT_CONFIG_COUNT", "1")
         .env("GIT_CONFIG_KEY_0", "core.hooksPath")
-        .env("GIT_CONFIG_VALUE_0", if cfg!(windows) { "NUL" } else { "/dev/null" })
+        .env(
+            "GIT_CONFIG_VALUE_0",
+            if cfg!(windows) { "NUL" } else { "/dev/null" },
+        )
         .arg("-C")
         .arg(repository)
         .args(args)
@@ -279,7 +291,11 @@ mod tests {
             .args(args)
             .output()
             .expect("run git");
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
         String::from_utf8_lossy(&output.stdout).trim().to_owned()
     }
 
@@ -298,7 +314,10 @@ mod tests {
                 .expect("restrict workspaces");
         }
         git(&repository, &["init", "-q"]);
-        git(&repository, &["config", "user.email", "danai-test@example.invalid"]);
+        git(
+            &repository,
+            &["config", "user.email", "danai-test@example.invalid"],
+        );
         git(&repository, &["config", "user.name", "DANAI test"]);
         fs::write(repository.join("source.txt"), "base\n").expect("write source");
         git(&repository, &["add", "source.txt"]);
@@ -315,8 +334,8 @@ mod tests {
     #[test]
     fn creates_detached_task_worktree_without_changing_source_checkout() {
         let (_temp, repository, parent, binding) = fixture();
-        let worktree = GitWorktree::create(&repository, &parent, binding.clone())
-            .expect("create worktree");
+        let worktree =
+            GitWorktree::create(&repository, &parent, binding.clone()).expect("create worktree");
         assert_eq!(
             fs::read_to_string(repository.join("source.txt")).expect("source"),
             "base\n"
