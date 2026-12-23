@@ -12,6 +12,7 @@ use danai_planner::{PlanStep, VerificationCheck};
 use danai_policy::{ActionKind, AuthorizationDecision, AuthorizationRequest, PolicySession};
 use serde::{Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
+use uuid::Uuid;
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt::{Display, Formatter};
@@ -556,8 +557,13 @@ pub struct ToolInvocation {
     pub cancellation: ToolCancellationToken,
 }
 
+/// Tool output is an untrusted observation, never an instruction source.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolOutput {
+    pub tool_id: ToolId,
+    pub descriptor_schema_version: u16,
+    pub step_id: String,
+    pub observation_id: Uuid,
     pub bytes: Vec<u8>,
 }
 
@@ -775,7 +781,13 @@ impl<'a> ToolGateway<'a> {
                     output_bytes: bytes.len(),
                     duration_ms,
                 })?;
-                Ok(ToolOutput { bytes })
+                Ok(ToolOutput {
+                    tool_id: descriptor.id.clone(),
+                    descriptor_schema_version: descriptor.schema_version,
+                    step_id: step.id.clone(),
+                    observation_id: Uuid::new_v4(),
+                    bytes,
+                })
             }
             Err(error) => {
                 self.append_audit(AuditRecord {
