@@ -107,10 +107,6 @@ impl SkillManifest {
         files: &[SkillArtifactFile<'_>],
     ) -> Result<SkillVerification, SkillManifestError> {
         self.validate()?;
-        if files.len() != self.files.len() {
-            return Err(SkillManifestError::FileSetMismatch);
-        }
-
         let expected: BTreeMap<&str, &str> = self
             .files
             .iter()
@@ -139,6 +135,10 @@ impl SkillManifest {
             if sha256_hex(file.contents).as_str() != *expected_digest {
                 return Err(SkillManifestError::DigestMismatch);
             }
+        }
+
+        if seen.len() != expected.len() {
+            return Err(SkillManifestError::FileSetMismatch);
         }
 
         let artifact_digest = self.digest()?;
