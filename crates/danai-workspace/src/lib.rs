@@ -52,6 +52,9 @@ pub enum WorkspaceErrorKind {
     HardLinkedFile,
     FileTooLarge,
     InvalidPatchSnapshot,
+    WorkspaceInvalid,
+    WorkspaceConflict,
+    TransactionFailed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -221,9 +224,13 @@ pub fn validate_relative_path(path: &str) -> Result<(), WorkspaceError> {
 mod linux {
     use super::*;
     use rustix::fd::OwnedFd;
-    use rustix::fs::{FileType, Mode, OFlags, ResolveFlags, fstat, open, openat2};
+    use rustix::fs::{
+        FileType, Mode, OFlags, ResolveFlags, fchmod, fstat, fsync, open, openat2, renameat, unlinkat, AtFlags,
+    };
     use std::fs::File;
-    use std::io::Read;
+    use std::io::{Read, Write};
+    use std::os::unix::fs::MetadataExt;
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::path::{Path, PathBuf};
 
     fn root_resolve() -> ResolveFlags {
@@ -234,12 +241,127 @@ mod linux {
         root_resolve() | ResolveFlags::NO_XDEV
     }
 
+    static NEXT_STAGE: AtomicU64 = AtomicU64::new(0);
+
+    struct PreparedFile {
+        parent: OwnedFd,
+        target: String,
+        replacement: String,
+        backup: String,
+        original: Vec<u8>,
+        device: u64,
+        inode: u64,
+    }
+
+    fn read_target(
+        parent: &OwnedFd,
+        name: &str,
+        max_bytes: usize,
+    ) -> Result<(Vec<u8>, u64, u64, u32), WorkspaceError> {
+        let fd = openat2(
+            parent,
+            name,
+            OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
+            Mode::empty(),
+            workspace_resolve(),
+        )
+        .map_err(|error| WorkspaceError::new(WorkspaceErrorKind::Io, error.to_string()))?;
+        let mut file = File::from(fd);
+        let metadata = file
+            .metadata()
+            .map_err(|error| WorkspaceError::new(WorkspaceErrorKind::Io, error.to_string()))?;
+        if !metadata.is_file() {
+            return Err(WorkspaceError::new(
+                WorkspaceErrorKind::NotRegularFile,
+                "patch target is not a regular file",
+            ));
+        }
+        if metadata.nlink() != 1 {
+            return Err(WorkspaceError::new(
+                WorkspaceErrorKind::HardLinkedFile,
+                "patch target has unexpected hard links",
+            ));
+        }
+        if metadata.len() > max_bytes as u64 {
+            return Err(WorkspaceError::new(
+                WorkspaceErrorKind::FileTooLarge,
+                "patch target exceeds the workspace file limit",
+            ));
+        }
+        let (device, inode, mode) = (metadata.dev(), metadata.ino(), metadata.mode() & 0o777);
+        let mut contents = Vec::with_capacity(metadata.len() as usize);
+        file.by_ref()
+            .take(max_bytes as u64 + 1)
+            .read_to_end(&mut contents)
+            .map_err(|error| WorkspaceError::new(WorkspaceErrorKind::Io, error.to_string()))?;
+        if contents.len() > max_bytes {
+            return Err(WorkspaceError::new(
+                WorkspaceErrorKind::FileTooLarge,
+                "patch target grew beyond the workspace file limit",
+            ));
+        }
+        Ok((contents, device, inode, mode))
+    }
+
+    fn stage_file(
+        parent: &OwnedFd,
+        name: &str,
+        contents: &[u8],
+        mode: u32,
+    ) -> Result<(), WorkspaceError> {
+        let fd = openat2(
+            parent,
+            name,
+            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+            Mode::RUSR | Mode::WUSR,
+            workspace_resolve(),
+        )
+        .map_err(|error| WorkspaceError::new(WorkspaceErrorKind::Io, error.to_string()))?;
+        let result = (|| {
+            fchmod(&fd, Mode::from_raw_mode(mode))
+                .map_err(|error| WorkspaceError::new(WorkspaceErrorKind::Io, error.to_string()))?;
+            let mut file = File::from(fd);
+            file.write_all(contents)
+                .and_then(|()| file.sync_all())
+                .map_err(|error| WorkspaceError::new(WorkspaceErrorKind::Io, error.to_string()))
+        })();
+        if result.is_err() {
+            let _ = unlinkat(parent, name, AtFlags::empty());
+        }
+        result
+    }
+
+    fn cleanup_staged(files: &[PreparedFile]) -> bool {
+        let mut clean = true;
+        for item in files {
+            for name in [&item.replacement, &item.backup] {
+                if unlinkat(&item.parent, name.as_str(), AtFlags::empty()).is_err() {
+                    clean = false;
+                }
+            }
+        }
+        clean
+    }
+
+    fn rollback_staged(files: &[PreparedFile], applied: usize) {
+        for item in files[..applied].iter().rev() {
+            let _ = renameat(
+                &item.parent,
+                item.backup.as_str(),
+                &item.parent,
+                item.target.as_str(),
+            );
+            let _ = fsync(&item.parent);
+        }
+    }
+
     /// Retains an open directory handle; all workspace reads are relative to it.
     #[derive(Debug)]
     pub struct WorkspaceRoot {
         root: OwnedFd,
         binding: WorkspaceBinding,
         display_path: PathBuf,
+        invalid: bool,
     }
 
     impl WorkspaceRoot {
@@ -307,6 +429,7 @@ mod linux {
                 root,
                 binding,
                 display_path: path.to_path_buf(),
+                invalid: false,
             })
         }
 
@@ -317,6 +440,146 @@ mod linux {
         /// A display-only path. Operations never resolve paths through it.
         pub fn display_path(&self) -> &Path {
             &self.display_path
+        }
+
+        /// Applies an already-approved M024 result only after every target is
+        /// checked and all replacement and rollback files are staged.
+        pub fn apply_patch_result(
+            &mut self,
+            source_files: &std::collections::BTreeMap<String, String>,
+            result: &PatchApplicationResult,
+            patch_binding: &PatchApplicationBinding,
+        ) -> Result<(), WorkspaceError> {
+            if self.invalid {
+                return Err(WorkspaceError::new(
+                    WorkspaceErrorKind::WorkspaceInvalid,
+                    "workspace must be discarded after a failed transaction",
+                ));
+            }
+            validate_patch_application_binding(result, patch_binding, &self.binding)?;
+            validate_patch_snapshot_transition(source_files, result)?;
+
+            let mut prepared = Vec::new();
+            for path in result.changed_paths() {
+                let (parent_path, target) = path.rsplit_once('/').unwrap_or((".", path));
+                let parent = openat2(
+                    &self.root,
+                    parent_path,
+                    OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+                    Mode::empty(),
+                    workspace_resolve(),
+                )
+                .map_err(|error| WorkspaceError::new(WorkspaceErrorKind::Io, error.to_string()))?;
+                let (original, device, inode, mode) =
+                    read_target(&parent, target, MAX_WORKSPACE_FILE_BYTES)?;
+                if source_files.get(path).is_none_or(|source| source.as_bytes() != original) {
+                    cleanup_staged(&prepared);
+                    return Err(WorkspaceError::new(
+                        WorkspaceErrorKind::WorkspaceConflict,
+                        "workspace file changed since the approved snapshot was created",
+                    ));
+                }
+
+                let id = NEXT_STAGE.fetch_add(1, Ordering::Relaxed);
+                let prefix = format!(".danai-stage-{}-{id}", std::process::id());
+                let replacement = format!("{prefix}.new");
+                let backup = format!("{prefix}.old");
+                let contents = result.files().get(path).ok_or_else(|| {
+                    WorkspaceError::new(
+                        WorkspaceErrorKind::InvalidPatchSnapshot,
+                        "changed file is missing from the approved result",
+                    )
+                })?;
+
+                if let Err(error) = stage_file(&parent, &replacement, contents.as_bytes(), mode) {
+                    cleanup_staged(&prepared);
+                    return Err(error);
+                }
+                if let Err(error) = stage_file(&parent, &backup, &original, mode) {
+                    let _ = unlinkat(&parent, replacement.as_str(), AtFlags::empty());
+                    cleanup_staged(&prepared);
+                    return Err(error);
+                }
+
+                prepared.push(PreparedFile {
+                    parent,
+                    target: target.to_owned(),
+                    replacement,
+                    backup,
+                    original,
+                    device,
+                    inode,
+                });
+            }
+
+            for index in 0..prepared.len() {
+                let item = &prepared[index];
+                let current = read_target(&item.parent, &item.target, MAX_WORKSPACE_FILE_BYTES);
+                let unchanged = current.is_ok_and(|(bytes, device, inode, _)| {
+                    bytes == item.original && device == item.device && inode == item.inode
+                });
+                let replaced = unchanged
+                    && renameat(
+                        &item.parent,
+                        item.replacement.as_str(),
+                        &item.parent,
+                        item.target.as_str(),
+                    )
+                    .is_ok()
+                    && fsync(&item.parent).is_ok();
+
+                if !replaced {
+                    if index > 0 {
+                        self.invalid = true;
+                        rollback_staged(&prepared, index);
+                    }
+                    if !cleanup_staged(&prepared) {
+                        self.invalid = true;
+                    }
+                    return Err(WorkspaceError::new(
+                        if unchanged {
+                            WorkspaceErrorKind::TransactionFailed
+                        } else {
+                            WorkspaceErrorKind::WorkspaceConflict
+                        },
+                        "patch transaction stopped; discard this workspace before reuse",
+                    ));
+                }
+            }
+
+            for item in &prepared {
+                let expected = result.files().get(
+                    result.changed_paths().iter().find(|path| {
+                        path.rsplit_once('/').map_or(*path, |(_, name)| name) == item.target
+                    }).map(String::as_str).unwrap_or(""),
+                );
+                let verified = expected.is_some_and(|contents| {
+                    read_target(&item.parent, &item.target, MAX_WORKSPACE_FILE_BYTES)
+                        .is_ok_and(|(bytes, _, _, _)| bytes == contents.as_bytes())
+                });
+                if !verified {
+                    self.invalid = true;
+                    rollback_staged(&prepared, prepared.len());
+                    cleanup_staged(&prepared);
+                    return Err(WorkspaceError::new(
+                        WorkspaceErrorKind::TransactionFailed,
+                        "written files did not match the approved patch result",
+                    ));
+                }
+            }
+
+            for item in &prepared {
+                if unlinkat(&item.parent, item.backup.as_str(), AtFlags::empty()).is_err()
+                    || fsync(&item.parent).is_err()
+                {
+                    self.invalid = true;
+                    return Err(WorkspaceError::new(
+                        WorkspaceErrorKind::TransactionFailed,
+                        "patch applied but transaction cleanup failed; discard this workspace",
+                    ));
+                }
+            }
+            Ok(())
         }
 
         /// Reads one bounded regular file beneath the retained root capability.
@@ -404,6 +667,18 @@ impl WorkspaceRoot {
         Err(WorkspaceError::new(
             WorkspaceErrorKind::UnsupportedPlatform,
             "capability-safe workspaces currently require Linux openat2 support",
+        ))
+    }
+
+    pub fn apply_patch_result(
+        &mut self,
+        _source_files: &std::collections::BTreeMap<String, String>,
+        _result: &PatchApplicationResult,
+        _patch_binding: &PatchApplicationBinding,
+    ) -> Result<(), WorkspaceError> {
+        Err(WorkspaceError::new(
+            WorkspaceErrorKind::UnsupportedPlatform,
+            "patch materialization currently requires Linux openat2 support",
         ))
     }
 }
