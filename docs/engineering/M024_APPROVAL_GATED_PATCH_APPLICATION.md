@@ -2,7 +2,7 @@
 
 ## Status
 
-Partially implemented: the pure in-memory snapshot transform and approval binding are implemented. Filesystem worktree creation, durable operator approval, filesystem-safe writes, sandbox integration, and CLI orchestration are not implemented.
+Partially implemented: the pure in-memory snapshot transform and approval binding are implemented. The Linux workspace crate now materializes an approved result through staged, directory-relative replacement with preflight and rollback files. Durable operator approval, audit integration, sandbox orchestration, and CLI wiring remain incomplete.
 
 ## Objective
 
