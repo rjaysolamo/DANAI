@@ -996,6 +996,35 @@ mod tests {
     }
 
     #[test]
+    fn rejects_approval_reused_for_a_different_target() {
+        let registry = CapabilityRegistry::new();
+        let high_risk = descriptor("high-risk").with_risk_class(ToolRiskClass::High);
+        registry.register(high_risk.clone(), EchoTool).expect("register");
+        let (audit, path) = audit();
+        let issuer = ToolApprovalIssuer::new();
+        let step = step(RiskLevel::Low);
+        let input = r#"{"value":"same"}"#;
+        let approval = issuer
+            .issue_after_explicit_approval(
+                &step,
+                &high_risk,
+                Some("src/lib.rs"),
+                input.as_bytes(),
+                Duration::from_secs(30),
+            )
+            .expect("issue approval");
+        let mut changed = invocation("high-risk", input);
+        changed.target_path = Some("src/other.rs".to_owned());
+        changed.approval = Some(approval);
+        let mut policy = PolicySession::new(Policy::default()).expect("policy");
+        let result = ToolGateway::new(&registry, &mut policy, &audit).invoke(&step, changed);
+        assert!(matches!(result, Err(ToolGatewayError::InvalidApproval)));
+        assert_eq!(AuditLog::verify(&path).expect("verify").record_count, 1);
+        drop(audit);
+        fs::remove_file(path).expect("cleanup");
+    }
+
+    #[test]
     fn rejects_expired_approval_and_unbounded_lifetime() {
         let issuer = ToolApprovalIssuer::new();
         let high_risk = descriptor("high-risk")
