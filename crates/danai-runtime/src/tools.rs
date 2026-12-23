@@ -501,7 +501,9 @@ impl VerifiedSkillContext {
         files: &[SkillArtifactFile<'_>],
     ) -> Result<Self, SkillManifestError> {
         manifest.verify(files)?;
-        Ok(Self { manifest_digest: manifest.digest()? })
+        Ok(Self {
+            manifest_digest: manifest.digest()?,
+        })
     }
 
     #[must_use]
@@ -633,11 +635,15 @@ pub struct ToolInvocation {
 }
 
 impl ToolInvocation {
-    /// Binds this invocation to the same verified context used for approval.
-    #[must_use]
-    pub fn with_verified_skill_context(mut self, context: &VerifiedSkillContext) -> Self {
+    /// Rechecks the exact artifact before binding its manifest to this invocation.
+    pub fn with_verified_skill_artifact(
+        mut self,
+        manifest: &SkillManifest,
+        files: &[SkillArtifactFile<'_>],
+    ) -> Result<Self, SkillManifestError> {
+        let context = VerifiedSkillContext::verify(manifest, files)?;
         self.approval_context = Some(context.manifest_digest.as_bytes().to_vec());
-        self
+        Ok(self)
     }
 }
 
@@ -1186,8 +1192,14 @@ mod tests {
         let context = VerifiedSkillContext::verify(&manifest, &files).expect("verified artifact");
         assert_eq!(context.manifest_digest(), manifest.digest().expect("digest"));
 
-        let changed = [SkillArtifactFile { path: "SKILL.md", contents: b"changed" }];
+        let changed = [SkillArtifactFile {
+            path: "SKILL.md",
+            contents: b"changed",
+        }];
         assert!(VerifiedSkillContext::verify(&manifest, &changed).is_err());
+        assert!(invocation("high-risk", r#"{"value":"reviewed skill"}"#)
+            .with_verified_skill_artifact(&manifest, &changed)
+            .is_err());
 
         let registry = CapabilityRegistry::new();
         let high_risk = descriptor("high-risk").with_risk_class(ToolRiskClass::High);
@@ -1202,7 +1214,9 @@ mod tests {
                 &context, Duration::from_secs(30),
             )
             .expect("skill-bound approval");
-        let mut invocation = invocation("high-risk", input).with_verified_skill_context(&context);
+        let mut invocation = invocation("high-risk", input)
+            .with_verified_skill_artifact(&manifest, &files)
+            .expect("reverify artifact before invocation");
         invocation.approval = Some(approval);
         let mut policy = PolicySession::new(Policy::default()).expect("policy");
         ToolGateway::new(&registry, &mut policy, &audit)
