@@ -1097,6 +1097,13 @@ mod tests {
             )
             .expect("invoke");
         assert_eq!(output.bytes, br#"{"value":"hello"}"#);
+        assert_eq!(output.tool_id.as_str(), "echo");
+        assert_eq!(
+            output.descriptor_schema_version,
+            TOOL_DESCRIPTOR_SCHEMA_VERSION
+        );
+        assert_eq!(output.step_id, "tool-test");
+        assert!(!output.observation_id.is_nil());
         assert_eq!(AuditLog::verify(&path).expect("verify").record_count, 2);
         drop(audit);
         fs::remove_file(path).expect("cleanup");
