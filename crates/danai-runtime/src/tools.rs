@@ -9,8 +9,8 @@
 
 use danai_audit::{AuditEvent, AuditEventKind, AuditLog, AuditOutcome};
 use danai_planner::{PlanStep, VerificationCheck};
-use danai_repository::skill::{SkillArtifactFile, SkillManifest, SkillManifestError};
 use danai_policy::{ActionKind, AuthorizationDecision, AuthorizationRequest, PolicySession};
+use danai_repository::skill::{SkillArtifactFile, SkillManifest, SkillManifestError};
 use serde::{Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -1188,30 +1188,44 @@ mod tests {
             vec![SkillFileDigest::new("SKILL.md", empty_sha256).expect("file digest")],
         )
         .expect("manifest");
-        let files = [SkillArtifactFile { path: "SKILL.md", contents: b"" }];
+        let files = [SkillArtifactFile {
+            path: "SKILL.md",
+            contents: b"",
+        }];
         let context = VerifiedSkillContext::verify(&manifest, &files).expect("verified artifact");
-        assert_eq!(context.manifest_digest(), manifest.digest().expect("digest"));
+        assert_eq!(
+            context.manifest_digest(),
+            manifest.digest().expect("digest")
+        );
 
         let changed = [SkillArtifactFile {
             path: "SKILL.md",
             contents: b"changed",
         }];
         assert!(VerifiedSkillContext::verify(&manifest, &changed).is_err());
-        assert!(invocation("high-risk", r#"{"value":"reviewed skill"}"#)
-            .with_verified_skill_artifact(&manifest, &changed)
-            .is_err());
+        assert!(
+            invocation("high-risk", r#"{"value":"reviewed skill"}"#)
+                .with_verified_skill_artifact(&manifest, &changed)
+                .is_err()
+        );
 
         let registry = CapabilityRegistry::new();
         let high_risk = descriptor("high-risk").with_risk_class(ToolRiskClass::High);
-        registry.register(high_risk.clone(), EchoTool).expect("register");
+        registry
+            .register(high_risk.clone(), EchoTool)
+            .expect("register");
         let (audit, path) = audit();
         let issuer = ToolApprovalIssuer::new();
         let step = step(RiskLevel::Low);
         let input = r#"{"value":"reviewed skill"}"#;
         let approval = issuer
             .issue_after_explicit_skill_approval(
-                &step, &high_risk, Some("src/lib.rs"), input.as_bytes(),
-                &context, Duration::from_secs(30),
+                &step,
+                &high_risk,
+                Some("src/lib.rs"),
+                input.as_bytes(),
+                &context,
+                Duration::from_secs(30),
             )
             .expect("skill-bound approval");
         let mut invocation = invocation("high-risk", input)
