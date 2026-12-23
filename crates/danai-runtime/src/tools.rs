@@ -11,13 +11,14 @@ use danai_audit::{AuditEvent, AuditEventKind, AuditLog, AuditOutcome};
 use danai_planner::{PlanStep, VerificationCheck};
 use danai_policy::{ActionKind, AuthorizationDecision, AuthorizationRequest, PolicySession};
 use serde::{Serialize, de::DeserializeOwned};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt::{Display, Formatter};
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const DEFAULT_MAX_TOOL_INPUT_BYTES: usize = 64 * 1024;
 pub const DEFAULT_MAX_TOOL_OUTPUT_BYTES: usize = 256 * 1024;
@@ -29,6 +30,7 @@ pub const DEFAULT_MAX_CONCURRENT_INVOCATIONS: usize = 8;
 pub const DEFAULT_TOOL_TIMEOUT: Duration = Duration::from_secs(30);
 pub const MAX_TOOL_TIMEOUT: Duration = Duration::from_secs(300);
 pub const TOOL_DESCRIPTOR_SCHEMA_VERSION: u16 = 1;
+pub const MAX_APPROVAL_LIFETIME: Duration = Duration::from_secs(15 * 60);
 
 /// Stable, validated identifier for a registered capability.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -474,14 +476,87 @@ impl CapabilityRegistry {
     }
 }
 
-/// Per-call security inputs. These values are never inferred from tool JSON.
-#[derive(Debug, Clone)]
+/// One-shot approval bound to the exact operation the host reviewed.
+/// Fields are private and the token is deliberately not Clone.
+#[derive(Debug)]
+pub struct ToolApproval {
+    step_id: String,
+    tool_id: ToolId,
+    action: ActionKind,
+    target_path: Option<String>,
+    input_digest: [u8; 32],
+    expires_at_ms: u128,
+}
+
+/// Host-owned issuer. The host must call this only after receiving explicit
+/// approval from the authorized human or approval service.
+#[derive(Debug, Default)]
+pub struct ToolApprovalIssuer;
+
+impl ToolApprovalIssuer {
+    #[must_use]
+    pub fn new() -> Self { Self }
+
+    pub fn issue_after_explicit_approval(
+        &self,
+        step: &PlanStep,
+        descriptor: &ToolDescriptor,
+        target_path: Option<&str>,
+        input: &[u8],
+        lifetime: Duration,
+    ) -> Result<ToolApproval, ToolGatewayError> {
+        if lifetime.is_zero() || lifetime > MAX_APPROVAL_LIFETIME {
+            return Err(ToolGatewayError::InvalidApproval);
+        }
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| ToolGatewayError::InvalidApproval)?
+            .as_millis();
+        let expires_at_ms = now.checked_add(lifetime.as_millis())
+            .ok_or(ToolGatewayError::InvalidApproval)?;
+        Ok(ToolApproval {
+            step_id: step.id.clone(),
+            tool_id: descriptor.id.clone(),
+            action: descriptor.action,
+            target_path: target_path.map(str::to_owned),
+            input_digest: Sha256::digest(input).into(),
+            expires_at_ms,
+        })
+    }
+}
+
+fn validate_approval(
+    approval: &ToolApproval,
+    step: &PlanStep,
+    descriptor: &ToolDescriptor,
+    target_path: Option<&str>,
+    input: &[u8],
+) -> Result<(), ToolGatewayError> {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| ToolGatewayError::InvalidApproval)?
+        .as_millis();
+    let digest: [u8; 32] = Sha256::digest(input).into();
+    if approval.expires_at_ms <= now
+        || approval.step_id != step.id
+        || approval.tool_id != descriptor.id
+        || approval.action != descriptor.action
+        || approval.target_path.as_deref() != target_path
+        || approval.input_digest != digest
+    {
+        return Err(ToolGatewayError::InvalidApproval);
+    }
+    Ok(())
+}
+
+/// Per-call security inputs. Approval is a one-shot, non-cloneable artifact,
+/// not a caller-controlled boolean or a field in untrusted tool JSON.
+#[derive(Debug)]
 pub struct ToolInvocation {
     pub tool_id: ToolId,
     pub input: Vec<u8>,
     pub target_path: Option<String>,
-    pub high_risk_approved: bool,
-    pub patch_application_approved: bool,
+    pub approval: Option<ToolApproval>,
     pub cancellation: ToolCancellationToken,
 }
 
@@ -516,6 +591,8 @@ pub enum ToolGatewayError {
     Authorization(String),
     Audit(String),
     Execution(ToolExecutionError),
+    ApprovalRequired,
+    InvalidApproval,
 }
 
 impl Display for ToolGatewayError {
@@ -542,6 +619,8 @@ impl Display for ToolGatewayError {
             }
             Self::Audit(message) => write!(formatter, "tool audit operation failed: {message}"),
             Self::Execution(error) => Display::fmt(error, formatter),
+            Self::ApprovalRequired => write!(formatter, "tool invocation requires explicit approval"),
+            Self::InvalidApproval => write!(formatter, "tool approval is invalid, expired, or does not match this invocation"),
         }
     }
 }
@@ -593,7 +672,7 @@ impl<'a> ToolGateway<'a> {
     pub fn invoke(
         &mut self,
         step: &PlanStep,
-        invocation: ToolInvocation,
+        mut invocation: ToolInvocation,
     ) -> Result<ToolOutput, ToolGatewayError> {
         let tool = self.registry.get(&invocation.tool_id)?;
         let descriptor = tool.descriptor();
@@ -602,9 +681,37 @@ impl<'a> ToolGateway<'a> {
         }
         let _permit = self.registry.acquire_invocation()?;
 
+        let requires_approval = descriptor.risk == ToolRiskClass::High
+            || step.risk == danai_planner::RiskLevel::High
+            || descriptor.action == ActionKind::ApplyPatch;
+        let approved = if let Some(approval) = invocation.approval.take() {
+            validate_approval(
+                &approval,
+                step,
+                descriptor,
+                invocation.target_path.as_deref(),
+                &invocation.input,
+            )?;
+            true
+        } else {
+            false
+        };
+        if requires_approval && !approved {
+            self.append_audit(AuditRecord {
+                kind: AuditEventKind::ActionDenied,
+                outcome: AuditOutcome::Denied,
+                step,
+                resource_path: None,
+                input_bytes: invocation.input.len(),
+                output_bytes: 0,
+                duration_ms: 0,
+            })?;
+            return Err(ToolGatewayError::ApprovalRequired);
+        }
+
         let request = AuthorizationRequest {
             action: descriptor.action,
-            target_path: invocation.target_path,
+            target_path: invocation.target_path.clone(),
             patch_bytes: if matches!(
                 descriptor.action,
                 ActionKind::ProposePatch | ActionKind::ApplyPatch
@@ -613,8 +720,8 @@ impl<'a> ToolGateway<'a> {
             } else {
                 0
             },
-            high_risk_approved: invocation.high_risk_approved,
-            patch_application_approved: invocation.patch_application_approved,
+            high_risk_approved: approved,
+            patch_application_approved: approved,
             verification: descriptor.verification,
         };
         let authorization = match self.policy.authorize(step, &request) {
@@ -782,8 +889,7 @@ mod tests {
             tool_id: ToolId::new(id).expect("valid ID"),
             input: input.as_bytes().to_vec(),
             target_path: Some("src/lib.rs".to_owned()),
-            high_risk_approved: false,
-            patch_application_approved: false,
+            approval: None,
             cancellation: ToolCancellationToken::default(),
         }
     }
