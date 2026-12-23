@@ -40,7 +40,10 @@ impl Display for GitWorktreeError {
             }
             Self::AlreadyExists => write!(f, "task workspace already exists"),
             Self::EscapedWorkspace => write!(f, "worktree path escaped its managed parent"),
-            Self::IdentityMismatch => write!(f, "worktree identity or base revision no longer matches its binding"),
+            Self::IdentityMismatch => write!(
+                f,
+                "worktree identity or base revision no longer matches its binding"
+            ),
             Self::Git(message) | Self::Io(message) => f.write_str(message),
         }
     }
@@ -166,7 +169,10 @@ impl GitWorktree {
     pub fn inspect(&self) -> Result<GitWorktreeState, GitWorktreeError> {
         let current = fs::canonicalize(&self.path)
             .map_err(|error| GitWorktreeError::Io(error.to_string()))?;
-        if current != self.path || current == self.managed_parent || !current.starts_with(&self.managed_parent) {
+        if current != self.path
+            || current == self.managed_parent
+            || !current.starts_with(&self.managed_parent)
+        {
             return Err(GitWorktreeError::EscapedWorkspace);
         }
 
@@ -470,7 +476,10 @@ mod tests {
         git(worktree.path(), &["add", "source.txt"]);
         git(worktree.path(), &["commit", "-qm", "unexpected commit"]);
 
-        assert_eq!(worktree.inspect().expect_err("reject changed HEAD"), GitWorktreeError::IdentityMismatch);
+        assert_eq!(
+            worktree.inspect().expect_err("reject changed HEAD"),
+            GitWorktreeError::IdentityMismatch
+        );
     }
 
     #[test]
