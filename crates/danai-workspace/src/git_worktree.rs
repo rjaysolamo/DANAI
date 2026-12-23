@@ -615,6 +615,26 @@ mod tests {
     }
 
     #[test]
+    fn audited_removal_does_not_remove_worktree_when_start_audit_fails() {
+        let (_temp, repository, parent, binding) = fixture();
+        let audit_path = parent.join("audit.jsonl");
+        let audit = AuditLog::open(&audit_path).expect("open audit log");
+        let worktree = GitWorktree::create(&repository, &parent, binding).expect("create worktree");
+        let path = worktree.path().to_path_buf();
+        fs::write(&audit_path, b"corrupt\\n").expect("corrupt audit log");
+
+        assert!(matches!(
+            worktree.remove_audited(&audit),
+            Err(GitWorktreeError::Audit(_))
+        ));
+        assert!(path.is_dir(), "worktree must remain when start audit fails");
+        git(
+            &repository,
+            &["worktree", "remove", path.to_str().expect("worktree path")],
+        );
+    }
+
+    #[test]
     fn audited_removal_records_failure_and_preserves_dirty_worktree() {
         let (_temp, repository, parent, binding) = fixture();
         let audit_path = parent.join("audit.jsonl");
