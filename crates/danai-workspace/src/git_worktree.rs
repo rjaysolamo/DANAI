@@ -69,11 +69,19 @@ impl GitWorktree {
 
         let repository = fs::canonicalize(repository.as_ref())
             .map_err(|error| GitWorktreeError::Io(error.to_string()))?;
-        if !repository.is_dir() || git_output(&repository, ["rev-parse", "--show-toplevel"]).is_err() {
+        if !repository.is_dir()
+            || git_output(&repository, ["rev-parse", "--show-toplevel"]).is_err()
+        {
             return Err(GitWorktreeError::InvalidRepository);
         }
 
-        let managed_parent = fs::canonicalize(managed_parent.as_ref())
+        let requested_parent = managed_parent.as_ref();
+        let requested_metadata = fs::symlink_metadata(requested_parent)
+            .map_err(|error| GitWorktreeError::Io(error.to_string()))?;
+        if requested_metadata.file_type().is_symlink() || !requested_metadata.is_dir() {
+            return Err(GitWorktreeError::InvalidWorkspaceParent);
+        }
+        let managed_parent = fs::canonicalize(requested_parent)
             .map_err(|error| GitWorktreeError::Io(error.to_string()))?;
         validate_private_directory(&managed_parent)?;
 
@@ -293,8 +301,14 @@ mod tests {
         let (_temp, repository, parent, binding) = fixture();
         let worktree = GitWorktree::create(&repository, &parent, binding.clone())
             .expect("create worktree");
-        assert_eq!(fs::read_to_string(repository.join("source.txt")).expect("source"), "base\n");
-        assert_eq!(fs::read_to_string(worktree.path().join("source.txt")).expect("worktree"), "base\n");
+        assert_eq!(
+            fs::read_to_string(repository.join("source.txt")).expect("source"),
+            "base\n"
+        );
+        assert_eq!(
+            fs::read_to_string(worktree.path().join("source.txt")).expect("worktree"),
+            "base\n"
+        );
         assert_eq!(worktree.binding(), &binding);
         worktree.remove().expect("remove clean worktree");
     }
