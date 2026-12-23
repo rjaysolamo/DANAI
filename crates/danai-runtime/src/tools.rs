@@ -157,7 +157,11 @@ impl ToolDescriptor {
 
     /// Overrides the declared side-effect and risk classification.
     #[must_use]
-    pub fn with_security_classification(mut self, side_effect: ToolSideEffect, risk: ToolRiskClass) -> Self {
+    pub fn with_security_classification(
+        mut self,
+        side_effect: ToolSideEffect,
+        risk: ToolRiskClass,
+    ) -> Self {
         self.side_effect = side_effect;
         self.risk = risk;
         self
@@ -181,7 +185,12 @@ impl ToolDescriptor {
             || self.schema_version != TOOL_DESCRIPTOR_SCHEMA_VERSION
             || self.required_capabilities.is_empty()
             || self.required_capabilities.len() > 8
-            || self.required_capabilities.iter().collect::<std::collections::BTreeSet<_>>().len() != self.required_capabilities.len()
+            || self
+                .required_capabilities
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+                != self.required_capabilities.len()
             || self.description.trim().is_empty()
             || self.description.len() > MAX_TOOL_DESCRIPTION_BYTES
             || self.description.chars().any(char::is_control)
@@ -204,28 +213,49 @@ impl ToolDescriptor {
 pub struct ToolCancellationToken(Arc<AtomicBool>);
 
 impl ToolCancellationToken {
-    pub fn cancel(&self) { self.0.store(true, Ordering::Release); }
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::Release);
+    }
     #[must_use]
-    pub fn is_cancelled(&self) -> bool { self.0.load(Ordering::Acquire) }
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
 }
 
 /// Deadline and cancellation context passed to every typed implementation.
 /// Adapters must call `check` before expensive and side-effecting operations.
 #[derive(Debug, Clone)]
-pub struct ToolExecutionContext { deadline: Instant, cancellation: ToolCancellationToken }
+pub struct ToolExecutionContext {
+    deadline: Instant,
+    cancellation: ToolCancellationToken,
+}
 
 impl ToolExecutionContext {
-    fn new(timeout: Duration, cancellation: ToolCancellationToken) -> Result<Self, ToolGatewayError> {
-        let deadline = Instant::now().checked_add(timeout).ok_or(ToolGatewayError::InvalidDescriptor)?;
-        Ok(Self { deadline, cancellation })
+    fn new(
+        timeout: Duration,
+        cancellation: ToolCancellationToken,
+    ) -> Result<Self, ToolGatewayError> {
+        let deadline = Instant::now()
+            .checked_add(timeout)
+            .ok_or(ToolGatewayError::InvalidDescriptor)?;
+        Ok(Self {
+            deadline,
+            cancellation,
+        })
     }
     pub fn check(&self) -> Result<(), ToolExecutionError> {
-        if self.cancellation.is_cancelled() { return Err(ToolExecutionError::new("cancelled")); }
-        if Instant::now() >= self.deadline { return Err(ToolExecutionError::new("deadline_exceeded")); }
+        if self.cancellation.is_cancelled() {
+            return Err(ToolExecutionError::new("cancelled"));
+        }
+        if Instant::now() >= self.deadline {
+            return Err(ToolExecutionError::new("deadline_exceeded"));
+        }
         Ok(())
     }
     #[must_use]
-    pub fn is_cancelled(&self) -> bool { self.cancellation.is_cancelled() }
+    pub fn is_cancelled(&self) -> bool {
+        self.cancellation.is_cancelled()
+    }
 }
 
 /// Implement this for a concrete, statically typed capability.
@@ -613,7 +643,10 @@ impl<'a> ToolGateway<'a> {
             duration_ms: 0,
         })?;
 
-        let context = ToolExecutionContext::new(descriptor.max_execution_time, invocation.cancellation.clone())?;
+        let context = ToolExecutionContext::new(
+            descriptor.max_execution_time,
+            invocation.cancellation.clone(),
+        )?;
         let started = Instant::now();
         let result = tool.invoke(&invocation.input, &authorization, &context);
         let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -789,13 +822,15 @@ mod tests {
     #[test]
     fn cancellation_is_checked_before_typed_tool_execution() {
         let registry = CapabilityRegistry::new();
-        registry.register(descriptor("echo"), EchoTool).expect("register");
+        registry
+            .register(descriptor("echo"), EchoTool)
+            .expect("register");
         let (audit, path) = audit();
         let mut policy = PolicySession::new(Policy::default()).expect("policy");
         let mut request = invocation("echo", r#"{"value":"hello"}"#);
         request.cancellation.cancel();
-        let result = ToolGateway::new(&registry, &mut policy, &audit)
-            .invoke(&step(RiskLevel::Low), request);
+        let result =
+            ToolGateway::new(&registry, &mut policy, &audit).invoke(&step(RiskLevel::Low), request);
         assert!(matches!(result, Err(ToolGatewayError::Execution(_))));
         assert_eq!(AuditLog::verify(&path).expect("verify").record_count, 2);
         drop(audit);
