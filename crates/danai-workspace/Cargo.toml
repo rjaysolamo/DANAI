@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+danai-audit = { path = "../danai-audit" }
 danai-patch = { path = "../danai-patch" }
 rustix.workspace = true
 
