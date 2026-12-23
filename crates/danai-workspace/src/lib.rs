@@ -292,7 +292,7 @@ mod linux {
         }
         let (device, inode, mode) = (metadata.dev(), metadata.ino(), metadata.mode() & 0o777);
         let mut contents = Vec::with_capacity(metadata.len() as usize);
-        file.by_ref()
+        Read::by_ref(&mut file)
             .take(max_bytes as u64 + 1)
             .read_to_end(&mut contents)
             .map_err(|error| WorkspaceError::new(WorkspaceErrorKind::Io, error.to_string()))?;
@@ -665,7 +665,7 @@ mod linux {
 
             let mut file = File::from(file);
             let mut contents = Vec::with_capacity(metadata.st_size as usize);
-            file.by_ref()
+            Read::by_ref(&mut file)
                 .take(max_bytes as u64 + 1)
                 .read_to_end(&mut contents)
                 .map_err(|error| WorkspaceError::new(WorkspaceErrorKind::Io, error.to_string()))?;
