@@ -681,13 +681,24 @@ impl<'a> ToolGateway<'a> {
             || step.risk == danai_planner::RiskLevel::High
             || descriptor.action == ActionKind::ApplyPatch;
         let approved = if let Some(approval) = invocation.approval.take() {
-            validate_approval(
+            if let Err(error) = validate_approval(
                 &approval,
                 step,
                 descriptor,
                 invocation.target_path.as_deref(),
                 &invocation.input,
-            )?;
+            ) {
+                self.append_audit(AuditRecord {
+                    kind: AuditEventKind::ActionDenied,
+                    outcome: AuditOutcome::Denied,
+                    step,
+                    resource_path: None,
+                    input_bytes: invocation.input.len(),
+                    output_bytes: 0,
+                    duration_ms: 0,
+                })?;
+                return Err(error);
+            }
             true
         } else {
             false
@@ -1007,6 +1018,24 @@ mod tests {
                 br#"{"value":"x"}"#,
             ),
             Err(ToolGatewayError::InvalidApproval)
+        ));
+    }
+
+    #[test]
+    fn rejects_descriptor_capability_and_side_effect_spoofing() {
+        let registry = CapabilityRegistry::new();
+        let mut extra_capability = descriptor("extra-capability");
+        extra_capability.required_capabilities.push(ToolCapability::PatchApplication);
+        assert!(matches!(
+            registry.register(extra_capability, EchoTool),
+            Err(ToolGatewayError::InvalidDescriptor)
+        ));
+
+        let mut wrong_effect = descriptor("wrong-effect");
+        wrong_effect.side_effect = ToolSideEffect::Network;
+        assert!(matches!(
+            registry.register(wrong_effect, EchoTool),
+            Err(ToolGatewayError::InvalidDescriptor)
         ));
     }
 
