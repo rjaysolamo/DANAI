@@ -170,7 +170,7 @@ impl ToolDescriptor {
 }
 
 /// Cooperative cancellation shared by the host and a running tool.
-#[derive(Clone, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct ToolCancellationToken(Arc<AtomicBool>);
 
 impl ToolCancellationToken {
@@ -723,6 +723,35 @@ mod tests {
             patch_application_approved: false,
             cancellation: ToolCancellationToken::default(),
         }
+    }
+
+    #[test]
+    fn rejects_invalid_tool_deadline_configuration() {
+        let descriptor = descriptor("deadline");
+        assert!(matches!(
+            descriptor.clone().with_max_execution_time(Duration::ZERO),
+            Err(ToolGatewayError::InvalidDescriptor)
+        ));
+        assert!(matches!(
+            descriptor.with_max_execution_time(MAX_TOOL_TIMEOUT + Duration::from_millis(1)),
+            Err(ToolGatewayError::InvalidDescriptor)
+        ));
+    }
+
+    #[test]
+    fn cancellation_is_checked_before_typed_tool_execution() {
+        let registry = CapabilityRegistry::new();
+        registry.register(descriptor("echo"), EchoTool).expect("register");
+        let (audit, path) = audit();
+        let mut policy = PolicySession::new(Policy::default()).expect("policy");
+        let mut request = invocation("echo", r#"{"value":"hello"}"#);
+        request.cancellation.cancel();
+        let result = ToolGateway::new(&registry, &mut policy, &audit)
+            .invoke(&step(RiskLevel::Low), request);
+        assert!(matches!(result, Err(ToolGatewayError::Execution(_))));
+        assert_eq!(AuditLog::verify(&path).expect("verify").record_count, 2);
+        drop(audit);
+        fs::remove_file(path).expect("cleanup");
     }
 
     #[test]
