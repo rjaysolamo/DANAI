@@ -1071,17 +1071,30 @@ mod tests {
         let step = step(RiskLevel::Low);
         let input = r#"{"value":"run reviewed skill"}"#;
         let reviewed_manifest = b"manifest-digest-v1";
+
         let approval = issuer
             .issue_after_explicit_approval_with_context(
                 &step, &high_risk, Some("src/lib.rs"), input.as_bytes(),
                 Some(reviewed_manifest), Duration::from_secs(30),
             )
             .expect("issue context-bound approval");
+        let mut approved = invocation("high-risk", input);
+        approved.approval_context = Some(reviewed_manifest.to_vec());
+        approved.approval = Some(approval);
+        let mut policy = PolicySession::new(Policy::default()).expect("policy");
+        ToolGateway::new(&registry, &mut policy, &audit)
+            .invoke(&step, approved)
+            .expect("matching manifest context is approved");
 
+        let approval = issuer
+            .issue_after_explicit_approval_with_context(
+                &step, &high_risk, Some("src/lib.rs"), input.as_bytes(),
+                Some(reviewed_manifest), Duration::from_secs(30),
+            )
+            .expect("issue another context-bound approval");
         let mut changed = invocation("high-risk", input);
         changed.approval_context = Some(b"manifest-digest-v2".to_vec());
         changed.approval = Some(approval);
-        let mut policy = PolicySession::new(Policy::default()).expect("policy");
         assert!(matches!(
             ToolGateway::new(&registry, &mut policy, &audit).invoke(&step, changed),
             Err(ToolGatewayError::InvalidApproval)
