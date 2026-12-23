@@ -506,7 +506,12 @@ impl ToolApprovalIssuer {
         lifetime: Duration,
     ) -> Result<ToolApproval, ToolGatewayError> {
         self.issue_after_explicit_approval_with_context(
-            step, descriptor, target_path, input, None, lifetime,
+            step,
+            descriptor,
+            target_path,
+            input,
+            None,
+            lifetime,
         )
     }
 
@@ -1065,7 +1070,9 @@ mod tests {
     fn approval_is_bound_to_exact_skill_manifest_context() {
         let registry = CapabilityRegistry::new();
         let high_risk = descriptor("high-risk").with_risk_class(ToolRiskClass::High);
-        registry.register(high_risk.clone(), EchoTool).expect("register");
+        registry
+            .register(high_risk.clone(), EchoTool)
+            .expect("register");
         let (audit, path) = audit();
         let issuer = ToolApprovalIssuer::new();
         let step = step(RiskLevel::Low);
@@ -1074,8 +1081,12 @@ mod tests {
 
         let approval = issuer
             .issue_after_explicit_approval_with_context(
-                &step, &high_risk, Some("src/lib.rs"), input.as_bytes(),
-                Some(reviewed_manifest), Duration::from_secs(30),
+                &step,
+                &high_risk,
+                Some("src/lib.rs"),
+                input.as_bytes(),
+                Some(reviewed_manifest),
+                Duration::from_secs(30),
             )
             .expect("issue context-bound approval");
         let mut approved = invocation("high-risk", input);
@@ -1088,8 +1099,12 @@ mod tests {
 
         let approval = issuer
             .issue_after_explicit_approval_with_context(
-                &step, &high_risk, Some("src/lib.rs"), input.as_bytes(),
-                Some(reviewed_manifest), Duration::from_secs(30),
+                &step,
+                &high_risk,
+                Some("src/lib.rs"),
+                input.as_bytes(),
+                Some(reviewed_manifest),
+                Duration::from_secs(30),
             )
             .expect("issue another context-bound approval");
         let mut changed = invocation("high-risk", input);
