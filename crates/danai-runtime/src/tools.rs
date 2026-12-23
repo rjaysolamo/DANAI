@@ -756,6 +756,24 @@ mod tests {
     }
 
     #[test]
+    fn rejects_unsupported_or_inconsistent_descriptor_versions() {
+        let registry = CapabilityRegistry::new();
+        let mut unsupported = descriptor("unsupported");
+        unsupported.schema_version = TOOL_DESCRIPTOR_SCHEMA_VERSION + 1;
+        assert!(matches!(
+            registry.register(unsupported, EchoTool),
+            Err(ToolGatewayError::InvalidDescriptor)
+        ));
+
+        let mut inconsistent = descriptor("inconsistent");
+        inconsistent.required_capabilities.clear();
+        assert!(matches!(
+            registry.register(inconsistent, EchoTool),
+            Err(ToolGatewayError::InvalidDescriptor)
+        ));
+    }
+
+    #[test]
     fn rejects_invalid_tool_deadline_configuration() {
         let descriptor = descriptor("deadline");
         assert!(matches!(
