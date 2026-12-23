@@ -27,7 +27,10 @@ pub struct SkillFileDigest {
 }
 
 impl SkillFileDigest {
-    pub fn new(path: impl Into<String>, sha256: impl Into<String>) -> Result<Self, SkillManifestError> {
+    pub fn new(
+        path: impl Into<String>,
+        sha256: impl Into<String>,
+    ) -> Result<Self, SkillManifestError> {
         let value = Self {
             path: path.into(),
             sha256: sha256.into(),
@@ -99,7 +102,10 @@ impl SkillManifest {
     ///
     /// This proves integrity against the supplied manifest only. It does not
     /// establish that the publisher, instructions, or code are safe.
-    pub fn verify(&self, files: &[SkillArtifactFile<'_>]) -> Result<SkillVerification, SkillManifestError> {
+    pub fn verify(
+        &self,
+        files: &[SkillArtifactFile<'_>],
+    ) -> Result<SkillVerification, SkillManifestError> {
         self.validate()?;
         if files.len() != self.files.len() {
             return Err(SkillManifestError::FileSetMismatch);
@@ -241,7 +247,9 @@ fn validate_path(path: &str) -> Result<(), SkillManifestError> {
         || path.contains('\\')
         || path.contains(':')
         || path.chars().any(char::is_control)
-        || path.split('/').any(|part| part.is_empty() || matches!(part, "." | ".."))
+        || path
+            .split('/')
+            .any(|part| part.is_empty() || matches!(part, "." | ".."))
     {
         return Err(SkillManifestError::InvalidPath);
     }
@@ -284,14 +292,23 @@ mod tests {
         let manifest = SkillManifest::new(
             "https://example.test/skills/demo",
             "a".repeat(40),
-            vec![file_digest("scripts/check.sh", script), file_digest("SKILL.md", readme)],
+            vec![
+                file_digest("scripts/check.sh", script),
+                file_digest("SKILL.md", readme),
+            ],
         )
         .expect("valid manifest");
 
         let result = manifest
             .verify(&[
-                SkillArtifactFile { path: "SKILL.md", contents: readme },
-                SkillArtifactFile { path: "scripts/check.sh", contents: script },
+                SkillArtifactFile {
+                    path: "SKILL.md",
+                    contents: readme,
+                },
+                SkillArtifactFile {
+                    path: "scripts/check.sh",
+                    contents: script,
+                },
             ])
             .expect("exact artifact verifies");
 
@@ -310,7 +327,10 @@ mod tests {
         .expect("valid manifest");
 
         assert_eq!(
-            manifest.verify(&[SkillArtifactFile { path: "SKILL.md", contents: b"changed" }]),
+            manifest.verify(&[SkillArtifactFile {
+                path: "SKILL.md",
+                contents: b"changed",
+            }]),
             Err(SkillManifestError::DigestMismatch)
         );
     }
@@ -327,15 +347,27 @@ mod tests {
         assert_eq!(manifest.verify(&[]), Err(SkillManifestError::FileSetMismatch));
         assert_eq!(
             manifest.verify(&[
-                SkillArtifactFile { path: "SKILL.md", contents: b"ok" },
-                SkillArtifactFile { path: "extra.txt", contents: b"extra" },
+                SkillArtifactFile {
+                    path: "SKILL.md",
+                    contents: b"ok",
+                },
+                SkillArtifactFile {
+                    path: "extra.txt",
+                    contents: b"extra",
+                },
             ]),
             Err(SkillManifestError::FileSetMismatch)
         );
         assert_eq!(
             manifest.verify(&[
-                SkillArtifactFile { path: "SKILL.md", contents: b"ok" },
-                SkillArtifactFile { path: "SKILL.md", contents: b"ok" },
+                SkillArtifactFile {
+                    path: "SKILL.md",
+                    contents: b"ok",
+                },
+                SkillArtifactFile {
+                    path: "SKILL.md",
+                    contents: b"ok",
+                },
             ]),
             Err(SkillManifestError::DuplicatePath)
         );
@@ -343,7 +375,14 @@ mod tests {
 
     #[test]
     fn rejects_traversal_and_non_portable_paths() {
-        for path in ["../secret", "/absolute", "a/../b", "a//b", "a\\b", "C:/secret"] {
+        for path in [
+            "../secret",
+            "/absolute",
+            "a/../b",
+            "a//b",
+            "a\\b",
+            "C:/secret",
+        ] {
             assert_eq!(
                 SkillFileDigest::new(path, "0".repeat(64)),
                 Err(SkillManifestError::InvalidPath),
@@ -378,7 +417,10 @@ mod tests {
         )
         .expect("manifest can describe content larger than allowed");
         assert_eq!(
-            manifest.verify(&[SkillArtifactFile { path: "SKILL.md", contents: &oversized }]),
+            manifest.verify(&[SkillArtifactFile {
+                path: "SKILL.md",
+                contents: &oversized,
+            }]),
             Err(SkillManifestError::FileTooLarge)
         );
     }
@@ -397,6 +439,9 @@ mod tests {
             vec![file_digest("SKILL.md", b"first")],
         )
         .expect("changed manifest");
-        assert_ne!(first.digest().expect("digest"), changed.digest().expect("digest"));
+        assert_ne!(
+            first.digest().expect("digest"),
+            changed.digest().expect("digest")
+        );
     }
 }
