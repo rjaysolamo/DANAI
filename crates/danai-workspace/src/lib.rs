@@ -225,13 +225,14 @@ mod linux {
     use super::*;
     use rustix::fd::OwnedFd;
     use rustix::fs::{
-        FileType, Mode, OFlags, ResolveFlags, fchmod, fstat, fsync, open, openat2, renameat, unlinkat, AtFlags,
+        AtFlags, FileType, Mode, OFlags, ResolveFlags, fchmod, fstat, fsync, open, openat2,
+        renameat, unlinkat,
     };
     use std::fs::File;
     use std::io::{Read, Write};
     use std::os::unix::fs::MetadataExt;
-    use std::sync::atomic::{AtomicU64, Ordering};
     use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU64, Ordering};
 
     fn root_resolve() -> ResolveFlags {
         ResolveFlags::BENEATH | ResolveFlags::NO_MAGICLINKS | ResolveFlags::NO_SYMLINKS
@@ -473,7 +474,10 @@ mod linux {
                     Ok(parent) => parent,
                     Err(error) => {
                         cleanup_staged(&prepared);
-                        return Err(WorkspaceError::new(WorkspaceErrorKind::Io, error.to_string()));
+                        return Err(WorkspaceError::new(
+                            WorkspaceErrorKind::Io,
+                            error.to_string(),
+                        ));
                     }
                 };
                 let (original, device, inode, mode) =
@@ -484,7 +488,10 @@ mod linux {
                             return Err(error);
                         }
                     };
-                if source_files.get(path).is_none_or(|source| source.as_bytes() != original) {
+                if source_files
+                    .get(path)
+                    .is_none_or(|source| source.as_bytes() != original.as_slice())
+                {
                     cleanup_staged(&prepared);
                     return Err(WorkspaceError::new(
                         WorkspaceErrorKind::WorkspaceConflict,
@@ -939,8 +946,7 @@ mod tests {
         source: &std::collections::BTreeMap<String, String>,
     ) -> (PatchApplicationBinding, PatchApplicationResult) {
         use danai_patch::{
-            PatchApplicationRequest, apply_reviewed_patch_to_snapshot,
-            confirm_patch_application,
+            PatchApplicationRequest, apply_reviewed_patch_to_snapshot, confirm_patch_application,
         };
         use danai_planner::{PathScope, PlanStep, RiskLevel};
         use danai_policy::{Policy, PolicySession};
@@ -963,8 +969,8 @@ mod tests {
             risk: RiskLevel::Low,
         };
         let patch = "diff --git a/src/lib.rs b/src/lib.rs\nindex 1234567..abcdef0 100644\n--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1,2 +1,3 @@\n pub fn old() {}\n+// approved\n pub fn tail() {}\n";
-        let approval = confirm_patch_application(patch, &binding, &step, source)
-            .expect("confirm patch");
+        let approval =
+            confirm_patch_application(patch, &binding, &step, source).expect("confirm patch");
         let mut review_policy = PolicySession::new(Policy::default()).expect("review policy");
         let mut application_policy = PolicySession::new(Policy {
             allow_patch_application: true,
@@ -1033,7 +1039,6 @@ mod tests {
             "changed outside approval\n"
         );
     }
-
 }
 
 mod git_worktree;
