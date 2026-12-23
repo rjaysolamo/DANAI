@@ -244,6 +244,7 @@ mod linux {
     static NEXT_STAGE: AtomicU64 = AtomicU64::new(0);
 
     struct PreparedFile {
+        path: String,
         parent: OwnedFd,
         target: String,
         replacement: String,
@@ -462,16 +463,27 @@ mod linux {
             let mut prepared = Vec::new();
             for path in result.changed_paths() {
                 let (parent_path, target) = path.rsplit_once('/').unwrap_or((".", path));
-                let parent = openat2(
+                let parent = match openat2(
                     &self.root,
                     parent_path,
                     OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
                     Mode::empty(),
                     workspace_resolve(),
-                )
-                .map_err(|error| WorkspaceError::new(WorkspaceErrorKind::Io, error.to_string()))?;
+                ) {
+                    Ok(parent) => parent,
+                    Err(error) => {
+                        cleanup_staged(&prepared);
+                        return Err(WorkspaceError::new(WorkspaceErrorKind::Io, error.to_string()));
+                    }
+                };
                 let (original, device, inode, mode) =
-                    read_target(&parent, target, MAX_WORKSPACE_FILE_BYTES)?;
+                    match read_target(&parent, target, MAX_WORKSPACE_FILE_BYTES) {
+                        Ok(target) => target,
+                        Err(error) => {
+                            cleanup_staged(&prepared);
+                            return Err(error);
+                        }
+                    };
                 if source_files.get(path).is_none_or(|source| source.as_bytes() != original) {
                     cleanup_staged(&prepared);
                     return Err(WorkspaceError::new(
@@ -484,12 +496,18 @@ mod linux {
                 let prefix = format!(".danai-stage-{}-{id}", std::process::id());
                 let replacement = format!("{prefix}.new");
                 let backup = format!("{prefix}.old");
-                let contents = result.files().get(path).ok_or_else(|| {
-                    WorkspaceError::new(
-                        WorkspaceErrorKind::InvalidPatchSnapshot,
-                        "changed file is missing from the approved result",
-                    )
-                })?;
+                let contents = match result.files().get(path) {
+                    Some(contents) => contents,
+                    None => {
+                        let _ = unlinkat(&parent, replacement.as_str(), AtFlags::empty());
+                        let _ = unlinkat(&parent, backup.as_str(), AtFlags::empty());
+                        cleanup_staged(&prepared);
+                        return Err(WorkspaceError::new(
+                            WorkspaceErrorKind::InvalidPatchSnapshot,
+                            "changed file is missing from the approved result",
+                        ));
+                    }
+                };
 
                 if let Err(error) = stage_file(&parent, &replacement, contents.as_bytes(), mode) {
                     cleanup_staged(&prepared);
@@ -502,6 +520,7 @@ mod linux {
                 }
 
                 prepared.push(PreparedFile {
+                    path: path.clone(),
                     parent,
                     target: target.to_owned(),
                     replacement,
@@ -518,17 +537,7 @@ mod linux {
                 let unchanged = current.is_ok_and(|(bytes, device, inode, _)| {
                     bytes == item.original && device == item.device && inode == item.inode
                 });
-                let replaced = unchanged
-                    && renameat(
-                        &item.parent,
-                        item.replacement.as_str(),
-                        &item.parent,
-                        item.target.as_str(),
-                    )
-                    .is_ok()
-                    && fsync(&item.parent).is_ok();
-
-                if !replaced {
+                if !unchanged {
                     if index > 0 {
                         self.invalid = true;
                         rollback_staged(&prepared, index);
@@ -537,23 +546,43 @@ mod linux {
                         self.invalid = true;
                     }
                     return Err(WorkspaceError::new(
-                        if unchanged {
-                            WorkspaceErrorKind::TransactionFailed
-                        } else {
-                            WorkspaceErrorKind::WorkspaceConflict
-                        },
+                        WorkspaceErrorKind::WorkspaceConflict,
+                        "workspace changed during patch application; discard before reuse",
+                    ));
+                }
+                if renameat(
+                    &item.parent,
+                    item.replacement.as_str(),
+                    &item.parent,
+                    item.target.as_str(),
+                )
+                .is_err()
+                {
+                    if index > 0 {
+                        self.invalid = true;
+                        rollback_staged(&prepared, index);
+                    }
+                    if !cleanup_staged(&prepared) {
+                        self.invalid = true;
+                    }
+                    return Err(WorkspaceError::new(
+                        WorkspaceErrorKind::TransactionFailed,
                         "patch transaction stopped; discard this workspace before reuse",
+                    ));
+                }
+                if fsync(&item.parent).is_err() {
+                    self.invalid = true;
+                    rollback_staged(&prepared, index + 1);
+                    cleanup_staged(&prepared);
+                    return Err(WorkspaceError::new(
+                        WorkspaceErrorKind::TransactionFailed,
+                        "patch transaction could not sync; discard this workspace before reuse",
                     ));
                 }
             }
 
             for item in &prepared {
-                let expected = result.files().get(
-                    result.changed_paths().iter().find(|path| {
-                        path.rsplit_once('/').map_or(*path, |(_, name)| name) == item.target
-                    }).map(String::as_str).unwrap_or(""),
-                );
-                let verified = expected.is_some_and(|contents| {
+                let verified = result.files().get(&item.path).is_some_and(|contents| {
                     read_target(&item.parent, &item.target, MAX_WORKSPACE_FILE_BYTES)
                         .is_ok_and(|(bytes, _, _, _)| bytes == contents.as_bytes())
                 });
