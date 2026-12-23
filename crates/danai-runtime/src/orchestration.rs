@@ -74,21 +74,33 @@ pub enum FailureReason {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
 pub enum StepState {
-    Pending { attempts: u32 },
+    Pending {
+        attempts: u32,
+    },
     Running {
         attempt: u32,
         started_at_unix_ms: u64,
         deadline_at_unix_ms: u64,
     },
-    Succeeded { attempts: u32 },
-    Failed { attempts: u32, reason: FailureReason },
-    Blocked { reason: BlockReason },
+    Succeeded {
+        attempts: u32,
+    },
+    Failed {
+        attempts: u32,
+        reason: FailureReason,
+    },
+    Blocked {
+        reason: BlockReason,
+    },
     Cancelled,
 }
 
 impl StepState {
     fn is_terminal(&self) -> bool {
-        matches!(self, Self::Succeeded { .. } | Self::Failed { .. } | Self::Blocked { .. } | Self::Cancelled)
+        matches!(
+            self,
+            Self::Succeeded { .. } | Self::Failed { .. } | Self::Blocked { .. } | Self::Cancelled
+        )
     }
 }
 
@@ -130,7 +142,9 @@ impl Display for OrchestrationError {
             Self::InvalidPlan(message) => write!(formatter, "invalid plan: {message}"),
             Self::InvalidLimits => write!(formatter, "orchestration limits are invalid"),
             Self::InvalidCheckpoint => write!(formatter, "orchestration checkpoint is invalid"),
-            Self::CheckpointTooLarge => write!(formatter, "orchestration checkpoint exceeds its size limit"),
+            Self::CheckpointTooLarge => {
+                write!(formatter, "orchestration checkpoint exceeds its size limit")
+            }
             Self::UnknownStep => write!(formatter, "plan step does not exist"),
             Self::StepNotRunning => write!(formatter, "plan step is not currently running"),
             Self::InvalidTimestamp => write!(formatter, "timestamp is invalid or moved backwards"),
@@ -161,9 +175,11 @@ impl PlanOrchestrator {
         let run_deadline_unix_ms = now_unix_ms
             .checked_add(limits.max_run_duration_ms)
             .ok_or(OrchestrationError::InvalidTimestamp)?;
-        let steps = plan.steps.iter().map(|step| {
-            (step.id.clone(), StepState::Pending { attempts: 0 })
-        }).collect();
+        let steps = plan
+            .steps
+            .iter()
+            .map(|step| (step.id.clone(), StepState::Pending { attempts: 0 }))
+            .collect();
         Ok(Self {
             checkpoint: OrchestrationCheckpoint {
                 schema_version: CHECKPOINT_SCHEMA_VERSION,
@@ -185,19 +201,34 @@ impl PlanOrchestrator {
         }
         let checkpoint: OrchestrationCheckpoint =
             serde_json::from_slice(bytes).map_err(|_| OrchestrationError::InvalidCheckpoint)?;
-        checkpoint.plan.validate().map_err(|_| OrchestrationError::InvalidCheckpoint)?;
+        checkpoint
+            .plan
+            .validate()
+            .map_err(|_| OrchestrationError::InvalidCheckpoint)?;
         checkpoint.limits.validate()?;
         if checkpoint.schema_version != CHECKPOINT_SCHEMA_VERSION
             || checkpoint.run_deadline_unix_ms <= checkpoint.created_at_unix_ms
             || checkpoint.steps.len() != checkpoint.plan.steps.len()
-            || checkpoint.plan.steps.iter().any(|step| !checkpoint.steps.contains_key(&step.id))
-            || checkpoint.steps.keys().any(|id| !checkpoint.plan.steps.iter().any(|step| &step.id == id))
+            || checkpoint
+                .plan
+                .steps
+                .iter()
+                .any(|step| !checkpoint.steps.contains_key(&step.id))
+            || checkpoint
+                .steps
+                .keys()
+                .any(|id| !checkpoint.plan.steps.iter().any(|step| &step.id == id))
             || (checkpoint.paused && checkpoint.cancelled)
         {
             return Err(OrchestrationError::InvalidCheckpoint);
         }
         for (id, state) in &checkpoint.steps {
-            if let StepState::Running { attempt, started_at_unix_ms, deadline_at_unix_ms } = state {
+            if let StepState::Running {
+                attempt,
+                started_at_unix_ms,
+                deadline_at_unix_ms,
+            } = state
+            {
                 if *attempt == 0
                     || *attempt > checkpoint.limits.max_attempts_per_step
                     || started_at_unix_ms < &checkpoint.created_at_unix_ms
@@ -232,19 +263,38 @@ impl PlanOrchestrator {
             return RunStatus::Paused;
         }
         let states: Vec<&StepState> = self.checkpoint.steps.values().collect();
-        if states.iter().any(|state| matches!(state, StepState::Blocked { reason: BlockReason::RunDeadlineExceeded })) {
+        if states.iter().any(|state| {
+            matches!(
+                state,
+                StepState::Blocked {
+                    reason: BlockReason::RunDeadlineExceeded
+                }
+            )
+        }) {
             return RunStatus::TimedOut;
         }
-        if states.iter().all(|state| matches!(state, StepState::Succeeded { .. })) {
+        if states
+            .iter()
+            .all(|state| matches!(state, StepState::Succeeded { .. }))
+        {
             return RunStatus::Succeeded;
         }
-        if states.iter().any(|state| matches!(state, StepState::Running { .. })) {
+        if states
+            .iter()
+            .any(|state| matches!(state, StepState::Running { .. }))
+        {
             return RunStatus::Running;
         }
-        if states.iter().any(|state| matches!(state, StepState::Pending { .. })) {
+        if states
+            .iter()
+            .any(|state| matches!(state, StepState::Pending { .. }))
+        {
             return RunStatus::Ready;
         }
-        if states.iter().any(|state| matches!(state, StepState::Failed { .. } | StepState::Blocked { .. })) {
+        if states
+            .iter()
+            .any(|state| matches!(state, StepState::Failed { .. } | StepState::Blocked { .. }))
+        {
             return RunStatus::Failed;
         }
         RunStatus::Ready
@@ -281,40 +331,84 @@ impl PlanOrchestrator {
     }
 
     /// Expires run/step deadlines and returns newly eligible work in stable ID order.
-    pub fn dispatch_ready(&mut self, now_unix_ms: u64) -> Result<DispatchBatch, OrchestrationError> {
+    pub fn dispatch_ready(
+        &mut self,
+        now_unix_ms: u64,
+    ) -> Result<DispatchBatch, OrchestrationError> {
         self.advance_time(now_unix_ms)?;
         if self.checkpoint.paused || self.checkpoint.cancelled || self.status().is_terminal() {
-            return Ok(DispatchBatch { steps: Vec::new(), status: self.status() });
+            return Ok(DispatchBatch {
+                steps: Vec::new(),
+                status: self.status(),
+            });
         }
 
-        let running = self.checkpoint.steps.values()
-            .filter(|state| matches!(state, StepState::Running { .. })).count();
-        let concurrency = self.checkpoint.limits.max_concurrency
+        let running = self
+            .checkpoint
+            .steps
+            .values()
+            .filter(|state| matches!(state, StepState::Running { .. }))
+            .count();
+        let concurrency = self
+            .checkpoint
+            .limits
+            .max_concurrency
             .min(self.checkpoint.plan.max_parallel_steps);
         let available = concurrency.saturating_sub(running);
-        let total_attempts: u32 = self.checkpoint.steps.values().map(|state| match state {
-            StepState::Pending { attempts } | StepState::Succeeded { attempts } |
-            StepState::Failed { attempts, .. } => *attempts,
-            StepState::Running { attempt, .. } => *attempt,
-            StepState::Blocked { .. } | StepState::Cancelled => 0,
-        }).sum();
+        let total_attempts: u32 = self
+            .checkpoint
+            .steps
+            .values()
+            .map(|state| match state {
+                StepState::Pending { attempts }
+                | StepState::Succeeded { attempts }
+                | StepState::Failed { attempts, .. } => *attempts,
+                StepState::Running { attempt, .. } => *attempt,
+                StepState::Blocked { .. } | StepState::Cancelled => 0,
+            })
+            .sum();
 
         if total_attempts >= self.checkpoint.limits.max_total_attempts {
             self.block_pending(BlockReason::AttemptBudgetExhausted);
-            return Ok(DispatchBatch { steps: Vec::new(), status: self.status() });
+            return Ok(DispatchBatch {
+                steps: Vec::new(),
+                status: self.status(),
+            });
         }
 
-        let completed: BTreeSet<String> = self.checkpoint.steps.iter()
-            .filter_map(|(id, state)| matches!(state, StepState::Succeeded { .. }).then_some(id.clone()))
+        let completed: BTreeSet<String> = self
+            .checkpoint
+            .steps
+            .iter()
+            .filter_map(|(id, state)| {
+                matches!(state, StepState::Succeeded { .. }).then_some(id.clone())
+            })
             .collect();
-        let mut ready: Vec<PlanStep> = self.checkpoint.plan.steps.iter()
-            .filter(|step| matches!(self.checkpoint.steps.get(&step.id), Some(StepState::Pending { .. })))
-            .filter(|step| step.dependencies.iter().all(|dependency| completed.contains(dependency)))
+        let mut ready: Vec<PlanStep> = self
+            .checkpoint
+            .plan
+            .steps
+            .iter()
+            .filter(|step| {
+                matches!(
+                    self.checkpoint.steps.get(&step.id),
+                    Some(StepState::Pending { .. })
+                )
+            })
+            .filter(|step| {
+                step.dependencies
+                    .iter()
+                    .all(|dependency| completed.contains(dependency))
+            })
             .cloned()
             .collect();
         ready.sort_by(|left, right| left.id.cmp(&right.id));
 
-        let remaining_budget = self.checkpoint.limits.max_total_attempts.saturating_sub(total_attempts);
+        let remaining_budget = self
+            .checkpoint
+            .limits
+            .max_total_attempts
+            .saturating_sub(total_attempts);
         let count = available.min(ready.len()).min(remaining_budget as usize);
         let mut dispatched = Vec::with_capacity(count);
         for step in ready.into_iter().take(count) {
@@ -322,19 +416,28 @@ impl PlanOrchestrator {
                 Some(StepState::Pending { attempts }) => *attempts,
                 _ => return Err(OrchestrationError::InvalidCheckpoint),
             };
-            let attempt = attempts.checked_add(1).ok_or(OrchestrationError::InvalidCheckpoint)?;
-            let deadline = now_unix_ms.checked_add(self.checkpoint.limits.max_step_duration_ms)
+            let attempt = attempts
+                .checked_add(1)
+                .ok_or(OrchestrationError::InvalidCheckpoint)?;
+            let deadline = now_unix_ms
+                .checked_add(self.checkpoint.limits.max_step_duration_ms)
                 .ok_or(OrchestrationError::InvalidTimestamp)?
                 .min(self.checkpoint.run_deadline_unix_ms);
-            self.checkpoint.steps.insert(step.id.clone(), StepState::Running {
-                attempt,
-                started_at_unix_ms: now_unix_ms,
-                deadline_at_unix_ms: deadline,
-            });
+            self.checkpoint.steps.insert(
+                step.id.clone(),
+                StepState::Running {
+                    attempt,
+                    started_at_unix_ms: now_unix_ms,
+                    deadline_at_unix_ms: deadline,
+                },
+            );
             dispatched.push(step);
         }
         self.block_failed_dependents();
-        Ok(DispatchBatch { steps: dispatched, status: self.status() })
+        Ok(DispatchBatch {
+            steps: dispatched,
+            status: self.status(),
+        })
     }
 
     pub fn complete_step(
@@ -345,21 +448,39 @@ impl PlanOrchestrator {
         now_unix_ms: u64,
     ) -> Result<RunStatus, OrchestrationError> {
         self.advance_time(now_unix_ms)?;
-        let current = self.checkpoint.steps.get(step_id).cloned().ok_or(OrchestrationError::UnknownStep)?;
+        let current = self
+            .checkpoint
+            .steps
+            .get(step_id)
+            .cloned()
+            .ok_or(OrchestrationError::UnknownStep)?;
         let StepState::Running { attempt, .. } = current else {
             return Err(OrchestrationError::StepNotRunning);
         };
         if succeeded {
-            self.checkpoint.steps.insert(step_id.to_owned(), StepState::Succeeded { attempts: attempt });
-        } else if retryable && attempt < self.checkpoint.limits.max_attempts_per_step
+            self.checkpoint.steps.insert(
+                step_id.to_owned(),
+                StepState::Succeeded { attempts: attempt },
+            );
+        } else if retryable
+            && attempt < self.checkpoint.limits.max_attempts_per_step
             && now_unix_ms < self.checkpoint.run_deadline_unix_ms
         {
-            self.checkpoint.steps.insert(step_id.to_owned(), StepState::Pending { attempts: attempt });
+            self.checkpoint
+                .steps
+                .insert(step_id.to_owned(), StepState::Pending { attempts: attempt });
         } else {
-            self.checkpoint.steps.insert(step_id.to_owned(), StepState::Failed {
-                attempts: attempt,
-                reason: if retryable { FailureReason::RetryExhausted } else { FailureReason::ExecutionFailed },
-            });
+            self.checkpoint.steps.insert(
+                step_id.to_owned(),
+                StepState::Failed {
+                    attempts: attempt,
+                    reason: if retryable {
+                        FailureReason::RetryExhausted
+                    } else {
+                        FailureReason::ExecutionFailed
+                    },
+                },
+            );
         }
         self.block_failed_dependents();
         Ok(self.status())
@@ -380,9 +501,14 @@ impl PlanOrchestrator {
                     _ => None,
                 };
                 if let Some(attempt) = running_attempt {
-                    *state = StepState::Failed { attempts: attempt, reason: FailureReason::StepTimedOut };
+                    *state = StepState::Failed {
+                        attempts: attempt,
+                        reason: FailureReason::StepTimedOut,
+                    };
                 } else if !state.is_terminal() {
-                    *state = StepState::Blocked { reason: BlockReason::RunDeadlineExceeded };
+                    *state = StepState::Blocked {
+                        reason: BlockReason::RunDeadlineExceeded,
+                    };
                 }
             }
             return Ok(());
@@ -397,7 +523,10 @@ impl PlanOrchestrator {
                 *state = if attempt < self.checkpoint.limits.max_attempts_per_step {
                     StepState::Pending { attempts: attempt }
                 } else {
-                    StepState::Failed { attempts: attempt, reason: FailureReason::RetryExhausted }
+                    StepState::Failed {
+                        attempts: attempt,
+                        reason: FailureReason::RetryExhausted,
+                    }
                 };
             }
         }
@@ -407,22 +536,40 @@ impl PlanOrchestrator {
 
     fn block_failed_dependents(&mut self) {
         loop {
-            let failed: BTreeSet<String> = self.checkpoint.steps.iter().filter_map(|(id, state)| {
-                matches!(state, StepState::Failed { .. } | StepState::Blocked { .. } | StepState::Cancelled)
+            let failed: BTreeSet<String> = self
+                .checkpoint
+                .steps
+                .iter()
+                .filter_map(|(id, state)| {
+                    matches!(
+                        state,
+                        StepState::Failed { .. } | StepState::Blocked { .. } | StepState::Cancelled
+                    )
                     .then_some(id.clone())
-            }).collect();
+                })
+                .collect();
             let mut changed = false;
             for step in &self.checkpoint.plan.steps {
-                if matches!(self.checkpoint.steps.get(&step.id), Some(StepState::Pending { .. }))
-                    && step.dependencies.iter().any(|dependency| failed.contains(dependency))
+                if matches!(
+                    self.checkpoint.steps.get(&step.id),
+                    Some(StepState::Pending { .. })
+                ) && step
+                    .dependencies
+                    .iter()
+                    .any(|dependency| failed.contains(dependency))
                 {
-                    self.checkpoint.steps.insert(step.id.clone(), StepState::Blocked {
-                        reason: BlockReason::DependencyFailed,
-                    });
+                    self.checkpoint.steps.insert(
+                        step.id.clone(),
+                        StepState::Blocked {
+                            reason: BlockReason::DependencyFailed,
+                        },
+                    );
                     changed = true;
                 }
             }
-            if !changed { break; }
+            if !changed {
+                break;
+            }
         }
     }
 
@@ -446,7 +593,10 @@ impl PlanOrchestrator {
 impl RunStatus {
     #[must_use]
     pub const fn is_terminal(self) -> bool {
-        matches!(self, Self::Succeeded | Self::Failed | Self::Cancelled | Self::TimedOut)
+        matches!(
+            self,
+            Self::Succeeded | Self::Failed | Self::Cancelled | Self::TimedOut
+        )
     }
 }
 
@@ -460,22 +610,62 @@ mod tests {
             goal: "exercise scheduler".to_owned(),
             max_parallel_steps: 2,
             steps: vec![
-                PlanStep { id: "build".into(), title: "Build".into(), description: "Build the project".into(), dependencies: vec![], path_scopes: vec![PathScope { path: "src".into(), include_descendants: true }], verification: vec![VerificationCheck::CargoCheck], risk: RiskLevel::Low },
-                PlanStep { id: "test".into(), title: "Test".into(), description: "Test the project".into(), dependencies: vec!["build".into()], path_scopes: vec![], verification: vec![VerificationCheck::CargoTest], risk: RiskLevel::Low },
-                PlanStep { id: "lint".into(), title: "Lint".into(), description: "Lint the project".into(), dependencies: vec![], path_scopes: vec![], verification: vec![VerificationCheck::CargoClippy], risk: RiskLevel::Low },
+                PlanStep {
+                    id: "build".into(),
+                    title: "Build".into(),
+                    description: "Build the project".into(),
+                    dependencies: vec![],
+                    path_scopes: vec![PathScope {
+                        path: "src".into(),
+                        include_descendants: true,
+                    }],
+                    verification: vec![VerificationCheck::CargoCheck],
+                    risk: RiskLevel::Low,
+                },
+                PlanStep {
+                    id: "test".into(),
+                    title: "Test".into(),
+                    description: "Test the project".into(),
+                    dependencies: vec!["build".into()],
+                    path_scopes: vec![],
+                    verification: vec![VerificationCheck::CargoTest],
+                    risk: RiskLevel::Low,
+                },
+                PlanStep {
+                    id: "lint".into(),
+                    title: "Lint".into(),
+                    description: "Lint the project".into(),
+                    dependencies: vec![],
+                    path_scopes: vec![],
+                    verification: vec![VerificationCheck::CargoClippy],
+                    risk: RiskLevel::Low,
+                },
             ],
         }
     }
 
     fn limits() -> OrchestrationLimits {
-        OrchestrationLimits { max_concurrency: 2, max_attempts_per_step: 2, max_total_attempts: 5, max_step_duration_ms: 100, max_run_duration_ms: 1_000 }
+        OrchestrationLimits {
+            max_concurrency: 2,
+            max_attempts_per_step: 2,
+            max_total_attempts: 5,
+            max_step_duration_ms: 100,
+            max_run_duration_ms: 1_000,
+        }
     }
 
     #[test]
     fn dispatches_only_dependency_ready_steps_with_bounded_concurrency() {
         let mut scheduler = PlanOrchestrator::new(plan(), limits(), 10).unwrap();
         let batch = scheduler.dispatch_ready(11).unwrap();
-        assert_eq!(batch.steps.iter().map(|step| step.id.as_str()).collect::<Vec<_>>(), vec!["build", "lint"]);
+        assert_eq!(
+            batch
+                .steps
+                .iter()
+                .map(|step| step.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["build", "lint"]
+        );
         assert!(scheduler.dispatch_ready(12).unwrap().steps.is_empty());
     }
 
@@ -484,7 +674,10 @@ mod tests {
         let mut scheduler = PlanOrchestrator::new(plan(), limits(), 10).unwrap();
         scheduler.dispatch_ready(11).unwrap();
         scheduler.complete_step("build", false, false, 12).unwrap();
-        assert!(matches!(scheduler.step_states()["test"], StepState::Blocked { .. }));
+        assert!(matches!(
+            scheduler.step_states()["test"],
+            StepState::Blocked { .. }
+        ));
         assert!(scheduler.dispatch_ready(13).unwrap().steps.is_empty());
     }
 
@@ -496,9 +689,19 @@ mod tests {
         let restored = PlanOrchestrator::restore(&scheduler.checkpoint_bytes().unwrap()).unwrap();
         assert_eq!(restored, scheduler);
         let batch = scheduler.dispatch_ready(13).unwrap();
-        assert_eq!(batch.steps.iter().map(|step| step.id.as_str()).collect::<Vec<_>>(), vec!["build"]);
+        assert_eq!(
+            batch
+                .steps
+                .iter()
+                .map(|step| step.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["build"]
+        );
         scheduler.complete_step("build", false, true, 14).unwrap();
-        assert!(matches!(scheduler.step_states()["build"], StepState::Failed { .. }));
+        assert!(matches!(
+            scheduler.step_states()["build"],
+            StepState::Failed { .. }
+        ));
     }
 
     #[test]
@@ -518,7 +721,10 @@ mod tests {
         let batch = scheduler.dispatch_ready(11).unwrap();
         scheduler.advance_time(1_010).unwrap();
         assert_eq!(scheduler.status(), RunStatus::Failed);
-        assert!(matches!(scheduler.step_states()["test"], StepState::Blocked { .. }));
+        assert!(matches!(
+            scheduler.step_states()["test"],
+            StepState::Blocked { .. }
+        ));
         assert_eq!(batch.steps.len(), 2);
     }
 }
