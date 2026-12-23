@@ -5,6 +5,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod skill;
+
 use anyhow::{Context, Result, bail};
 use ignore::{DirEntry, WalkBuilder};
 use serde::{Deserialize, Serialize};

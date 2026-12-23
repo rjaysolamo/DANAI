@@ -22,6 +22,12 @@ M024 now includes a pure in-memory snapshot patch transform in `danai-patch`, wi
 
 M025 now includes an initial Linux read-only workspace capability using no-symlink path resolution and bounded regular-file reads. Workspace creation, staged writes, durable ownership/approval, and patch materialization remain disabled pending adversarial write-path implementation. See [M025 Capability-safe task workspaces](docs/engineering/M025_CAPABILITY_SAFE_TASK_WORKSPACES.md) and [issue #37](https://github.com/rjaysolamo/DANAI/issues/37).
 
+### Skill artifact integrity (M047)
+
+The `danai-repository::skill` module validates a pinned source revision and complete SHA-256 file manifest before an artifact can be considered unchanged. It rejects path traversal, duplicate or missing files, extra files, changed content, and oversized artifacts. Files are treated as opaque bytes: this check does not parse or execute skill instructions, authorize tools, or prove that a skill is safe. Scanner results are not authorization. General-purpose skill execution remains disabled until the policy, isolation, secret, network, audit, and adversarial gates are implemented.
+
+See [M047 skill manifest verification](docs/engineering/M047_SKILL_MANIFEST_VERIFICATION.md) and [issue #103](https://github.com/rjaysolamo/DANAI/issues/103).
+
 ## Design principles
 
 - Safety before autonomy: every action has an explicit permission boundary.
