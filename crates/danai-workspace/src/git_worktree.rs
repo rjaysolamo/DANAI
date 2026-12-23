@@ -209,6 +209,22 @@ where
     S: AsRef<OsStr>,
 {
     let output: Output = Command::new("git")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_COMMON_DIR")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_OBJECT_DIRECTORY")
+        .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES")
+        .env_remove("GIT_CONFIG")
+        .env_remove("GIT_CONFIG_PARAMETERS")
+        .env_remove("GIT_SSH_COMMAND")
+        .env_remove("GIT_ASKPASS")
+        .env_remove("SSH_ASKPASS")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", if cfg!(windows) { "NUL" } else { "/dev/null" })
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", "core.hooksPath")
+        .env("GIT_CONFIG_VALUE_0", if cfg!(windows) { "NUL" } else { "/dev/null" })
         .arg("-C")
         .arg(repository)
         .args(args)
@@ -327,6 +343,20 @@ mod tests {
         assert!(matches!(
             GitWorktree::create(&repository, &parent, binding),
             Err(GitWorktreeError::InvalidRevision)
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_symlinked_managed_parent() {
+        use std::os::unix::fs::symlink;
+
+        let (_temp, repository, parent, binding) = fixture();
+        let link = parent.with_extension("link");
+        symlink(&parent, &link).expect("create parent symlink");
+        assert!(matches!(
+            GitWorktree::create(&repository, &link, binding),
+            Err(GitWorktreeError::InvalidWorkspaceParent)
         ));
     }
 
