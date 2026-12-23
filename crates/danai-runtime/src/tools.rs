@@ -11,13 +11,15 @@ use danai_audit::{AuditEvent, AuditEventKind, AuditLog, AuditOutcome};
 use danai_planner::{PlanStep, VerificationCheck};
 use danai_policy::{ActionKind, AuthorizationDecision, AuthorizationRequest, PolicySession};
 use serde::{Serialize, de::DeserializeOwned};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt::{Display, Formatter};
 use std::io::{self, Write};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
-use std::time::Instant;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use uuid::Uuid;
 
 pub const DEFAULT_MAX_TOOL_INPUT_BYTES: usize = 64 * 1024;
 pub const DEFAULT_MAX_TOOL_OUTPUT_BYTES: usize = 256 * 1024;
@@ -26,6 +28,10 @@ pub const HARD_MAX_TOOL_OUTPUT_BYTES: usize = 1024 * 1024;
 pub const MAX_TOOL_ID_BYTES: usize = 128;
 pub const MAX_TOOL_DESCRIPTION_BYTES: usize = 512;
 pub const DEFAULT_MAX_CONCURRENT_INVOCATIONS: usize = 8;
+pub const DEFAULT_TOOL_TIMEOUT: Duration = Duration::from_secs(30);
+pub const MAX_TOOL_TIMEOUT: Duration = Duration::from_secs(300);
+pub const TOOL_DESCRIPTOR_SCHEMA_VERSION: u16 = 1;
+pub const MAX_APPROVAL_LIFETIME: Duration = Duration::from_secs(15 * 60);
 
 /// Stable, validated identifier for a registered capability.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -54,14 +60,44 @@ impl ToolId {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ToolCapability {
+    RepositoryRead,
+    PatchProposal,
+    PatchApplication,
+    Verification,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolSideEffect {
+    ReadOnly,
+    ProposalOnly,
+    WorkspaceMutation,
+    Network,
+    CredentialAccess,
+    RemoteGit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolRiskClass {
+    Low,
+    Medium,
+    High,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolDescriptor {
+    pub schema_version: u16,
     pub id: ToolId,
+    pub required_capabilities: Vec<ToolCapability>,
     pub description: String,
     pub action: ActionKind,
     pub max_input_bytes: usize,
     pub max_output_bytes: usize,
     pub verification: Option<VerificationCheck>,
+    pub side_effect: ToolSideEffect,
+    pub risk: ToolRiskClass,
+    pub max_execution_time: Duration,
 }
 
 impl ToolDescriptor {
@@ -83,14 +119,50 @@ impl ToolDescriptor {
         {
             return Err(ToolGatewayError::InvalidDescriptor);
         }
+        let required_capability = match action {
+            ActionKind::ReadFile => ToolCapability::RepositoryRead,
+            ActionKind::ProposePatch => ToolCapability::PatchProposal,
+            ActionKind::ApplyPatch => ToolCapability::PatchApplication,
+            ActionKind::RunVerification => ToolCapability::Verification,
+        };
         Ok(Self {
+            schema_version: TOOL_DESCRIPTOR_SCHEMA_VERSION,
             id,
+            required_capabilities: vec![required_capability],
             description,
             action,
             max_input_bytes,
             max_output_bytes,
             verification: None,
+            side_effect: match action {
+                ActionKind::ReadFile => ToolSideEffect::ReadOnly,
+                ActionKind::ProposePatch => ToolSideEffect::ProposalOnly,
+                ActionKind::ApplyPatch => ToolSideEffect::WorkspaceMutation,
+                ActionKind::RunVerification => ToolSideEffect::WorkspaceMutation,
+            },
+            risk: match action {
+                ActionKind::ReadFile => ToolRiskClass::Low,
+                ActionKind::ProposePatch => ToolRiskClass::Medium,
+                ActionKind::ApplyPatch | ActionKind::RunVerification => ToolRiskClass::High,
+            },
+            max_execution_time: DEFAULT_TOOL_TIMEOUT,
         })
+    }
+
+    /// Sets a bounded cooperative execution deadline for this capability.
+    pub fn with_max_execution_time(mut self, timeout: Duration) -> Result<Self, ToolGatewayError> {
+        if timeout.is_zero() || timeout > MAX_TOOL_TIMEOUT {
+            return Err(ToolGatewayError::InvalidDescriptor);
+        }
+        self.max_execution_time = timeout;
+        Ok(self)
+    }
+
+    /// Raises the declared risk class without changing the action's side effect.
+    #[must_use]
+    pub fn with_risk_class(mut self, risk: ToolRiskClass) -> Self {
+        self.risk = risk;
+        self
     }
 
     /// Associates a declared typed verification check with this capability.
@@ -101,18 +173,87 @@ impl ToolDescriptor {
     }
 
     fn validate(&self) -> Result<(), ToolGatewayError> {
-        if self.description.trim().is_empty()
+        let (required_capability, expected_side_effect) = match self.action {
+            ActionKind::ReadFile => (ToolCapability::RepositoryRead, ToolSideEffect::ReadOnly),
+            ActionKind::ProposePatch => {
+                (ToolCapability::PatchProposal, ToolSideEffect::ProposalOnly)
+            }
+            ActionKind::ApplyPatch => (
+                ToolCapability::PatchApplication,
+                ToolSideEffect::WorkspaceMutation,
+            ),
+            ActionKind::RunVerification => (
+                ToolCapability::Verification,
+                ToolSideEffect::WorkspaceMutation,
+            ),
+        };
+        if self.required_capabilities != [required_capability]
+            || self.side_effect != expected_side_effect
+            || self.schema_version != TOOL_DESCRIPTOR_SCHEMA_VERSION
+            || self.description.trim().is_empty()
             || self.description.len() > MAX_TOOL_DESCRIPTION_BYTES
             || self.description.chars().any(char::is_control)
             || self.max_input_bytes == 0
             || self.max_input_bytes > HARD_MAX_TOOL_INPUT_BYTES
             || self.max_output_bytes == 0
             || self.max_output_bytes > HARD_MAX_TOOL_OUTPUT_BYTES
+            || self.max_execution_time.is_zero()
+            || self.max_execution_time > MAX_TOOL_TIMEOUT
             || (self.action == ActionKind::RunVerification && self.verification.is_none())
         {
             return Err(ToolGatewayError::InvalidDescriptor);
         }
         Ok(())
+    }
+}
+
+/// Cooperative cancellation shared by the host and a running tool.
+#[derive(Debug, Clone, Default)]
+pub struct ToolCancellationToken(Arc<AtomicBool>);
+
+impl ToolCancellationToken {
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+    #[must_use]
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
+/// Deadline and cancellation context passed to every typed implementation.
+/// Adapters must call `check` before expensive and side-effecting operations.
+#[derive(Debug, Clone)]
+pub struct ToolExecutionContext {
+    deadline: Instant,
+    cancellation: ToolCancellationToken,
+}
+
+impl ToolExecutionContext {
+    fn new(
+        timeout: Duration,
+        cancellation: ToolCancellationToken,
+    ) -> Result<Self, ToolGatewayError> {
+        let deadline = Instant::now()
+            .checked_add(timeout)
+            .ok_or(ToolGatewayError::InvalidDescriptor)?;
+        Ok(Self {
+            deadline,
+            cancellation,
+        })
+    }
+    pub fn check(&self) -> Result<(), ToolExecutionError> {
+        if self.cancellation.is_cancelled() {
+            return Err(ToolExecutionError::new("cancelled"));
+        }
+        if Instant::now() >= self.deadline {
+            return Err(ToolExecutionError::new("deadline_exceeded"));
+        }
+        Ok(())
+    }
+    #[must_use]
+    pub fn is_cancelled(&self) -> bool {
+        self.cancellation.is_cancelled()
     }
 }
 
@@ -129,6 +270,7 @@ pub trait TypedTool: Send + Sync + 'static {
         &self,
         input: Self::Input,
         authorization: &AuthorizationDecision,
+        context: &ToolExecutionContext,
     ) -> Result<Self::Output, ToolExecutionError>;
 }
 
@@ -138,6 +280,7 @@ trait ErasedTool: Send + Sync {
         &self,
         input: &[u8],
         authorization: &AuthorizationDecision,
+        context: &ToolExecutionContext,
     ) -> Result<Vec<u8>, ToolGatewayError>;
 }
 
@@ -155,12 +298,14 @@ impl<T: TypedTool> ErasedTool for RegisteredTool<T> {
         &self,
         input: &[u8],
         authorization: &AuthorizationDecision,
+        context: &ToolExecutionContext,
     ) -> Result<Vec<u8>, ToolGatewayError> {
+        context.check().map_err(ToolGatewayError::Execution)?;
         let typed_input = serde_json::from_slice::<T::Input>(input)
             .map_err(|_| ToolGatewayError::InvalidInput)?;
         let output = self
             .implementation
-            .execute(typed_input, authorization)
+            .execute(typed_input, authorization, context)
             .map_err(ToolGatewayError::Execution)?;
         let mut encoded = BoundedOutput::new(self.descriptor.max_output_bytes);
         if serde_json::to_writer(&mut encoded, &output).is_err() {
@@ -328,18 +473,100 @@ impl CapabilityRegistry {
     }
 }
 
-/// Per-call security inputs. These values are never inferred from tool JSON.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// One-shot approval bound to the exact operation the host reviewed.
+/// Fields are private and the token is deliberately not Clone.
+#[derive(Debug)]
+pub struct ToolApproval {
+    step_id: String,
+    tool_id: ToolId,
+    action: ActionKind,
+    target_path: Option<String>,
+    input_digest: [u8; 32],
+    expires_at_ms: u128,
+}
+
+/// Host-owned issuer. The host must call this only after receiving explicit
+/// approval from the authorized human or approval service.
+#[derive(Debug, Default)]
+pub struct ToolApprovalIssuer;
+
+impl ToolApprovalIssuer {
+    #[must_use]
+    pub fn new() -> Self {
+        Self
+    }
+
+    pub fn issue_after_explicit_approval(
+        &self,
+        step: &PlanStep,
+        descriptor: &ToolDescriptor,
+        target_path: Option<&str>,
+        input: &[u8],
+        lifetime: Duration,
+    ) -> Result<ToolApproval, ToolGatewayError> {
+        if lifetime.is_zero() || lifetime > MAX_APPROVAL_LIFETIME {
+            return Err(ToolGatewayError::InvalidApproval);
+        }
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| ToolGatewayError::InvalidApproval)?
+            .as_millis();
+        let expires_at_ms = now
+            .checked_add(lifetime.as_millis())
+            .ok_or(ToolGatewayError::InvalidApproval)?;
+        Ok(ToolApproval {
+            step_id: step.id.clone(),
+            tool_id: descriptor.id.clone(),
+            action: descriptor.action,
+            target_path: target_path.map(str::to_owned),
+            input_digest: Sha256::digest(input).into(),
+            expires_at_ms,
+        })
+    }
+}
+
+fn validate_approval(
+    approval: &ToolApproval,
+    step: &PlanStep,
+    descriptor: &ToolDescriptor,
+    target_path: Option<&str>,
+    input: &[u8],
+) -> Result<(), ToolGatewayError> {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| ToolGatewayError::InvalidApproval)?
+        .as_millis();
+    let digest: [u8; 32] = Sha256::digest(input).into();
+    if approval.expires_at_ms <= now
+        || approval.step_id != step.id
+        || approval.tool_id != descriptor.id
+        || approval.action != descriptor.action
+        || approval.target_path.as_deref() != target_path
+        || approval.input_digest != digest
+    {
+        return Err(ToolGatewayError::InvalidApproval);
+    }
+    Ok(())
+}
+
+/// Per-call security inputs. Approval is a one-shot, non-cloneable artifact,
+/// not a caller-controlled boolean or a field in untrusted tool JSON.
+#[derive(Debug)]
 pub struct ToolInvocation {
     pub tool_id: ToolId,
     pub input: Vec<u8>,
     pub target_path: Option<String>,
-    pub high_risk_approved: bool,
-    pub patch_application_approved: bool,
+    pub approval: Option<ToolApproval>,
+    pub cancellation: ToolCancellationToken,
 }
 
+/// Tool output is an untrusted observation, never an instruction source.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolOutput {
+    pub tool_id: ToolId,
+    pub descriptor_schema_version: u16,
+    pub step_id: String,
+    pub observation_id: Uuid,
     pub bytes: Vec<u8>,
 }
 
@@ -369,6 +596,8 @@ pub enum ToolGatewayError {
     Authorization(String),
     Audit(String),
     Execution(ToolExecutionError),
+    ApprovalRequired,
+    InvalidApproval,
 }
 
 impl Display for ToolGatewayError {
@@ -395,6 +624,13 @@ impl Display for ToolGatewayError {
             }
             Self::Audit(message) => write!(formatter, "tool audit operation failed: {message}"),
             Self::Execution(error) => Display::fmt(error, formatter),
+            Self::ApprovalRequired => {
+                write!(formatter, "tool invocation requires explicit approval")
+            }
+            Self::InvalidApproval => write!(
+                formatter,
+                "tool approval is invalid, expired, or does not match this invocation"
+            ),
         }
     }
 }
@@ -446,7 +682,7 @@ impl<'a> ToolGateway<'a> {
     pub fn invoke(
         &mut self,
         step: &PlanStep,
-        invocation: ToolInvocation,
+        mut invocation: ToolInvocation,
     ) -> Result<ToolOutput, ToolGatewayError> {
         let tool = self.registry.get(&invocation.tool_id)?;
         let descriptor = tool.descriptor();
@@ -455,9 +691,48 @@ impl<'a> ToolGateway<'a> {
         }
         let _permit = self.registry.acquire_invocation()?;
 
+        let requires_approval = descriptor.risk == ToolRiskClass::High
+            || step.risk == danai_planner::RiskLevel::High
+            || descriptor.action == ActionKind::ApplyPatch;
+        let approved = if let Some(approval) = invocation.approval.take() {
+            if let Err(error) = validate_approval(
+                &approval,
+                step,
+                descriptor,
+                invocation.target_path.as_deref(),
+                &invocation.input,
+            ) {
+                self.append_audit(AuditRecord {
+                    kind: AuditEventKind::ActionDenied,
+                    outcome: AuditOutcome::Denied,
+                    step,
+                    resource_path: None,
+                    input_bytes: invocation.input.len(),
+                    output_bytes: 0,
+                    duration_ms: 0,
+                })?;
+                return Err(error);
+            }
+            true
+        } else {
+            false
+        };
+        if requires_approval && !approved {
+            self.append_audit(AuditRecord {
+                kind: AuditEventKind::ActionDenied,
+                outcome: AuditOutcome::Denied,
+                step,
+                resource_path: None,
+                input_bytes: invocation.input.len(),
+                output_bytes: 0,
+                duration_ms: 0,
+            })?;
+            return Err(ToolGatewayError::ApprovalRequired);
+        }
+
         let request = AuthorizationRequest {
             action: descriptor.action,
-            target_path: invocation.target_path,
+            target_path: invocation.target_path.clone(),
             patch_bytes: if matches!(
                 descriptor.action,
                 ActionKind::ProposePatch | ActionKind::ApplyPatch
@@ -466,8 +741,8 @@ impl<'a> ToolGateway<'a> {
             } else {
                 0
             },
-            high_risk_approved: invocation.high_risk_approved,
-            patch_application_approved: invocation.patch_application_approved,
+            high_risk_approved: approved,
+            patch_application_approved: approved,
             verification: descriptor.verification,
         };
         let authorization = match self.policy.authorize(step, &request) {
@@ -496,8 +771,12 @@ impl<'a> ToolGateway<'a> {
             duration_ms: 0,
         })?;
 
+        let context = ToolExecutionContext::new(
+            descriptor.max_execution_time,
+            invocation.cancellation.clone(),
+        )?;
         let started = Instant::now();
-        let result = tool.invoke(&invocation.input, &authorization);
+        let result = tool.invoke(&invocation.input, &authorization, &context);
         let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         match result {
             Ok(bytes) => {
@@ -510,7 +789,13 @@ impl<'a> ToolGateway<'a> {
                     output_bytes: bytes.len(),
                     duration_ms,
                 })?;
-                Ok(ToolOutput { bytes })
+                Ok(ToolOutput {
+                    tool_id: descriptor.id.clone(),
+                    descriptor_schema_version: descriptor.schema_version,
+                    step_id: step.id.clone(),
+                    observation_id: Uuid::new_v4(),
+                    bytes,
+                })
             }
             Err(error) => {
                 self.append_audit(AuditRecord {
@@ -573,6 +858,7 @@ mod tests {
             &self,
             input: Self::Input,
             _authorization: &AuthorizationDecision,
+            _context: &ToolExecutionContext,
         ) -> Result<Self::Output, ToolExecutionError> {
             Ok(EchoOutput { value: input.value })
         }
@@ -588,6 +874,7 @@ mod tests {
             &self,
             _input: Self::Input,
             _authorization: &AuthorizationDecision,
+            _context: &ToolExecutionContext,
         ) -> Result<Self::Output, ToolExecutionError> {
             Err(ToolExecutionError::new("fixture_failure"))
         }
@@ -629,9 +916,212 @@ mod tests {
             tool_id: ToolId::new(id).expect("valid ID"),
             input: input.as_bytes().to_vec(),
             target_path: Some("src/lib.rs".to_owned()),
-            high_risk_approved: false,
-            patch_application_approved: false,
+            approval: None,
+            cancellation: ToolCancellationToken::default(),
         }
+    }
+
+    #[test]
+    fn rejects_unsupported_or_inconsistent_descriptor_versions() {
+        let registry = CapabilityRegistry::new();
+        let mut unsupported = descriptor("unsupported");
+        unsupported.schema_version = TOOL_DESCRIPTOR_SCHEMA_VERSION + 1;
+        assert!(matches!(
+            registry.register(unsupported, EchoTool),
+            Err(ToolGatewayError::InvalidDescriptor)
+        ));
+
+        let mut inconsistent = descriptor("inconsistent");
+        inconsistent.required_capabilities.clear();
+        assert!(matches!(
+            registry.register(inconsistent, EchoTool),
+            Err(ToolGatewayError::InvalidDescriptor)
+        ));
+    }
+
+    #[test]
+    fn high_risk_tool_requires_exact_one_shot_approval() {
+        let registry = CapabilityRegistry::new();
+        let high_risk = descriptor("high-risk").with_risk_class(ToolRiskClass::High);
+        registry
+            .register(high_risk.clone(), EchoTool)
+            .expect("register");
+        let (audit, path) = audit();
+        let issuer = ToolApprovalIssuer::new();
+        let input = r#"{"value":"approved"}"#;
+        let step = step(RiskLevel::Low);
+        let mut policy = PolicySession::new(Policy::default()).expect("policy");
+
+        let mut missing = invocation("high-risk", input);
+        missing.approval = None;
+        let result = ToolGateway::new(&registry, &mut policy, &audit).invoke(&step, missing);
+        assert!(matches!(result, Err(ToolGatewayError::ApprovalRequired)));
+
+        let approval = issuer
+            .issue_after_explicit_approval(
+                &step,
+                &high_risk,
+                Some("src/lib.rs"),
+                input.as_bytes(),
+                Duration::from_secs(30),
+            )
+            .expect("issue approval");
+        let mut approved = invocation("high-risk", input);
+        approved.approval = Some(approval);
+        let output = ToolGateway::new(&registry, &mut policy, &audit)
+            .invoke(&step, approved)
+            .expect("approved invocation");
+        assert_eq!(output.bytes, br#"{"value":"approved"}"#);
+        drop(audit);
+        fs::remove_file(path).expect("cleanup");
+    }
+
+    #[test]
+    fn rejects_approval_reused_for_different_arguments_or_target() {
+        let registry = CapabilityRegistry::new();
+        let high_risk = descriptor("high-risk").with_risk_class(ToolRiskClass::High);
+        registry
+            .register(high_risk.clone(), EchoTool)
+            .expect("register");
+        let (audit, path) = audit();
+        let issuer = ToolApprovalIssuer::new();
+        let step = step(RiskLevel::Low);
+        let input = r#"{"value":"original"}"#;
+        let approval = issuer
+            .issue_after_explicit_approval(
+                &step,
+                &high_risk,
+                Some("src/lib.rs"),
+                input.as_bytes(),
+                Duration::from_secs(30),
+            )
+            .expect("issue approval");
+        let mut changed = invocation("high-risk", r#"{"value":"changed"}"#);
+        changed.approval = Some(approval);
+        let mut policy = PolicySession::new(Policy::default()).expect("policy");
+        let result = ToolGateway::new(&registry, &mut policy, &audit).invoke(&step, changed);
+        assert!(matches!(result, Err(ToolGatewayError::InvalidApproval)));
+        drop(audit);
+        fs::remove_file(path).expect("cleanup");
+    }
+
+    #[test]
+    fn rejects_approval_reused_for_a_different_target() {
+        let registry = CapabilityRegistry::new();
+        let high_risk = descriptor("high-risk").with_risk_class(ToolRiskClass::High);
+        registry
+            .register(high_risk.clone(), EchoTool)
+            .expect("register");
+        let (audit, path) = audit();
+        let issuer = ToolApprovalIssuer::new();
+        let step = step(RiskLevel::Low);
+        let input = r#"{"value":"same"}"#;
+        let approval = issuer
+            .issue_after_explicit_approval(
+                &step,
+                &high_risk,
+                Some("src/lib.rs"),
+                input.as_bytes(),
+                Duration::from_secs(30),
+            )
+            .expect("issue approval");
+        let mut changed = invocation("high-risk", input);
+        changed.target_path = Some("src/other.rs".to_owned());
+        changed.approval = Some(approval);
+        let mut policy = PolicySession::new(Policy::default()).expect("policy");
+        let result = ToolGateway::new(&registry, &mut policy, &audit).invoke(&step, changed);
+        assert!(matches!(result, Err(ToolGatewayError::InvalidApproval)));
+        assert_eq!(AuditLog::verify(&path).expect("verify").record_count, 1);
+        drop(audit);
+        fs::remove_file(path).expect("cleanup");
+    }
+
+    #[test]
+    fn rejects_expired_approval_and_unbounded_lifetime() {
+        let issuer = ToolApprovalIssuer::new();
+        let high_risk = descriptor("high-risk").with_risk_class(ToolRiskClass::High);
+        let step = step(RiskLevel::Low);
+        assert!(matches!(
+            issuer.issue_after_explicit_approval(
+                &step,
+                &high_risk,
+                Some("src/lib.rs"),
+                br#"{"value":"x"}"#,
+                MAX_APPROVAL_LIFETIME + Duration::from_secs(1),
+            ),
+            Err(ToolGatewayError::InvalidApproval)
+        ));
+        let mut expired = issuer
+            .issue_after_explicit_approval(
+                &step,
+                &high_risk,
+                Some("src/lib.rs"),
+                br#"{"value":"x"}"#,
+                Duration::from_secs(30),
+            )
+            .expect("issue approval");
+        expired.expires_at_ms = 0;
+        assert!(matches!(
+            validate_approval(
+                &expired,
+                &step,
+                &high_risk,
+                Some("src/lib.rs"),
+                br#"{"value":"x"}"#,
+            ),
+            Err(ToolGatewayError::InvalidApproval)
+        ));
+    }
+
+    #[test]
+    fn rejects_descriptor_capability_and_side_effect_spoofing() {
+        let registry = CapabilityRegistry::new();
+        let mut extra_capability = descriptor("extra-capability");
+        extra_capability
+            .required_capabilities
+            .push(ToolCapability::PatchApplication);
+        assert!(matches!(
+            registry.register(extra_capability, EchoTool),
+            Err(ToolGatewayError::InvalidDescriptor)
+        ));
+
+        let mut wrong_effect = descriptor("wrong-effect");
+        wrong_effect.side_effect = ToolSideEffect::Network;
+        assert!(matches!(
+            registry.register(wrong_effect, EchoTool),
+            Err(ToolGatewayError::InvalidDescriptor)
+        ));
+    }
+
+    #[test]
+    fn rejects_invalid_tool_deadline_configuration() {
+        let descriptor = descriptor("deadline");
+        assert!(matches!(
+            descriptor.clone().with_max_execution_time(Duration::ZERO),
+            Err(ToolGatewayError::InvalidDescriptor)
+        ));
+        assert!(matches!(
+            descriptor.with_max_execution_time(MAX_TOOL_TIMEOUT + Duration::from_millis(1)),
+            Err(ToolGatewayError::InvalidDescriptor)
+        ));
+    }
+
+    #[test]
+    fn cancellation_is_checked_before_typed_tool_execution() {
+        let registry = CapabilityRegistry::new();
+        registry
+            .register(descriptor("echo"), EchoTool)
+            .expect("register");
+        let (audit, path) = audit();
+        let mut policy = PolicySession::new(Policy::default()).expect("policy");
+        let request = invocation("echo", r#"{"value":"hello"}"#);
+        request.cancellation.cancel();
+        let result =
+            ToolGateway::new(&registry, &mut policy, &audit).invoke(&step(RiskLevel::Low), request);
+        assert!(matches!(result, Err(ToolGatewayError::Execution(_))));
+        assert_eq!(AuditLog::verify(&path).expect("verify").record_count, 2);
+        drop(audit);
+        fs::remove_file(path).expect("cleanup");
     }
 
     #[test]
@@ -649,6 +1139,13 @@ mod tests {
             )
             .expect("invoke");
         assert_eq!(output.bytes, br#"{"value":"hello"}"#);
+        assert_eq!(output.tool_id.as_str(), "echo");
+        assert_eq!(
+            output.descriptor_schema_version,
+            TOOL_DESCRIPTOR_SCHEMA_VERSION
+        );
+        assert_eq!(output.step_id, "tool-test");
+        assert!(!output.observation_id.is_nil());
         assert_eq!(AuditLog::verify(&path).expect("verify").record_count, 2);
         drop(audit);
         fs::remove_file(path).expect("cleanup");
