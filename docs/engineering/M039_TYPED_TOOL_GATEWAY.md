@@ -29,8 +29,9 @@ gateway is a foundation, not evidence that M039 is complete.
      approval artifact issued by the host approval boundary. The current
      gateway binds it to step, tool, action, target, SHA-256 input digest, and
      expiry; invalid and missing approvals are audited as denied.
-   - Bind approval to task and step identity, tool identity, canonical target,
-     argument digest, requested capability, and expiry.
+   - Current binding covers step identity, tool identity, action, exact target,
+     input digest, and expiry. Task-level correlation and a host-managed approval
+     authority remain integration work.
    - Consume approvals once; reject replay, mutation, and expired artifacts.
    - Do not treat a boolean or a field inside tool JSON as approval.
 
@@ -44,28 +45,23 @@ gateway is a foundation, not evidence that M039 is complete.
      execution; do not claim a synchronous timeout can forcibly stop them.
 
 4. **Capability separation**
-   - Keep repository reads, patch proposals, patch application, verification,
-     network access, credential access, and remote Git operations distinct.
+   - Current typed actions cover repository reads, patch proposals, patch
+     application, and verification. Network, credential, and remote-Git
+     capabilities are not yet implemented and must fail closed.
    - Do not infer capabilities from tool names or descriptions.
    - Require host-owned registration for every adapter.
 
 5. **Untrusted observations and provenance**
-   - Return structured output with tool identity, descriptor version, task/step
-     correlation, and a stable observation identifier.
-   - Keep tool output data separate from agent instructions. Downstream model
-     prompts must explicitly label observations as untrusted evidence.
-   - Bound and normalize error codes; never persist raw input, output, secrets,
-     or transport response bodies in audit records.
-
-5. **Untrusted observations and provenance**
    - Implemented a provenance envelope on tool outputs with tool ID, descriptor
-     schema version, step ID, and a fresh observation UUID. Output bytes remain
-     untrusted data and must not be promoted to instructions.
+     schema version, step ID, and a unique observation UUID per invocation.
+   - Output bytes remain untrusted data and must not be promoted to instructions.
+   - Downstream model prompt labeling, stable persistence, and broader audit
+     correlation remain host integration work.
 
 6. **Adversarial verification**
    - Current tests cover unsupported descriptor versions, capability/side-effect
      spoofing, malformed inputs, approval mismatch and expiry, cancellation,
-     bounded deadlines, output exhaustion, and policy path traversal.
+     deadline configuration bounds, output exhaustion, and policy path traversal.
    - Still required: stronger concurrent race tests, explicit replay integration
      tests at the host boundary, audit failure injection, timeout tests using a
      controllable clock, and end-to-end adapter bypass tests.
