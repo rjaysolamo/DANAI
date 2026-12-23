@@ -667,7 +667,9 @@ mod linux {
                 .map_err(|error| {
                     WorkspaceError::new(
                         WorkspaceErrorKind::Audit,
-                        format!("patch was not applied because its start could not be audited: {error}"),
+                        format!(
+                            "patch was not applied because its start could not be audited: {error}"
+                        ),
                     )
                 })?;
 
