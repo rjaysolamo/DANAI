@@ -171,7 +171,14 @@ impl ToolDescriptor {
     }
 
     fn validate(&self) -> Result<(), ToolGatewayError> {
-        if self.schema_version != TOOL_DESCRIPTOR_SCHEMA_VERSION
+        let required_capability = match self.action {
+            ActionKind::ReadFile => ToolCapability::RepositoryRead,
+            ActionKind::ProposePatch => ToolCapability::PatchProposal,
+            ActionKind::ApplyPatch => ToolCapability::PatchApplication,
+            ActionKind::RunVerification => ToolCapability::Verification,
+        };
+        if !self.required_capabilities.contains(&required_capability)
+            || self.schema_version != TOOL_DESCRIPTOR_SCHEMA_VERSION
             || self.required_capabilities.is_empty()
             || self.required_capabilities.len() > 8
             || self.required_capabilities.iter().collect::<std::collections::BTreeSet<_>>().len() != self.required_capabilities.len()
