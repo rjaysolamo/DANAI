@@ -28,6 +28,7 @@ pub const MAX_TOOL_DESCRIPTION_BYTES: usize = 512;
 pub const DEFAULT_MAX_CONCURRENT_INVOCATIONS: usize = 8;
 pub const DEFAULT_TOOL_TIMEOUT: Duration = Duration::from_secs(30);
 pub const MAX_TOOL_TIMEOUT: Duration = Duration::from_secs(300);
+pub const TOOL_DESCRIPTOR_SCHEMA_VERSION: u16 = 1;
 
 /// Stable, validated identifier for a registered capability.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -56,6 +57,14 @@ impl ToolId {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ToolCapability {
+    RepositoryRead,
+    PatchProposal,
+    PatchApplication,
+    Verification,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolSideEffect {
     ReadOnly,
@@ -75,7 +84,9 @@ pub enum ToolRiskClass {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolDescriptor {
+    pub schema_version: u16,
     pub id: ToolId,
+    pub required_capabilities: Vec<ToolCapability>,
     pub description: String,
     pub action: ActionKind,
     pub max_input_bytes: usize,
@@ -105,8 +116,16 @@ impl ToolDescriptor {
         {
             return Err(ToolGatewayError::InvalidDescriptor);
         }
+        let required_capability = match action {
+            ActionKind::ReadFile => ToolCapability::RepositoryRead,
+            ActionKind::ProposePatch => ToolCapability::PatchProposal,
+            ActionKind::ApplyPatch => ToolCapability::PatchApplication,
+            ActionKind::RunVerification => ToolCapability::Verification,
+        };
         Ok(Self {
+            schema_version: TOOL_DESCRIPTOR_SCHEMA_VERSION,
             id,
+            required_capabilities: vec![required_capability],
             description,
             action,
             max_input_bytes,
@@ -152,7 +171,11 @@ impl ToolDescriptor {
     }
 
     fn validate(&self) -> Result<(), ToolGatewayError> {
-        if self.description.trim().is_empty()
+        if self.schema_version != TOOL_DESCRIPTOR_SCHEMA_VERSION
+            || self.required_capabilities.is_empty()
+            || self.required_capabilities.len() > 8
+            || self.required_capabilities.iter().collect::<std::collections::BTreeSet<_>>().len() != self.required_capabilities.len()
+            || self.description.trim().is_empty()
             || self.description.len() > MAX_TOOL_DESCRIPTION_BYTES
             || self.description.chars().any(char::is_control)
             || self.max_input_bytes == 0
