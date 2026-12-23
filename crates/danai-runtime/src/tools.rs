@@ -1150,6 +1150,7 @@ mod tests {
                 &high_risk,
                 Some("src/lib.rs"),
                 br#"{"value":"x"}"#,
+                None,
             ),
             Err(ToolGatewayError::InvalidApproval)
         ));
