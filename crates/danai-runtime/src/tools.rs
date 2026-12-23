@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt::{Display, Formatter};
 use std::io::{self, Write};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
@@ -1114,7 +1114,7 @@ mod tests {
             .expect("register");
         let (audit, path) = audit();
         let mut policy = PolicySession::new(Policy::default()).expect("policy");
-        let mut request = invocation("echo", r#"{"value":"hello"}"#);
+        let request = invocation("echo", r#"{"value":"hello"}"#);
         request.cancellation.cancel();
         let result =
             ToolGateway::new(&registry, &mut policy, &audit).invoke(&step(RiskLevel::Low), request);
