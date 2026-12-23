@@ -130,7 +130,7 @@ impl SkillManifest {
             if total_bytes > MAX_SKILL_TOTAL_BYTES {
                 return Err(SkillManifestError::ArtifactTooLarge);
             }
-            if sha256_hex(file.contents) != **expected_digest {
+            if sha256_hex(file.contents).as_str() != *expected_digest {
                 return Err(SkillManifestError::DigestMismatch);
             }
         }
