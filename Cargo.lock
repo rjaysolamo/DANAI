@@ -476,6 +476,7 @@ dependencies = [
  "danai-model",
  "danai-planner",
  "danai-policy",
+"danai-repository",
  "serde",
  "serde_json",
  "sha2",
