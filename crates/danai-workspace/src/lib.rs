@@ -790,6 +790,19 @@ impl WorkspaceRoot {
         ))
     }
 
+    pub fn apply_patch_result_audited(
+        &mut self,
+        _source_files: &std::collections::BTreeMap<String, String>,
+        _result: &PatchApplicationResult,
+        _patch_binding: &PatchApplicationBinding,
+        _audit: &AuditLog,
+    ) -> Result<(), WorkspaceError> {
+        Err(WorkspaceError::new(
+            WorkspaceErrorKind::UnsupportedPlatform,
+            "audited patch materialization currently requires Linux openat2 support",
+        ))
+    }
+
     pub fn apply_patch_result(
         &mut self,
         _source_files: &std::collections::BTreeMap<String, String>,
@@ -1096,6 +1109,56 @@ mod tests {
             result.files()["src/lib.rs"].as_bytes()
         );
         assert_eq!(source["src/lib.rs"], source_text);
+    }
+
+    #[test]
+    fn audited_patch_application_records_start_and_success() {
+        let temp = TempDir::new();
+        let source_text = "pub fn old() {}\npub fn tail() {}\n";
+        let mut source = std::collections::BTreeMap::new();
+        source.insert("src/lib.rs".to_owned(), source_text.to_owned());
+        fs::create_dir(temp.0.join("src")).expect("create src");
+        fs::write(temp.0.join("src/lib.rs"), source_text).expect("write source");
+        let (patch_binding, result) = approved_patch(&source);
+        let mut root = WorkspaceRoot::open(&temp.0, binding()).expect("open workspace");
+        let audit_path = temp.0.join("audit.jsonl");
+        let audit = AuditLog::open(&audit_path).expect("open audit log");
+
+        root.apply_patch_result_audited(&source, &result, &patch_binding, &audit)
+            .expect("apply and audit patch");
+
+        let verification = AuditLog::verify(&audit_path).expect("verify audit chain");
+        assert_eq!(verification.record_count, 2);
+        assert_eq!(
+            root.read_file("src/lib.rs", 1024).expect("read result"),
+            result.files()["src/lib.rs"].as_bytes()
+        );
+    }
+
+    #[test]
+    fn refuses_audited_patch_when_start_record_cannot_be_written() {
+        let temp = TempDir::new();
+        let source_text = "pub fn old() {}\npub fn tail() {}\n";
+        let mut source = std::collections::BTreeMap::new();
+        source.insert("src/lib.rs".to_owned(), source_text.to_owned());
+        fs::create_dir(temp.0.join("src")).expect("create src");
+        fs::write(temp.0.join("src/lib.rs"), source_text).expect("write source");
+        let (patch_binding, result) = approved_patch(&source);
+        let mut root = WorkspaceRoot::open(&temp.0, binding()).expect("open workspace");
+        let audit_path = temp.0.join("audit.jsonl");
+        let audit = AuditLog::open(&audit_path).expect("open audit log");
+        fs::write(&audit_path, b"corrupt\\n").expect("corrupt audit log");
+
+        assert_eq!(
+            root.apply_patch_result_audited(&source, &result, &patch_binding, &audit)
+                .expect_err("audit failure must stop mutation")
+                .kind,
+            WorkspaceErrorKind::Audit
+        );
+        assert_eq!(
+            fs::read_to_string(temp.0.join("src/lib.rs")).expect("read unchanged source"),
+            source_text
+        );
     }
 
     #[test]
