@@ -499,6 +499,44 @@ mod tests {
     }
 
     #[test]
+    fn audited_creation_records_worktree_before_returning() {
+        let (_temp, repository, parent, binding) = fixture();
+        let audit_path = parent.join("audit.jsonl");
+        let audit = AuditLog::open(&audit_path).expect("open audit log");
+
+        let worktree = GitWorktree::create_audited(
+            &repository,
+            &parent,
+            binding,
+            &audit,
+        )
+        .expect("create audited worktree");
+
+        assert!(worktree.path().is_dir());
+        assert_eq!(
+            AuditLog::verify(&audit_path)
+                .expect("verify audit chain")
+                .record_count,
+            1
+        );
+        worktree.remove().expect("remove clean worktree");
+    }
+
+    #[test]
+    fn audited_creation_removes_worktree_when_creation_record_fails() {
+        let (_temp, repository, parent, binding) = fixture();
+        let audit_path = parent.join("audit.jsonl");
+        let audit = AuditLog::open(&audit_path).expect("open audit log");
+        fs::write(&audit_path, b"corrupt\\n").expect("corrupt audit log");
+
+        assert!(matches!(
+            GitWorktree::create_audited(&repository, &parent, binding, &audit),
+            Err(GitWorktreeError::Audit(_))
+        ));
+        assert!(!parent.join("task-task-123").exists());
+    }
+
+    #[test]
     fn inspect_reports_dirty_state_without_mutating_the_worktree() {
         let (_temp, repository, parent, binding) = fixture();
         let worktree = GitWorktree::create(&repository, &parent, binding).expect("create worktree");
