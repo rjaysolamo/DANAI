@@ -12,7 +12,6 @@ use danai_planner::{PlanStep, VerificationCheck};
 use danai_policy::{ActionKind, AuthorizationDecision, AuthorizationRequest, PolicySession};
 use serde::{Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
-use uuid::Uuid;
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt::{Display, Formatter};
@@ -20,6 +19,7 @@ use std::io::{self, Write};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use uuid::Uuid;
 
 pub const DEFAULT_MAX_TOOL_INPUT_BYTES: usize = 64 * 1024;
 pub const DEFAULT_MAX_TOOL_OUTPUT_BYTES: usize = 256 * 1024;
@@ -175,9 +175,17 @@ impl ToolDescriptor {
     fn validate(&self) -> Result<(), ToolGatewayError> {
         let (required_capability, expected_side_effect) = match self.action {
             ActionKind::ReadFile => (ToolCapability::RepositoryRead, ToolSideEffect::ReadOnly),
-            ActionKind::ProposePatch => (ToolCapability::PatchProposal, ToolSideEffect::ProposalOnly),
-            ActionKind::ApplyPatch => (ToolCapability::PatchApplication, ToolSideEffect::WorkspaceMutation),
-            ActionKind::RunVerification => (ToolCapability::Verification, ToolSideEffect::WorkspaceMutation),
+            ActionKind::ProposePatch => {
+                (ToolCapability::PatchProposal, ToolSideEffect::ProposalOnly)
+            }
+            ActionKind::ApplyPatch => (
+                ToolCapability::PatchApplication,
+                ToolSideEffect::WorkspaceMutation,
+            ),
+            ActionKind::RunVerification => (
+                ToolCapability::Verification,
+                ToolSideEffect::WorkspaceMutation,
+            ),
         };
         if self.required_capabilities != [required_capability]
             || self.side_effect != expected_side_effect
@@ -484,7 +492,9 @@ pub struct ToolApprovalIssuer;
 
 impl ToolApprovalIssuer {
     #[must_use]
-    pub fn new() -> Self { Self }
+    pub fn new() -> Self {
+        Self
+    }
 
     pub fn issue_after_explicit_approval(
         &self,
@@ -501,7 +511,8 @@ impl ToolApprovalIssuer {
             .duration_since(UNIX_EPOCH)
             .map_err(|_| ToolGatewayError::InvalidApproval)?
             .as_millis();
-        let expires_at_ms = now.checked_add(lifetime.as_millis())
+        let expires_at_ms = now
+            .checked_add(lifetime.as_millis())
             .ok_or(ToolGatewayError::InvalidApproval)?;
         Ok(ToolApproval {
             step_id: step.id.clone(),
@@ -613,8 +624,13 @@ impl Display for ToolGatewayError {
             }
             Self::Audit(message) => write!(formatter, "tool audit operation failed: {message}"),
             Self::Execution(error) => Display::fmt(error, formatter),
-            Self::ApprovalRequired => write!(formatter, "tool invocation requires explicit approval"),
-            Self::InvalidApproval => write!(formatter, "tool approval is invalid, expired, or does not match this invocation"),
+            Self::ApprovalRequired => {
+                write!(formatter, "tool invocation requires explicit approval")
+            }
+            Self::InvalidApproval => write!(
+                formatter,
+                "tool approval is invalid, expired, or does not match this invocation"
+            ),
         }
     }
 }
@@ -926,9 +942,10 @@ mod tests {
     #[test]
     fn high_risk_tool_requires_exact_one_shot_approval() {
         let registry = CapabilityRegistry::new();
-        let high_risk = descriptor("high-risk")
-            .with_risk_class(ToolRiskClass::High);
-        registry.register(high_risk.clone(), EchoTool).expect("register");
+        let high_risk = descriptor("high-risk").with_risk_class(ToolRiskClass::High);
+        registry
+            .register(high_risk.clone(), EchoTool)
+            .expect("register");
         let (audit, path) = audit();
         let issuer = ToolApprovalIssuer::new();
         let input = r#"{"value":"approved"}"#;
@@ -962,9 +979,10 @@ mod tests {
     #[test]
     fn rejects_approval_reused_for_different_arguments_or_target() {
         let registry = CapabilityRegistry::new();
-        let high_risk = descriptor("high-risk")
-            .with_risk_class(ToolRiskClass::High);
-        registry.register(high_risk.clone(), EchoTool).expect("register");
+        let high_risk = descriptor("high-risk").with_risk_class(ToolRiskClass::High);
+        registry
+            .register(high_risk.clone(), EchoTool)
+            .expect("register");
         let (audit, path) = audit();
         let issuer = ToolApprovalIssuer::new();
         let step = step(RiskLevel::Low);
@@ -1058,7 +1076,9 @@ mod tests {
     fn rejects_descriptor_capability_and_side_effect_spoofing() {
         let registry = CapabilityRegistry::new();
         let mut extra_capability = descriptor("extra-capability");
-        extra_capability.required_capabilities.push(ToolCapability::PatchApplication);
+        extra_capability
+            .required_capabilities
+            .push(ToolCapability::PatchApplication);
         assert!(matches!(
             registry.register(extra_capability, EchoTool),
             Err(ToolGatewayError::InvalidDescriptor)
