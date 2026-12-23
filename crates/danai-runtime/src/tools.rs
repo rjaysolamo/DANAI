@@ -1009,7 +1009,9 @@ mod tests {
     fn rejects_approval_reused_for_a_different_target() {
         let registry = CapabilityRegistry::new();
         let high_risk = descriptor("high-risk").with_risk_class(ToolRiskClass::High);
-        registry.register(high_risk.clone(), EchoTool).expect("register");
+        registry
+            .register(high_risk.clone(), EchoTool)
+            .expect("register");
         let (audit, path) = audit();
         let issuer = ToolApprovalIssuer::new();
         let step = step(RiskLevel::Low);
@@ -1037,8 +1039,7 @@ mod tests {
     #[test]
     fn rejects_expired_approval_and_unbounded_lifetime() {
         let issuer = ToolApprovalIssuer::new();
-        let high_risk = descriptor("high-risk")
-            .with_risk_class(ToolRiskClass::High);
+        let high_risk = descriptor("high-risk").with_risk_class(ToolRiskClass::High);
         let step = step(RiskLevel::Low);
         assert!(matches!(
             issuer.issue_after_explicit_approval(
