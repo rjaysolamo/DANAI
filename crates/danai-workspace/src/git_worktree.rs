@@ -24,6 +24,7 @@ pub enum GitWorktreeError {
     InvalidWorkspaceParent,
     AlreadyExists,
     EscapedWorkspace,
+    IdentityMismatch,
     Git(String),
     Io(String),
 }
@@ -39,6 +40,7 @@ impl Display for GitWorktreeError {
             }
             Self::AlreadyExists => write!(f, "task workspace already exists"),
             Self::EscapedWorkspace => write!(f, "worktree path escaped its managed parent"),
+            Self::IdentityMismatch => write!(f, "worktree identity or base revision no longer matches its binding"),
             Self::Git(message) | Self::Io(message) => f.write_str(message),
         }
     }
@@ -54,6 +56,15 @@ pub struct GitWorktree {
     managed_parent: PathBuf,
     path: PathBuf,
     binding: WorkspaceBinding,
+}
+
+/// Bounded metadata about the current task worktree; no file contents are read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitWorktreeState {
+    pub base_revision: String,
+    pub head_revision: String,
+    pub clean: bool,
+    pub dirty_entries: usize,
 }
 
 impl GitWorktree {
@@ -149,6 +160,42 @@ impl GitWorktree {
         })
     }
 
+    /// Verifies that the registered path still names this detached worktree
+    /// at the approved base revision, then reports bounded Git status metadata.
+    /// Dirty entries are reported, never reset or cleaned.
+    pub fn inspect(&self) -> Result<GitWorktreeState, GitWorktreeError> {
+        let current = fs::canonicalize(&self.path)
+            .map_err(|error| GitWorktreeError::Io(error.to_string()))?;
+        if current != self.path || current == self.managed_parent || !current.starts_with(&self.managed_parent) {
+            return Err(GitWorktreeError::EscapedWorkspace);
+        }
+
+        let top_level = git_output(&current, ["rev-parse", "--show-toplevel"])
+            .map_err(GitWorktreeError::Git)?;
+        let canonical_top_level = fs::canonicalize(top_level)
+            .map_err(|error| GitWorktreeError::Io(error.to_string()))?;
+        let head_revision = git_output(&current, ["rev-parse", "--verify", "HEAD^{commit}"])
+            .map_err(GitWorktreeError::Git)?;
+        if canonical_top_level != current
+            || !head_revision.eq_ignore_ascii_case(&self.binding.base_revision)
+        {
+            return Err(GitWorktreeError::IdentityMismatch);
+        }
+
+        let status = git_output(
+            &current,
+            ["status", "--porcelain=v1", "--untracked-files=all"],
+        )
+        .map_err(GitWorktreeError::Git)?;
+        let dirty_entries = status.lines().filter(|line| !line.is_empty()).count();
+        Ok(GitWorktreeState {
+            base_revision: self.binding.base_revision.clone(),
+            head_revision,
+            clean: dirty_entries == 0,
+            dirty_entries,
+        })
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -159,6 +206,12 @@ impl GitWorktree {
 
     /// Opens the task worktree with its recorded task and workspace binding.
     pub fn open_workspace_root(&self) -> Result<super::WorkspaceRoot, super::WorkspaceError> {
+        self.inspect().map_err(|error| {
+            super::WorkspaceError::new(
+                super::WorkspaceErrorKind::WorkspaceConflict,
+                error.to_string(),
+            )
+        })?;
         super::WorkspaceRoot::open(&self.path, self.binding.clone())
     }
 
@@ -387,6 +440,37 @@ mod tests {
             assert_eq!(root.binding(), &binding);
         }
         worktree.remove().expect("remove clean worktree");
+    }
+
+    #[test]
+    fn inspect_reports_dirty_state_without_mutating_the_worktree() {
+        let (_temp, repository, parent, binding) = fixture();
+        let worktree = GitWorktree::create(&repository, &parent, binding).expect("create worktree");
+        let clean = worktree.inspect().expect("inspect clean worktree");
+        assert!(clean.clean);
+        assert_eq!(clean.dirty_entries, 0);
+        assert_eq!(clean.head_revision, clean.base_revision);
+
+        fs::write(worktree.path().join("source.txt"), "task change\\n").expect("modify task file");
+        fs::write(worktree.path().join("untracked.txt"), "keep me\\n").expect("add untracked file");
+        let dirty = worktree.inspect().expect("inspect dirty worktree");
+        assert!(!dirty.clean);
+        assert_eq!(dirty.dirty_entries, 2);
+        assert_eq!(fs::read_to_string(worktree.path().join("source.txt")).expect("read change"), "task change\\n");
+        assert_eq!(fs::read_to_string(repository.join("source.txt")).expect("read source"), "base\\n");
+    }
+
+    #[test]
+    fn inspect_rejects_worktree_head_that_no_longer_matches_its_binding() {
+        let (_temp, repository, parent, binding) = fixture();
+        let worktree = GitWorktree::create(&repository, &parent, binding).expect("create worktree");
+        git(worktree.path(), &["config", "user.email", "danai-test@example.invalid"]);
+        git(worktree.path(), &["config", "user.name", "DANAI test"]);
+        fs::write(worktree.path().join("source.txt"), "different base\\n").expect("change file");
+        git(worktree.path(), &["add", "source.txt"]);
+        git(worktree.path(), &["commit", "-qm", "unexpected commit"]);
+
+        assert_eq!(worktree.inspect().expect_err("reject changed HEAD"), GitWorktreeError::IdentityMismatch);
     }
 
     #[test]
