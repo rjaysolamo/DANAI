@@ -258,6 +258,67 @@ impl GitWorktree {
         super::WorkspaceRoot::open(&self.path, self.binding.clone())
     }
 
+    /// Removes this worktree only after a durable audit start record.
+    /// The operation remains non-forcing; failed removal is recorded when possible.
+    pub fn remove_audited(self, audit: &AuditLog) -> Result<(), GitWorktreeError> {
+        let step_id = audit_step_id(&self.binding.task_id);
+        audit
+            .append(AuditEvent {
+                kind: AuditEventKind::WorkspaceRemovalStarted,
+                outcome: AuditOutcome::Allowed,
+                step_id: step_id.clone(),
+                resource_path: None,
+                input_bytes: 0,
+                output_bytes: 0,
+                duration_ms: 0,
+            })
+            .map_err(|error| {
+                GitWorktreeError::Audit(format!(
+                    "worktree was not removed because its removal could not be audited: {error}"
+                ))
+            })?;
+
+        match self.remove() {
+            Ok(()) => audit
+                .append(AuditEvent {
+                    kind: AuditEventKind::WorkspaceRemoved,
+                    outcome: AuditOutcome::Succeeded,
+                    step_id,
+                    resource_path: None,
+                    input_bytes: 0,
+                    output_bytes: 0,
+                    duration_ms: 0,
+                })
+                .map(|_| ())
+                .map_err(|error| {
+                    GitWorktreeError::Audit(format!(
+                        "worktree was removed but its final audit record failed: {error}"
+                    ))
+                }),
+            Err(error) => {
+                let audit_failure = audit
+                    .append(AuditEvent {
+                        kind: AuditEventKind::WorkspaceRemovalFailed,
+                        outcome: AuditOutcome::Failed,
+                        step_id,
+                        resource_path: None,
+                        input_bytes: 0,
+                        output_bytes: 0,
+                        duration_ms: 0,
+                    })
+                    .err()
+                    .map(|audit_error| format!("; removal failure audit also failed: {audit_error}"))
+                    .unwrap_or_default();
+                Err(match error {
+                    GitWorktreeError::Git(message) => {
+                        GitWorktreeError::Git(format!("{message}{audit_failure}"))
+                    }
+                    other => GitWorktreeError::Audit(format!("{other}{audit_failure}")),
+                })
+            }
+        }
+    }
+
     /// Remove only this registered worktree. Git refuses removal when it
     /// contains uncommitted changes; force is intentionally never used.
     pub fn remove(self) -> Result<(), GitWorktreeError> {
@@ -531,6 +592,50 @@ mod tests {
             Err(GitWorktreeError::Audit(_))
         ));
         assert!(!parent.join("task-task-123").exists());
+    }
+
+    #[test]
+    fn audited_removal_records_start_and_success() {
+        let (_temp, repository, parent, binding) = fixture();
+        let audit_path = parent.join("audit.jsonl");
+        let audit = AuditLog::open(&audit_path).expect("open audit log");
+        let worktree =
+            GitWorktree::create_audited(&repository, &parent, binding, &audit)
+                .expect("create audited worktree");
+        let path = worktree.path().to_path_buf();
+
+        worktree
+            .remove_audited(&audit)
+            .expect("remove and audit worktree");
+
+        assert!(!path.exists());
+        let verification = AuditLog::verify(&audit_path).expect("verify audit chain");
+        assert_eq!(verification.record_count, 3);
+    }
+
+    #[test]
+    fn audited_removal_records_failure_and_preserves_dirty_worktree() {
+        let (_temp, repository, parent, binding) = fixture();
+        let audit_path = parent.join("audit.jsonl");
+        let audit = AuditLog::open(&audit_path).expect("open audit log");
+        let worktree =
+            GitWorktree::create_audited(&repository, &parent, binding, &audit)
+                .expect("create audited worktree");
+        let path = worktree.path().to_path_buf();
+        fs::write(path.join("source.txt"), "uncommitted\\n")
+            .expect("modify task workspace");
+
+        assert!(matches!(
+            worktree.remove_audited(&audit),
+            Err(GitWorktreeError::Git(_))
+        ));
+        assert!(path.is_dir());
+        assert_eq!(
+            AuditLog::verify(&audit_path)
+                .expect("verify audit chain")
+                .record_count,
+            3
+        );
     }
 
     #[test]
