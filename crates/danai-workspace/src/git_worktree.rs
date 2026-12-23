@@ -190,7 +190,7 @@ impl GitWorktree {
 
         let status = git_output(
             &current,
-            ["status", "--porcelain=v1", "--untracked-files=all"],
+            ["--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=all"],
         )
         .map_err(GitWorktreeError::Git)?;
         let dirty_entries = status.lines().filter(|line| !line.is_empty()).count();
