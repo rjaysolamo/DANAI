@@ -226,37 +226,57 @@ fn authorize_prompt_sources(
     classification: DataClassification,
     policy: &PolicySession,
 ) -> Result<(), PatchProposalError> {
+    authorize_prompt_source(
+        provider_id,
+        repository_context,
+        "goal",
+        goal,
+        classification,
+        policy,
+    )?;
+    authorize_prompt_source(
+        provider_id,
+        repository_context,
+        "task-instructions",
+        developer_instructions,
+        classification,
+        policy,
+    )
+}
+
+fn authorize_prompt_source(
+    provider_id: &str,
+    repository_context: &str,
+    source_name: &str,
+    content: &str,
+    classification: DataClassification,
+    policy: &PolicySession,
+) -> Result<(), PatchProposalError> {
     let context_id = format!("{:x}", Sha256::digest(repository_context.as_bytes()));
-
-    for (source_name, content) in [
-        ("goal", goal),
-        ("task-instructions", developer_instructions),
-    ] {
-        let source_uri = format!("repo://local/{context_id}/.danai/{source_name}");
-        let content_hash = format!("{:x}", Sha256::digest(content.as_bytes()));
-        let authorization = policy
-            .authorize_external_source_processing(
-                provider_id,
-                &source_uri,
-                &content_hash,
-                classification,
-            )
-            .map_err(|error| {
-                PatchProposalError::InvalidInput(format!(
-                    "{source_name} source authorization denied: {error}"
-                ))
-            })?;
-
-        if !authorization.authorizes_source(
+    let source_uri = format!("repo://local/{context_id}/.danai/{source_name}");
+    let content_hash = format!("{:x}", Sha256::digest(content.as_bytes()));
+    let authorization = policy
+        .authorize_external_source_processing(
             provider_id,
             &source_uri,
             &content_hash,
             classification,
-        ) {
-            return Err(PatchProposalError::InvalidInput(format!(
-                "{source_name} source authorization does not match the prompt content"
-            )));
-        }
+        )
+        .map_err(|error| {
+            PatchProposalError::InvalidInput(format!(
+                "{source_name} source authorization denied: {error}"
+            ))
+        })?;
+
+    if !authorization.authorizes_source(
+        provider_id,
+        &source_uri,
+        &content_hash,
+        classification,
+    ) {
+        return Err(PatchProposalError::InvalidInput(format!(
+            "{source_name} source authorization does not match the prompt content"
+        )));
     }
 
     Ok(())
@@ -753,17 +773,20 @@ mod tests {
             ("goal", "Add a helper"),
             ("task-instructions", "Only modify the declared path scopes."),
         ] {
-            let error = authorize_prompt_sources(
+            let error = authorize_prompt_source(
                 "fixed-test",
                 "public repository context",
-                content,
+                source_name,
                 content,
                 DataClassification::Public,
                 &policy,
             )
             .expect_err("prompt source authorization must be denied by default");
-            assert!(error.to_string().contains("goal source authorization denied"));
-            assert!(error.to_string().contains(source_name));
+            assert!(
+                error
+                    .to_string()
+                    .contains(&format!("{source_name} source authorization denied"))
+            );
         }
     }
 
