@@ -87,3 +87,13 @@ authenticate that identity. A pending
 or blocked target is incomplete; the ledger considers a request complete only
 when all targets are reported deleted or not found. External backups and
 third-party copies remain outside this local guarantee.
+
+
+### Memory record deletion adapter
+
+The memory-store adapter accepts only `MemoryRecord` targets and requires a
+human-class actor before writing a tombstone. This is an actor-type check, not
+authentication: the host must authenticate and authorize the person before
+supplying the actor. An already-deleted memory is an idempotent deleted result;
+a missing memory is not-found. The adapter makes no claim about indexes, caches,
+embeddings, or dataset exports.

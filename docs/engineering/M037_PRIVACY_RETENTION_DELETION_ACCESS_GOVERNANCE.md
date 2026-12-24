@@ -115,6 +115,14 @@ valid status transitions when reopened. Each update stores the reporter ID claim
 and timestamp. The host must authenticate that reporter before calling the store;
 the store itself does not perform deletion or authenticate the adapter/operator.
 
+The first concrete target adapter is `MemoryStore::delete_memory_target`
+for `DerivedDataKind::MemoryRecord`. It requires a human actor from the trusted
+host, persists an auditable tombstone in the memory ledger, is idempotent, and
+returns `not_found` for an absent record. The host can then persist that reported
+result in `DeletionStore`. No retrieval-index, embedding, cache, evaluation, or
+dataset-export deletion adapter exists yet; these targets must remain pending or
+blocked until their owning stores provide one.
+
 The target list should include all known copies: raw files, chunks, embeddings,
 retrieval indexes, caches, memory records, evaluation examples, and dataset exports.
 Deletion must also prevent re-ingestion and future dataset builds from the deleted
