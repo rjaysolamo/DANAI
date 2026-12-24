@@ -347,6 +347,7 @@ fn load_state(file: &mut File) -> Result<LedgerState, MemoryStoreError> {
             "memory ledger size changed while being read"));
     }
     if bytes.is_empty() {
+        file.seek(SeekFrom::End(0))?;
         return Ok(LedgerState { head_hash: GENESIS_HASH.to_owned(), ..LedgerState::default() });
     }
     if !bytes.ends_with(b"\n") {
