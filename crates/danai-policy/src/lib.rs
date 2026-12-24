@@ -679,6 +679,93 @@ mod tests {
     }
 
     #[test]
+    fn privacy_capabilities_are_default_denied_and_scope_bound() {
+        let defaults = Policy::default();
+        assert_eq!(
+            defaults
+                .authorize_sensitive_local_processing("repo://owner/project")
+                .expect_err("sensitive processing is disabled")
+                .kind,
+            PolicyErrorKind::SensitiveDataDenied
+        );
+        assert_eq!(
+            defaults
+                .authorize_external_model_processing("openai")
+                .expect_err("external processing is disabled")
+                .kind,
+            PolicyErrorKind::ExternalProcessingDenied
+        );
+        assert_eq!(
+            defaults
+                .authorize_training_data_use("dataset-1")
+                .expect_err("training use is disabled")
+                .kind,
+            PolicyErrorKind::TrainingDataUseDenied
+        );
+        assert_eq!(
+            defaults
+                .authorize_training_data_export("dataset-1")
+                .expect_err("training export is disabled")
+                .kind,
+            PolicyErrorKind::TrainingDataExportDenied
+        );
+
+        let policy = Policy {
+            allow_sensitive_local_processing: true,
+            allow_external_model_processing: true,
+            allow_training_data_use: true,
+            allow_training_data_export: true,
+            ..Policy::default()
+        };
+        let sensitive = policy
+            .authorize_sensitive_local_processing("repo://owner/project")
+            .expect("sensitive local processing");
+        assert!(sensitive.authorizes_repository("repo://owner/project"));
+        assert!(!sensitive.authorizes_repository("repo://other/project"));
+
+        let external = policy
+            .authorize_external_model_processing("openai")
+            .expect("external model processing");
+        assert!(external.authorizes_provider("openai"));
+        assert!(!external.authorizes_provider("other-provider"));
+
+        let training = policy
+            .authorize_training_data_use("dataset-1")
+            .expect("training data use");
+        assert!(training.authorizes_dataset("dataset-1"));
+        assert!(!training.authorizes_dataset("dataset-2"));
+
+        let export = policy
+            .authorize_training_data_export("dataset-1")
+            .expect("training data export");
+        assert!(export.authorizes_dataset("dataset-1"));
+        assert!(!export.authorizes_dataset("dataset-2"));
+    }
+
+    #[test]
+    fn privacy_capabilities_reject_invalid_scopes() {
+        let policy = Policy {
+            allow_private_repository_reads: true,
+            allow_external_model_processing: true,
+            ..Policy::default()
+        };
+        assert_eq!(
+            policy
+                .authorize_private_repository_read("repo://owner/\nproject")
+                .expect_err("invalid repository scope")
+                .kind,
+            PolicyErrorKind::InvalidAuthorizationScope
+        );
+        assert_eq!(
+            policy
+                .authorize_external_model_processing(" ")
+                .expect_err("empty provider scope")
+                .kind,
+            PolicyErrorKind::InvalidAuthorizationScope
+        );
+    }
+
+    #[test]
     fn allows_scoped_read_and_patch_proposal_but_not_application_by_default() {
         let mut session = PolicySession::new(Policy::default()).expect("valid policy");
         let read = request(ActionKind::ReadFile, Some("crates/danai-core/src/lib.rs"));
