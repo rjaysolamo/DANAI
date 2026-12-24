@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 pub mod skill;
+pub mod skill_intake;
 
 use anyhow::{Context, Result, bail};
 use ignore::{DirEntry, WalkBuilder};
