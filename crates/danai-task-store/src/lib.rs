@@ -1,16 +1,20 @@
 //! Persistent, hash-chained task lifecycle ledger.
 //!
-//! The ledger stores bounded task descriptions and transition metadata only.
-//! It never stores prompts, repository contents, tool arguments, provider
-//! output, or credentials.
+//! The task ledger stores bounded lifecycle metadata. The memory ledger stores
+//! validated, task-scoped engineering memory records and evidence hashes; it
+//! never stores prompts, raw source content, tool arguments, provider output,
+//! or credentials.
 
 #![forbid(unsafe_code)]
 
+use danai_core::memory::{
+    EngineeringMemory, MemoryError, MemoryScope,
+};
 use danai_core::{AuditEventId, TaskAuditEvent, TaskEvent, TaskId, TaskStatus, TaskSummary};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::error::Error;
 use std::fmt::{Display, Formatter};
 use std::fs::{self, File, OpenOptions};
@@ -1240,176 +1244,6 @@ fn map_memory_error(error: MemoryError) -> MemoryStoreError {
     MemoryStoreError::new(MemoryStoreErrorKind::InvalidRecord, error.to_string())
 }
 
-fn open_ledger(path: &Path, create: bool) -> Result<(PathBuf, File), MemoryStoreError> {
-    let file_name = path.file_name().ok_or_else(|| MemoryStoreError::new(
-        MemoryStoreErrorKind::InvalidPath, "ledger path has no file name"
-    ))?;
-    let parent = path.parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or(Path::new("."))
-        .canonicalize()
-        .map_err(|error| MemoryStoreError::new(MemoryStoreErrorKind::InvalidPath, error.to_string()))?;
-    let path = parent.join(file_name);
-
-    if let Ok(metadata) = fs::symlink_metadata(&path) {
-        if metadata.file_type().is_symlink() || !metadata.is_file() {
-            return Err(MemoryStoreError::new(MemoryStoreErrorKind::InvalidPath,
-                "ledger must be a regular non-symlink file"));
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            if metadata.nlink() > 1 || metadata.mode() & 0o077 != 0 {
-                return Err(MemoryStoreError::new(MemoryStoreErrorKind::InvalidPath,
-                    "ledger must be private and must not have hard links"));
-            }
-        }
-    }
-
-    let mut options = OpenOptions::new();
-    options.read(true).write(true).create(create);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
-    }
-    let file = options.open(&path)
-        .map_err(|error| MemoryStoreError::new(MemoryStoreErrorKind::InvalidPath, error.to_string()))?;
-    let metadata = file.metadata()?;
-    if !metadata.is_file() || metadata.len() > MAX_MEMORY_LEDGER_BYTES {
-        return Err(MemoryStoreError::new(MemoryStoreErrorKind::InvalidPath,
-            "ledger is not a regular file or exceeds the size limit"));
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if metadata.nlink() > 1 || metadata.mode() & 0o077 != 0 {
-            return Err(MemoryStoreError::new(MemoryStoreErrorKind::InvalidPath,
-                "ledger must be private and must not have hard links"));
-        }
-    }
-    Ok((path, file))
-}
-
-fn load_state(file: &mut File) -> Result<LedgerState, MemoryStoreError> {
-    let size = file.metadata()?.len();
-    if size > MAX_MEMORY_LEDGER_BYTES {
-        return Err(MemoryStoreError::new(MemoryStoreErrorKind::RecordTooLarge,
-            "memory ledger exceeds the configured size limit"));
-    }
-    file.seek(SeekFrom::Start(0))?;
-    let mut bytes = Vec::with_capacity(size as usize);
-    (&mut *file).take(MAX_MEMORY_LEDGER_BYTES.saturating_add(1)).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 != size || bytes.len() as u64 > MAX_MEMORY_LEDGER_BYTES {
-        return Err(MemoryStoreError::new(MemoryStoreErrorKind::CorruptLedger,
-            "memory ledger size changed while being read"));
-    }
-    if bytes.is_empty() {
-        return Ok(LedgerState { head_hash: GENESIS_HASH.to_owned(), ..LedgerState::default() });
-    }
-    if !bytes.ends_with(b"\n") {
-        return Err(MemoryStoreError::new(MemoryStoreErrorKind::CorruptLedger,
-            "memory ledger ends with an incomplete record"));
-    }
-
-    let mut state = LedgerState { head_hash: GENESIS_HASH.to_owned(), ..LedgerState::default() };
-    let lines: Vec<&[u8]> = bytes.split(|byte| *byte == b'\n').collect();
-    for (index, line) in lines.iter().enumerate() {
-        if index == lines.len() - 1 && line.is_empty() { continue; }
-        if line.is_empty() || line.len() > MAX_MEMORY_LEDGER_RECORD_BYTES {
-            return Err(MemoryStoreError::new(MemoryStoreErrorKind::RecordTooLarge,
-                "memory ledger contains an empty or oversized record"));
-        }
-        let record: MemoryLedgerRecord = serde_json::from_slice(line)?;
-        if serde_json::to_vec(&record)?.as_slice() != *line {
-            return Err(MemoryStoreError::new(MemoryStoreErrorKind::CorruptLedger,
-                "memory ledger record is not canonically serialized"));
-        }
-        let expected_sequence = state.record_count.checked_add(1)
-            .ok_or_else(|| MemoryStoreError::new(MemoryStoreErrorKind::CorruptLedger, "sequence overflow"))?;
-        if record.sequence != expected_sequence || record.previous_hash != state.head_hash {
-            return Err(MemoryStoreError::new(MemoryStoreErrorKind::CorruptLedger,
-                "memory ledger sequence or previous hash is invalid"));
-        }
-        let expected_hash = calculate_hash(record.sequence, &record.event, &record.previous_hash)?;
-        if record.hash != expected_hash {
-            return Err(MemoryStoreError::new(MemoryStoreErrorKind::CorruptLedger,
-                "memory ledger hash does not match its contents"));
-        }
-        apply_event(&mut state, record.event)?;
-        state.record_count = record.sequence;
-        state.head_hash = record.hash;
-    }
-    file.seek(SeekFrom::End(0))?;
-    Ok(state)
-}
-
-fn apply_event(state: &mut LedgerState, event: MemoryLedgerEvent) -> Result<(), MemoryStoreError> {
-    let memory = match event {
-        MemoryLedgerEvent::Created(memory) => {
-            if state.memories.contains_key(&memory.id) {
-                return Err(MemoryStoreError::new(MemoryStoreErrorKind::CorruptLedger,
-                    "memory ID was created more than once"));
-            }
-            memory
-        }
-        MemoryLedgerEvent::Updated(memory) => {
-            let previous = state.memories.get(&memory.id).ok_or_else(|| MemoryStoreError::new(
-                MemoryStoreErrorKind::CorruptLedger, "updated memory does not exist"
-            ))?;
-            validate_update(previous, &memory).map_err(|_| MemoryStoreError::new(
-                MemoryStoreErrorKind::CorruptLedger, "memory update does not extend immutable history"
-            ))?;
-            memory
-        }
-    };
-    memory.validate().map_err(map_memory_error)?;
-    state.memories.insert(memory.id.clone(), memory);
-    Ok(())
-}
-
-fn append_event(
-    file: &mut File,
-    state: &LedgerState,
-    event: MemoryLedgerEvent,
-) -> Result<MemoryLedgerRecord, MemoryStoreError> {
-    if state.record_count >= MAX_MEMORY_LEDGER_RECORDS {
-        return Err(MemoryStoreError::new(MemoryStoreErrorKind::LedgerFull,
-            "memory ledger reached its record limit"));
-    }
-    let sequence = state.record_count.checked_add(1)
-        .ok_or_else(|| MemoryStoreError::new(MemoryStoreErrorKind::CorruptLedger, "sequence overflow"))?;
-    let hash = calculate_hash(sequence, &event, &state.head_hash)?;
-    let record = MemoryLedgerRecord {
-        sequence,
-        event,
-        previous_hash: state.head_hash.clone(),
-        hash,
-    };
-    let mut serialized = serde_json::to_vec(&record)?;
-    serialized.push(b'\n');
-    if serialized.len() > MAX_MEMORY_LEDGER_RECORD_BYTES {
-        return Err(MemoryStoreError::new(MemoryStoreErrorKind::RecordTooLarge,
-            "serialized memory record exceeds the byte limit"));
-    }
-    if file.metadata()?.len().saturating_add(serialized.len() as u64) > MAX_MEMORY_LEDGER_BYTES {
-        return Err(MemoryStoreError::new(MemoryStoreErrorKind::RecordTooLarge,
-            "memory ledger would exceed the configured size limit"));
-    }
-    file.seek(SeekFrom::End(0))?;
-    file.write_all(&serialized)?;
-    file.sync_data()?;
-    Ok(record)
-}
-
-fn calculate_hash(
-    sequence: u64,
-    event: &MemoryLedgerEvent,
-    previous_hash: &str,
-) -> Result<String, MemoryStoreError> {
-    let payload = HashPayload { sequence, event, previous_hash };
-    Ok(format!("{:x}", Sha256::digest(serde_json::to_vec(&payload)?)))
-}
 
 #[cfg(test)]
 mod tests {
