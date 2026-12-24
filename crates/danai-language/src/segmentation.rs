@@ -11,9 +11,9 @@ use sha2::{Digest, Sha256};
 use std::ffi::OsStr;
 use std::path::{Component, Path};
 
-use crate::{SymbolKind, analyze_rust_source};
 #[cfg(test)]
 use crate::DEFAULT_MAX_SOURCE_BYTES;
+use crate::{SymbolKind, analyze_rust_source};
 
 pub const DEFAULT_MAX_SEGMENTS: usize = 512;
 pub const DEFAULT_MAX_SEGMENT_BYTES: usize = 64 * 1024;
@@ -269,8 +269,10 @@ fn segment_rust(
         segment.parent_id = parent.map(|(_, _, _, id)| id.clone());
     }
 
-    let mut segments: Vec<SourceSegment> =
-        entries.into_iter().map(|(_, _, _, segment)| segment).collect();
+    let mut segments: Vec<SourceSegment> = entries
+        .into_iter()
+        .map(|(_, _, _, segment)| segment)
+        .collect();
     if segments.is_empty() && !source.is_empty() {
         if source.len() <= max_segment_bytes && max_segments > 0 {
             segments.push(make_segment(
@@ -309,12 +311,7 @@ fn segment_markdown(
     max_segments: usize,
     max_segment_bytes: usize,
 ) -> Result<SegmentationResult> {
-    let index = danai_docs::index_markdown(
-        path,
-        source,
-        max_source_bytes,
-        max_segments,
-    )?;
+    let index = danai_docs::index_markdown(path, source, max_source_bytes, max_segments)?;
     let mut segments = Vec::new();
     let mut truncated = index.truncated;
     for (ordinal, section) in index.sections.iter().enumerate() {
@@ -360,7 +357,9 @@ fn segment_validated_config(
         Ok(()) => (ParserStatus::Parsed, Vec::new()),
         Err(error) => (
             ParserStatus::Partial,
-            vec![format!("{parser_name} validation failed; retained bounded raw entries: {error}")],
+            vec![format!(
+                "{parser_name} validation failed; retained bounded raw entries: {error}"
+            )],
         ),
     };
     let segments = config_entries(path, source, language, max_segments, max_segment_bytes);
@@ -391,9 +390,7 @@ fn config_entries(
     for line in source.split_inclusive('\n') {
         let trimmed = line.trim_start();
         let is_entry = match language {
-            SourceLanguage::Json => {
-                trimmed.starts_with('"') && trimmed.contains(':')
-            }
+            SourceLanguage::Json => trimmed.starts_with('"') && trimmed.contains(':'),
             SourceLanguage::Toml => {
                 trimmed.starts_with('[') && trimmed.ends_with("]\n")
                     || (trimmed.contains('=') && !trimmed.starts_with('#'))
@@ -513,23 +510,43 @@ fn segment_lexical(
 fn looks_like_declaration(line: &str, language: SourceLanguage) -> bool {
     let patterns: &[&str] = match language {
         SourceLanguage::TypeScript | SourceLanguage::JavaScript => &[
-            "export ", "export{", "export{", "function ", "async function ",
-            "class ", "interface ", "type ", "enum ", "const ", "let ", "var ",
+            "export ",
+            "export{",
+            "export{",
+            "function ",
+            "async function ",
+            "class ",
+            "interface ",
+            "type ",
+            "enum ",
+            "const ",
+            "let ",
+            "var ",
         ],
-        SourceLanguage::Go => &[
-            "package ", "func ", "type ", "var ", "const ",
-        ],
+        SourceLanguage::Go => &["package ", "func ", "type ", "var ", "const "],
         SourceLanguage::CSharp => &[
-            "namespace ", "public ", "internal ", "private ", "protected ",
-            "class ", "struct ", "interface ", "enum ", "record ",
+            "namespace ",
+            "public ",
+            "internal ",
+            "private ",
+            "protected ",
+            "class ",
+            "struct ",
+            "interface ",
+            "enum ",
+            "record ",
         ],
         SourceLanguage::Cpp => &[
-            "namespace ", "class ", "struct ", "enum ", "template<",
-            "template <", "using ", "#include ",
+            "namespace ",
+            "class ",
+            "struct ",
+            "enum ",
+            "template<",
+            "template <",
+            "using ",
+            "#include ",
         ],
-        SourceLanguage::Nix => &[
-            "let", "with ", "{", "in ",
-        ],
+        SourceLanguage::Nix => &["let", "with ", "{", "in "],
         _ => &[],
     };
     patterns.iter().any(|pattern| line.starts_with(pattern))
@@ -538,9 +555,21 @@ fn looks_like_declaration(line: &str, language: SourceLanguage) -> bool {
 fn declaration_name(line: &str) -> Option<String> {
     let line = line.trim_start_matches("export ").trim();
     let keyword = [
-        "async function ", "function ", "class ", "interface ", "type ",
-        "enum ", "func ", "namespace ", "struct ", "record ", "package ",
-        "const ", "let ", "var ", "using ",
+        "async function ",
+        "function ",
+        "class ",
+        "interface ",
+        "type ",
+        "enum ",
+        "func ",
+        "namespace ",
+        "struct ",
+        "record ",
+        "package ",
+        "const ",
+        "let ",
+        "var ",
+        "using ",
     ]
     .iter()
     .find(|keyword| line.starts_with(**keyword))?;
@@ -623,7 +652,6 @@ fn line_offset(source: &str, line: usize) -> usize {
         .map_or(source.len(), |(offset, _)| offset + 1)
 }
 
-
 fn extract_imports(source: &str, language: SourceLanguage) -> Vec<String> {
     let mut imports = std::collections::BTreeSet::new();
     for line in source.lines() {
@@ -681,7 +709,11 @@ fn make_segment(
     hasher.update([0]);
     hasher.update(content.as_bytes());
     let id = format!("{:x}", hasher.finalize());
-    let line_start = source[..start].bytes().filter(|byte| *byte == b'\n').count() + 1;
+    let line_start = source[..start]
+        .bytes()
+        .filter(|byte| *byte == b'\n')
+        .count()
+        + 1;
     let line_end = if end > start {
         source[..end].bytes().filter(|byte| *byte == b'\n').count()
             + usize::from(!source[..end].ends_with('\n'))
@@ -732,9 +764,15 @@ mod tests {
             .find(|part| part.name.as_deref() == Some("api"))
             .expect("module segment");
         assert!(result.segments.iter().any(|part| {
-            part.name.as_deref() == Some("User") && part.parent_id.as_deref() == Some(module.id.as_str())
+            part.name.as_deref() == Some("User")
+                && part.parent_id.as_deref() == Some(module.id.as_str())
         }));
-        assert!(result.segments.iter().all(|part| part.byte_start <= part.byte_end));
+        assert!(
+            result
+                .segments
+                .iter()
+                .all(|part| part.byte_start <= part.byte_end)
+        );
     }
 
     #[test]
@@ -749,10 +787,26 @@ mod tests {
     #[test]
     fn supported_polyglot_sources_use_explicit_lexical_fallback() {
         for (path, source, language) in [
-            ("src/main.ts", "export function run() {}\n", SourceLanguage::TypeScript),
-            ("src/main.js", "class Runner {}\n", SourceLanguage::JavaScript),
-            ("main.go", "package main\nfunc main() {}\n", SourceLanguage::Go),
-            ("Program.cs", "public class Program {}\n", SourceLanguage::CSharp),
+            (
+                "src/main.ts",
+                "export function run() {}\n",
+                SourceLanguage::TypeScript,
+            ),
+            (
+                "src/main.js",
+                "class Runner {}\n",
+                SourceLanguage::JavaScript,
+            ),
+            (
+                "main.go",
+                "package main\nfunc main() {}\n",
+                SourceLanguage::Go,
+            ),
+            (
+                "Program.cs",
+                "public class Program {}\n",
+                SourceLanguage::CSharp,
+            ),
             ("main.cpp", "class Program {};\n", SourceLanguage::Cpp),
             ("flake.nix", "{ outputs = {};\n", SourceLanguage::Nix),
         ] {
@@ -766,11 +820,17 @@ mod tests {
 
     #[test]
     fn json_and_toml_are_validated_before_configuration_segmentation() {
-        let json = segment("config/app.json", "{\n  \"name\": \"danai\",\n  \"enabled\": true\n}\n");
+        let json = segment(
+            "config/app.json",
+            "{\n  \"name\": \"danai\",\n  \"enabled\": true\n}\n",
+        );
         assert_eq!(json.parser_status, ParserStatus::Parsed);
         assert_eq!(json.parser_name, "serde_json");
 
-        let toml = segment("Cargo.toml", "[package]\nname = \"danai\"\nversion = \"0.1.0\"\n");
+        let toml = segment(
+            "Cargo.toml",
+            "[package]\nname = \"danai\"\nversion = \"0.1.0\"\n",
+        );
         assert_eq!(toml.parser_status, ParserStatus::Parsed);
         assert_eq!(toml.parser_name, "toml");
     }
