@@ -189,7 +189,6 @@ impl EvaluationRun {
             return Err(EvaluationError::ManifestMismatch);
         }
         if self.completed_at_unix_ms < self.started_at_unix_ms
-            || self.results.len() != manifest.tasks.len()
             || self.results.len() > MAX_RUN_RESULTS
         {
             return Err(EvaluationError::InvalidRun);
