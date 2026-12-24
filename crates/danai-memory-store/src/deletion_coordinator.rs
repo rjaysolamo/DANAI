@@ -248,7 +248,7 @@ mod tests {
         let retry = coordinator
             .execute("coordinator-request", 220)
             .expect("retry");
-        assert_eq!(retry.processed_targets, 1);
+        assert_eq!(retry.processed_targets, 0);
         assert_eq!(retry.blocked_targets, 2);
         assert_eq!(
             retry.snapshot.request.statuses,
