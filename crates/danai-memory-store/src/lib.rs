@@ -767,7 +767,9 @@ mod tests {
         bytes.pop();
         fs::write(&path, bytes).expect("truncate record terminator");
         assert_eq!(
-            MemoryStore::open(&path).expect_err("incomplete record").kind,
+            MemoryStore::open(&path)
+                .expect_err("incomplete record")
+                .kind,
             MemoryStoreErrorKind::CorruptLedger
         );
         let _ = fs::remove_file(path);
