@@ -391,7 +391,10 @@ fn authorize_repository_sources(
     );
 
     for file in &context.files {
-        let source_uri = format!("repo://local/{repository_id}/{}", file.path);
+        let source_uri = format!(
+            "repo://local/{repository_id}/{}",
+            encode_uri_path(&file.path)
+        );
         let authorization = policy
             .authorize_external_source_processing(
                 provider_id,
@@ -418,6 +421,23 @@ fn authorize_repository_sources(
     }
 
     Ok(())
+}
+
+fn encode_uri_path(path: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut encoded = String::with_capacity(path.len());
+
+    for byte in path.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~' | b'/') {
+            encoded.push(byte as char);
+        } else {
+            encoded.push('%');
+            encoded.push(HEX[(byte >> 4) as usize] as char);
+            encoded.push(HEX[(byte & 0x0f) as usize] as char);
+        }
+    }
+
+    encoded
 }
 
 /// Proposes and reviews a patch, then records only typed metadata.
@@ -718,6 +738,12 @@ mod tests {
         )
         .expect_err("oversized caller context");
         assert!(error.to_string().contains("additional caller context"));
+    }
+
+    #[test]
+    fn source_uri_path_segments_are_percent_encoded() {
+        assert_eq!(encode_uri_path("src/a b.rs"), "src/a%20b.rs");
+        assert_eq!(encode_uri_path("src/ü.rs"), "src/%C3%BC.rs");
     }
 
     #[test]
