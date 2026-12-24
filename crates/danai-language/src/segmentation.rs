@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use std::ffi::OsStr;
 use std::path::{Component, Path};
 
-use crate::{DEFAULT_MAX_SOURCE_BYTES, SymbolKind, analyze_rust_source};
+use crate::{SymbolKind, analyze_rust_source};
 
 pub const DEFAULT_MAX_SEGMENTS: usize = 512;
 pub const DEFAULT_MAX_SEGMENT_BYTES: usize = 64 * 1024;
@@ -118,12 +118,14 @@ pub fn segment_source(
         SourceLanguage::Rust => segment_rust(
             &path_text,
             source,
+            max_source_bytes,
             max_segments,
             max_segment_bytes,
         ),
         SourceLanguage::Markdown => segment_markdown(
             &path_text,
             source,
+            max_source_bytes,
             max_segments,
             max_segment_bytes,
         ),
@@ -190,10 +192,11 @@ fn detect_language(path: &Path) -> SourceLanguage {
 fn segment_rust(
     path: &str,
     source: &str,
+    max_source_bytes: usize,
     max_segments: usize,
     max_segment_bytes: usize,
 ) -> Result<SegmentationResult> {
-    let analysis = analyze_rust_source(path, source, DEFAULT_MAX_SOURCE_BYTES)?;
+    let analysis = analyze_rust_source(path, source, max_source_bytes)?;
     let mut boundaries: Vec<(usize, Option<String>)> = analysis
         .symbols
         .iter()
@@ -248,13 +251,14 @@ fn segment_rust(
 fn segment_markdown(
     path: &str,
     source: &str,
+    max_source_bytes: usize,
     max_segments: usize,
     max_segment_bytes: usize,
 ) -> Result<SegmentationResult> {
     let index = danai_docs::index_markdown(
         path,
         source,
-        DEFAULT_MAX_SOURCE_BYTES,
+        max_source_bytes,
         max_segments,
     )?;
     let mut segments = Vec::new();
@@ -291,7 +295,7 @@ fn segment_validated_config(
     source: &str,
     language: SourceLanguage,
     parser_name: &str,
-    validation: Result<(), impl std::fmt::Display>,
+    validation: std::result::Result<(), impl std::fmt::Display>,
     max_segments: usize,
     max_segment_bytes: usize,
 ) -> Result<SegmentationResult> {
@@ -716,7 +720,7 @@ mod tests {
         let second = segment("src/main.ts", "export function run() {}\n");
         assert_eq!(first.segments, second.segments);
         for part in first.segments {
-            assert_eq!(&"export function run() {}\n"[part.byte_start..part.byte_end], part.content);
+            assert_eq!(\n                &"export function run() {}\n"[part.byte_start..part.byte_end],\n                part.content.as_str()\n            );
         }
     }
 
