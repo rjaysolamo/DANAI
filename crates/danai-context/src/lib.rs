@@ -12,6 +12,7 @@ use anyhow::{Context, Result, bail};
 use danai_repository::{FileRecord, RepositoryScanner, ScanOptions};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 use std::fs::{self, OpenOptions};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
@@ -87,15 +88,34 @@ pub fn build_repository_context(
     root: impl AsRef<Path>,
     options: ContextOptions,
 ) -> Result<RepositoryContext> {
+    build_repository_context_inner(root, options, None)
+}
+
+/// Builds context only from repository-relative paths supplied by a trusted
+/// source-control metadata adapter.
+pub fn build_repository_context_for_paths(
+    root: impl AsRef<Path>,
+    options: ContextOptions,
+    allowed_paths: &BTreeSet<String>,
+) -> Result<RepositoryContext> {
+    build_repository_context_inner(root, options, Some(allowed_paths))
+}
+
+fn build_repository_context_inner(
+    root: impl AsRef<Path>,
+    options: ContextOptions,
+    allowed_paths: Option<&BTreeSet<String>>,
+) -> Result<RepositoryContext> {
     validate_options(options)?;
-    let inventory = RepositoryScanner::scan(
-        root,
-        ScanOptions {
-            max_files: options.max_files,
-            max_depth: options.max_depth,
-            max_elapsed_ms: options.max_elapsed_ms,
-        },
-    )?;
+    let scan_options = ScanOptions {
+        max_files: options.max_files,
+        max_depth: options.max_depth,
+        max_elapsed_ms: options.max_elapsed_ms,
+    };
+    let inventory = match allowed_paths {
+        Some(paths) => RepositoryScanner::scan_paths(root, scan_options, paths)?,
+        None => RepositoryScanner::scan(root, scan_options)?,
+    };
     let mut files = Vec::new();
     let mut file_outcomes = Vec::new();
     let mut total_bytes = 0_usize;
