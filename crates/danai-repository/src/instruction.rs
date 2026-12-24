@@ -257,9 +257,7 @@ mod tests {
 
         assert_eq!(set.validate(), Err(InstructionError::NonCanonicalOrder));
     }
-
 }
-
 
 /// Maximum combined UTF-8 content retained in one instruction collection.
 pub const MAX_REPOSITORY_INSTRUCTION_SET_BYTES: usize = 4 * 1024 * 1024;
