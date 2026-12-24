@@ -84,6 +84,15 @@ report their own completion status.
 
 ## Deletion progress persistence
 
+The `DeletionCoordinator` dispatches registered `MemoryRecord` and
+`EvaluationExample` targets to their owning stores and persists each outcome
+in `DeletionStore`. It requires a human actor supplied by the trusted host,
+skips terminal targets on retry, and leaves unsupported target kinds blocked.
+Adapter errors are returned without recording completion. The target list must
+be supplied by the caller; discovery of all derived copies is not automatic.
+Retrieval-index, embedding, cache, raw-source, and dataset-export adapters are
+still unimplemented, so these targets remain blocked and keep the request open.
+
 The `danai-memory-store::DeletionStore` adapter persists the provider-neutral
 `danai-core::privacy::DeletionRequest` contract in a separate local JSONL ledger.
 It records each target status transition with a timestamp, rejects requests that

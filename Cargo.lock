@@ -426,6 +426,7 @@ name = "danai-memory-store"
 version = "0.1.0"
 dependencies = [
  "danai-core",
+ "danai-evaluation-store",
  "fs2",
  "libc",
  "serde",
