@@ -126,7 +126,6 @@ pub struct MemoryStore {
     path: PathBuf,
 }
 
-
 /// One deletion dispatch result, including targets that remain blocked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeletionExecutionReport {
