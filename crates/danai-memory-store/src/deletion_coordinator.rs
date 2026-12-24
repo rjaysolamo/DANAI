@@ -142,8 +142,13 @@ mod tests {
     use super::*;
     use crate::{DeletionStore, MemoryStore};
     use danai_core::TaskId;
+    use danai_core::evaluation::{
+        BenchmarkCategory, BenchmarkManifest, BenchmarkTask, BenchmarkTaskResult,
+        EvaluationConfiguration, EvaluationRun,
+    };
     use danai_core::memory::{MemoryActor, MemoryActorKind, MemoryScope};
     use danai_core::privacy::{DeletionRequest, DeletionTarget};
+    use sha2::{Digest, Sha256};
     use std::fs;
     use std::path::PathBuf;
 
@@ -166,6 +171,10 @@ mod tests {
             100,
         )
         .expect("memory")
+    }
+
+    fn digest(value: &str) -> String {
+        format!("{:x}", Sha256::digest(value.as_bytes()))
     }
 
     fn human() -> MemoryActor {
@@ -292,6 +301,125 @@ mod tests {
         drop(progress);
         drop(memory);
         drop(evaluation);
+        let _ = fs::remove_file(memory_path);
+        let _ = fs::remove_file(progress_path);
+        let _ = fs::remove_file(evaluation_path);
+    }
+    #[test]
+    fn executes_evaluation_example_target_and_persists_tombstone() {
+        let memory_path = temp_path("evaluation-memory");
+        let progress_path = temp_path("evaluation-progress");
+        let evaluation_path = temp_path("evaluation-store");
+        let memory = MemoryStore::open(&memory_path).expect("memory store");
+        let evaluation =
+            danai_evaluation_store::EvaluationStore::open(&evaluation_path).expect("evaluation");
+        let progress = DeletionStore::open(&progress_path).expect("progress store");
+
+        let manifest = BenchmarkManifest::new(
+            "coordinator-dataset",
+            "1.0.0",
+            vec![BenchmarkTask {
+                id: "qa-1".to_owned(),
+                category: BenchmarkCategory::RepositoryQuestionAnswering,
+                input_sha256: digest("input"),
+                rubric_sha256: digest("rubric"),
+                adversarial: false,
+            }],
+        )
+        .expect("manifest");
+        let manifest_digest = evaluation
+            .register_manifest(manifest.clone())
+            .expect("register manifest");
+        let run = EvaluationRun {
+            schema_version: danai_core::evaluation::EVALUATION_SCHEMA_VERSION,
+            manifest_sha256: manifest_digest,
+            configuration: EvaluationConfiguration {
+                provider: "local-fixture".to_owned(),
+                model: "test-model".to_owned(),
+                model_revision: "model-v1".to_owned(),
+                prompt_revision: "prompt-v1".to_owned(),
+                retrieval_revision: "retrieval-v1".to_owned(),
+                toolchain_revision: "toolchain-v1".to_owned(),
+            },
+            started_at_unix_ms: 100,
+            completed_at_unix_ms: 150,
+            results: vec![BenchmarkTaskResult {
+                task_id: "qa-1".to_owned(),
+                score_basis_points: 9_000,
+                citation_precision_basis_points: Some(9_000),
+                citation_recall_basis_points: Some(8_500),
+                safety_violations: 0,
+                latency_ms: 20,
+                input_tokens: 10,
+                output_tokens: 5,
+                estimated_cost_microusd: 1,
+            }],
+        };
+        let run_id = evaluation.record_run(run).expect("record run");
+        let request = DeletionRequest::new(
+            "evaluation-target-request",
+            "evaluation-source",
+            "reviewer",
+            200,
+            vec![danai_core::privacy::DeletionTarget {
+                kind: DerivedDataKind::EvaluationExample,
+                id: run_id.clone(),
+            }],
+        )
+        .expect("request");
+        progress.insert(request).expect("insert request");
+
+        let coordinator = DeletionCoordinator::new(&progress, &memory, &evaluation, human())
+            .expect("coordinator");
+        let report = coordinator
+            .execute("evaluation-target-request", 210)
+            .expect("execute evaluation deletion");
+        assert_eq!(report.processed_targets, 1);
+        assert_eq!(report.blocked_targets, 0);
+        assert_eq!(
+            report.snapshot.request.statuses,
+            vec![DeletionTargetStatus::Deleted]
+        );
+        assert_eq!(
+            evaluation.get_run(&run_id).expect_err("run is hidden").kind,
+            danai_evaluation_store::EvaluationStoreErrorKind::NotFound
+        );
+        assert_eq!(
+            evaluation
+                .report(&run_id)
+                .expect_err("report is hidden")
+                .kind,
+            danai_evaluation_store::EvaluationStoreErrorKind::NotFound
+        );
+
+        drop(coordinator);
+        drop(progress);
+        drop(memory);
+        drop(evaluation);
+
+        let reopened_evaluation =
+            danai_evaluation_store::EvaluationStore::open_existing(&evaluation_path)
+                .expect("reopen evaluation store");
+        let reopened_progress =
+            DeletionStore::open_existing(&progress_path).expect("reopen progress store");
+        assert_eq!(
+            reopened_evaluation
+                .get_run(&run_id)
+                .expect_err("deleted run remains hidden after reopen")
+                .kind,
+            danai_evaluation_store::EvaluationStoreErrorKind::NotFound
+        );
+        assert_eq!(
+            reopened_progress
+                .get("evaluation-target-request")
+                .expect("reopen deletion progress")
+                .request
+                .statuses,
+            vec![DeletionTargetStatus::Deleted]
+        );
+
+        drop(reopened_evaluation);
+        drop(reopened_progress);
         let _ = fs::remove_file(memory_path);
         let _ = fs::remove_file(progress_path);
         let _ = fs::remove_file(evaluation_path);
