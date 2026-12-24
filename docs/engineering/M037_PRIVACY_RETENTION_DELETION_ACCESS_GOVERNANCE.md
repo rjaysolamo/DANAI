@@ -1,0 +1,103 @@
+# M037 Privacy, retention, deletion, and access governance
+
+## Status
+
+This change introduces provider-neutral domain contracts in `danai-core::privacy`.
+It does **not** yet provide a durable governance store, automatic retention worker,
+provider egress interceptor, deletion executor, or backup/third-party deletion
+integration. Those runtime enforcement points remain required before this issue
+can be considered complete.
+
+## Classification and access rules
+
+Classifications are assigned by a trusted operator or source adapter. Unknown
+or missing classification must never be treated as public.
+
+| Classification | Default behavior |
+|---|---|
+| Public | May be used locally; training, export, and external processing each require their own explicit approval. |
+| Private | Requires the existing policy-issued private repository read capability. Training, export, and external processing remain separately gated. |
+| Sensitive | Requires explicit approval for local use; external processing is denied. |
+| Restricted | Denied by the domain rules regardless of caller-supplied approvals. |
+
+`decide_data_access` is a deterministic domain-rule helper, **not** an authorization
+boundary. Its boolean fields are claims. A caller must validate them against trusted
+configuration and policy, obtain the existing `PrivateSourceAuthorization` capability
+for private reads, and enforce the result before any file, storage, model, or network
+operation. Do not let model output or repository content set approval fields.
+
+## Secret handling
+
+The existing `danai-context` redactor removes common credential assignment patterns
+before repository context is returned. This is heuristic detection, not a guarantee:
+unknown formats, encoded values, split secrets, binary content, and novel credential
+types may not be detected. Never use a successful redaction pass as proof that data
+contains no secrets. Exclude known credential paths, use scoped credentials, and
+keep secrets out of prompts, persistent records, logs, and exports.
+
+## Retention
+
+`RetentionPolicy` requires at least one finite age or absolute deadline. Expiry is
+deterministic against caller-supplied timestamps. Storage adapters must apply the
+policy to raw source, evidence chunks, embeddings, indexes, caches, memory, evaluation
+examples, and dataset exports. A policy definition alone does not schedule or perform
+deletion. Retention schedules and legal/contractual holds must be configured by the
+operator for each deployment.
+
+## Deletion propagation
+
+`DeletionRequest` records bounded targets for raw sources and derived data. An
+adapter reports each target as `pending`, `deleted`, `not_found`, or `blocked`.
+The request is complete only when every target is `deleted` or `not_found`.
+Blocked or pending targets must remain visible and must not be reported as complete.
+
+The target list should include all known copies: raw files, chunks, embeddings,
+retrieval indexes, caches, memory records, evaluation examples, and dataset exports.
+Deletion must also prevent re-ingestion and future dataset builds from the deleted
+source or revision. Rebuild derived indexes and datasets from the remaining approved
+sources when direct selective invalidation is not supported.
+
+This contract cannot prove removal from immutable backups, provider-side copies,
+third-party systems, or snapshots outside DANAI's control. Operators must document
+backup expiry, provider retention terms, legal holds, and any deletion limitations;
+do not claim irreversible deletion where it cannot be verified.
+
+## Audit and data residency
+
+Audit records should contain actor and operation identifiers, classification,
+policy decision, source/artifact identifiers or hashes, timestamp, and outcome.
+Do not store source text, prompts, secret values, or unnecessary personal data in
+audit records. The existing `danai-audit` log is hash-chained and metadata-only;
+the privacy contracts do not yet wire governance decisions into that log.
+
+DANAI's current local repository ingestion does not fetch remote sources. The OpenAI
+provider adapters can transmit request content when explicitly invoked; callers
+must not include private or sensitive source material without the applicable
+authorization and provider approval. Deployment operators are responsible for
+choosing data residency, reviewing provider processing and retention terms, securing
+local storage and backups, and recording approved egress destinations.
+
+## Verification and remaining work
+
+The module includes deterministic tests for default-deny private/external use,
+restricted and sensitive data, separate training/export approvals, retention expiry,
+and deletion completion/blocked targets. Existing tests in `danai-context`,
+`danai-policy`, and `danai-core::memory` cover heuristic redaction, private-read
+capability issuance, and memory-derived artifact invalidation.
+
+Before production use, the following remain necessary:
+
+- Bind classification and approvals to authenticated operator identity and exact
+  repository/source revision; booleans supplied by an untrusted caller are not proof.
+- Enforce policy at every ingestion, retrieval, provider, cache, memory, evaluation,
+  and dataset export boundary.
+- Persist retention schedules and deletion requests/progress, then execute them
+  idempotently across every registered storage adapter.
+- Audit access, denied access, external transmission, export, and deletion outcomes.
+- Add provider-specific retention/residency configuration and backup lifecycle
+  procedures.
+- Add integration tests proving deletion propagation and preventing deleted sources
+  from reappearing in future dataset builds.
+
+Do not mark M037 complete until these runtime controls and operational procedures
+are implemented and verified.
