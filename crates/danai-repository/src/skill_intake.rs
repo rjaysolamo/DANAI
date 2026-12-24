@@ -156,6 +156,15 @@ impl SkillIntakeRecord {
     pub fn review_status(&self) -> SkillReviewStatus {
         self.review_status
     }
+
+    /// Requires an explicit reviewed state for a specific immutable manifest.
+    pub fn validate_reviewed(&self, manifest: &SkillManifest) -> Result<(), SkillIntakeError> {
+        self.validate(manifest)?;
+        if self.review_status != SkillReviewStatus::Reviewed {
+            return Err(SkillIntakeError::ReviewNotApproved);
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -165,6 +174,7 @@ pub enum SkillIntakeError {
     InvalidText,
     InvalidScanEvidence,
     InvalidReviewEvidence,
+    ReviewNotApproved,
 }
 
 impl Display for SkillIntakeError {
