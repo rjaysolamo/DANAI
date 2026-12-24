@@ -268,12 +268,7 @@ fn authorize_prompt_source(
             ))
         })?;
 
-    if !authorization.authorizes_source(
-        provider_id,
-        &source_uri,
-        &content_hash,
-        classification,
-    ) {
+    if !authorization.authorizes_source(provider_id, &source_uri, &content_hash, classification) {
         return Err(PatchProposalError::InvalidInput(format!(
             "{source_name} source authorization does not match the prompt content"
         )));
