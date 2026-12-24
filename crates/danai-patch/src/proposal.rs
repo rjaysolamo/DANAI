@@ -3,10 +3,10 @@
 
 use crate::{MAX_PATCH_BYTES, PatchError, PatchReview, review_unified_diff};
 use danai_audit::{AuditEvent, AuditEventKind, AuditLog, AuditOutcome};
+use danai_context::{ContextOptions, build_repository_context, redact_sensitive_content};
 use danai_core::privacy::{
     DataAccessDecision, DataAccessRequest, DataClassification, DataOperation, decide_data_access,
 };
-use danai_context::{ContextOptions, build_repository_context, redact_sensitive_content};
 use danai_model::{
     FinishReason, ModelClient, ModelErrorKind, ModelMessage, ModelRequest, ModelResponse,
     ModelRole, TokenUsage,
