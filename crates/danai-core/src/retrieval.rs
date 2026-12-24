@@ -599,9 +599,7 @@ mod tests {
 
     #[test]
     fn rejects_invalid_filters_and_provider_results() {
-        let catalog = catalog_with_chunks(&[
-            ("repo://org/app", "rev-a", "retrieval from Rust"),
-        ]);
+        let catalog = catalog_with_chunks(&[("repo://org/app", "rev-a", "retrieval from Rust")]);
         let mut query = RetrievalQuery::new("retrieval");
         query.filters.path_prefix = Some("../src".to_owned());
         assert_eq!(
