@@ -136,6 +136,7 @@ fn build_catalog(
                     && source.revision.as_deref() == Some(revision.as_str())
                     && source.content_hash == file.content_hash
                     && source.lifecycle == SourceLifecycle::Active
+                    && source.indexing_state == IndexingState::Indexed
             })
             .cloned();
 
@@ -406,6 +407,22 @@ mod tests {
 
         assert_eq!(first.catalog, second.catalog);
         assert_eq!(second.outcomes[0].kind, IngestionOutcomeKind::Unchanged);
+    }
+
+    #[test]
+    fn retries_sources_that_were_not_successfully_indexed() {
+        let root = tempfile::tempdir().expect("repository");
+        fs::write(root.path().join("src.rs"), "fn main() {}").expect("source");
+
+        let first = ingest_repository(root.path(), &options(), None).expect("first ingestion");
+        let mut previous = first.catalog;
+        previous.sources[0].indexing_state = IndexingState::Failed;
+        let second = ingest_repository(root.path(), &options(), Some(&previous))
+            .expect("retry ingestion");
+
+        assert_eq!(second.outcomes[0].kind, IngestionOutcomeKind::Changed);
+        assert_eq!(second.catalog.sources.len(), 1);
+        assert_eq!(second.catalog.sources[0].indexing_state, IndexingState::Indexed);
     }
 
     #[test]
