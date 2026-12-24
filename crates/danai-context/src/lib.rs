@@ -29,6 +29,7 @@ pub struct ContextOptions {
     pub max_file_bytes: usize,
     pub max_total_bytes: usize,
     pub max_depth: usize,
+    pub max_elapsed_ms: u64,
 }
 
 impl Default for ContextOptions {
@@ -38,6 +39,7 @@ impl Default for ContextOptions {
             max_file_bytes: DEFAULT_MAX_FILE_BYTES,
             max_total_bytes: DEFAULT_MAX_CONTEXT_BYTES,
             max_depth: 64,
+            max_elapsed_ms: 10_000,
         }
     }
 }
@@ -91,6 +93,7 @@ pub fn build_repository_context(
         ScanOptions {
             max_files: options.max_files,
             max_depth: options.max_depth,
+            max_elapsed_ms: options.max_elapsed_ms,
         },
     )?;
     let mut files = Vec::new();
@@ -171,6 +174,8 @@ fn validate_options(options: ContextOptions) -> Result<()> {
         || options.max_total_bytes > HARD_MAX_CONTEXT_BYTES
         || options.max_depth == 0
         || options.max_depth > 128
+        || options.max_elapsed_ms == 0
+        || options.max_elapsed_ms > 30_000
     {
         bail!("repository context limits are outside the supported range");
     }
