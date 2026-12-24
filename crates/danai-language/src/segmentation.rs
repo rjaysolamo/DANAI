@@ -183,7 +183,7 @@ fn detect_language(path: &Path) -> SourceLanguage {
         "js" | "jsx" | "mjs" | "cjs" => SourceLanguage::JavaScript,
         "go" => SourceLanguage::Go,
         "cs" => SourceLanguage::CSharp,
-        "cc" | "cpp" | "cxx" | "h" | "hh" | "hpp" | "hxx" => SourceLanguage::Cpp,
+        "c" | "cc" | "cpp" | "cxx" | "h" | "hh" | "hpp" | "hxx" => SourceLanguage::Cpp,
         "nix" => SourceLanguage::Nix,
         "md" | "mdx" => SourceLanguage::Markdown,
         "toml" => SourceLanguage::Toml,
@@ -258,12 +258,12 @@ fn segment_rust(
         let parent = module_ids
             .iter()
             .filter(|(module_ordinal, module_start, module_end, _)| {
-                module_ordinal != ordinal
+                *module_ordinal != *ordinal
                     && module_start <= line_start
                     && module_end >= line_end
                     && (module_start < line_start || module_end > line_end)
             })
-            .min_by_key(|(_, module_start, module_end, _)| module_end - module_start);
+            .min_by_key(|(_, module_start, module_end, _)| *module_end - *module_start);
         segment.parent_id = parent.map(|(_, _, _, id)| id.clone());
     }
 
@@ -606,34 +606,6 @@ fn raw_result(
     }
 }
 
-fn line_ranges(
-    source: &str,
-    boundaries: &[(usize, Option<String>)],
-    max_segments: usize,
-) -> Vec<(usize, usize, Option<String>)> {
-    let mut starts: Vec<(usize, Option<String>)> = boundaries
-        .iter()
-        .map(|(line, name)| (line_offset(source, *line), name.clone()))
-        .collect();
-    if starts.first().map_or(true, |(offset, _)| *offset > 0) && !source.is_empty() {
-        starts.insert(0, (0, None));
-    }
-    starts.sort_by_key(|(offset, _)| *offset);
-    starts.dedup_by_key(|(offset, _)| *offset);
-    starts
-        .iter()
-        .enumerate()
-        .take(max_segments.saturating_add(1))
-        .map(|(index, (start, name))| {
-            (
-                *start,
-                starts.get(index + 1).map_or(source.len(), |(end, _)| *end),
-                name.clone(),
-            )
-        })
-        .collect()
-}
-
 fn line_end_offset(source: &str, line: usize) -> usize {
     let next_line = line.saturating_add(1);
     line_offset(source, next_line)
@@ -656,7 +628,7 @@ fn extract_imports(source: &str, language: SourceLanguage) -> Vec<String> {
         let trimmed = line.trim();
         let candidate = match language {
             SourceLanguage::TypeScript | SourceLanguage::JavaScript
-                if trimmed.starts_with("import ") || trimmed.starts_with("export ") =>
+                if trimmed.starts_with("import ") =>
             {
                 Some(trimmed)
             }
@@ -680,7 +652,7 @@ fn extract_doc_comments(source: &str) -> Vec<String> {
             line.starts_with("///")
                 || line.starts_with("//!")
                 || line.starts_with("/**")
-                || line.starts_with(" *")
+                || line.starts_with('*')
                 || line.starts_with("*/")
         })
         .map(str::to_owned)
