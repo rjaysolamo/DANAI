@@ -102,6 +102,8 @@ pub enum InstructionError {
     DuplicatePath,
     NonCanonicalOrder,
     InstructionSetTooLarge,
+    SerializedDataTooLarge,
+    InvalidSerializedData,
 }
 
 impl Display for InstructionError {
@@ -257,11 +259,46 @@ mod tests {
 
         assert_eq!(set.validate(), Err(InstructionError::NonCanonicalOrder));
     }
+
+    #[test]
+    fn instruction_set_json_round_trip_revalidates_records() {
+        let record = RepositoryInstruction::new("AGENTS.md", "untrusted rules").expect("record");
+        let set = RepositoryInstructionSet::new(vec![record]).expect("set");
+        let json = set.to_json().expect("serialized set");
+
+        assert_eq!(RepositoryInstructionSet::from_json(&json), Ok(set));
+    }
+
+    #[test]
+    fn instruction_set_json_rejects_malformed_and_tampered_data() {
+        assert_eq!(
+            RepositoryInstructionSet::from_json("{"),
+            Err(InstructionError::InvalidSerializedData)
+        );
+
+        let record = RepositoryInstruction::new("AGENTS.md", "reviewed").expect("record");
+        let set = RepositoryInstructionSet::new(vec![record]).expect("set");
+        let json = set.to_json().expect("serialized set").replace("reviewed", "tampered");
+        assert_eq!(
+            RepositoryInstructionSet::from_json(&json),
+            Err(InstructionError::DigestMismatch)
+        );
+    }
+
+    #[test]
+    fn instruction_set_json_rejects_oversized_input_before_parsing() {
+        let json = " ".repeat(MAX_REPOSITORY_INSTRUCTION_SET_JSON_BYTES + 1);
+        assert_eq!(
+            RepositoryInstructionSet::from_json(&json),
+            Err(InstructionError::SerializedDataTooLarge)
+        );
+    }
 }
 
 /// Maximum combined UTF-8 content retained in one instruction collection.
 pub const MAX_REPOSITORY_INSTRUCTION_SET_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_REPOSITORY_INSTRUCTION_SET_RECORDS: usize = 128;
+pub const MAX_REPOSITORY_INSTRUCTION_SET_JSON_BYTES: usize = 5 * 1024 * 1024;
 
 /// A deterministic, bounded collection of repository instruction records.
 ///
@@ -312,6 +349,27 @@ impl RepositoryInstructionSet {
             }
         }
         Ok(())
+    }
+
+    /// Serializes a validated collection within the persisted-data size bound.
+    pub fn to_json(&self) -> Result<String, InstructionError> {
+        self.validate()?;
+        let json = serde_json::to_string(self).map_err(|_| InstructionError::InvalidSerializedData)?;
+        if json.len() > MAX_REPOSITORY_INSTRUCTION_SET_JSON_BYTES {
+            return Err(InstructionError::SerializedDataTooLarge);
+        }
+        Ok(json)
+    }
+
+    /// Loads persisted data only after enforcing its byte bound and revalidating it.
+    pub fn from_json(json: &str) -> Result<Self, InstructionError> {
+        if json.len() > MAX_REPOSITORY_INSTRUCTION_SET_JSON_BYTES {
+            return Err(InstructionError::SerializedDataTooLarge);
+        }
+        let set: Self = serde_json::from_str(json)
+            .map_err(|_| InstructionError::InvalidSerializedData)?;
+        set.validate()?;
+        Ok(set)
     }
 
     #[must_use]
