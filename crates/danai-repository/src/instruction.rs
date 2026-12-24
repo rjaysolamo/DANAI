@@ -298,7 +298,7 @@ mod tests {
 /// Maximum combined UTF-8 content retained in one instruction collection.
 pub const MAX_REPOSITORY_INSTRUCTION_SET_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_REPOSITORY_INSTRUCTION_SET_RECORDS: usize = 128;
-pub const MAX_REPOSITORY_INSTRUCTION_SET_JSON_BYTES: usize = 5 * 1024 * 1024;
+pub const MAX_REPOSITORY_INSTRUCTION_SET_JSON_BYTES: usize = 25 * 1024 * 1024;
 
 /// A deterministic, bounded collection of repository instruction records.
 ///
@@ -354,7 +354,8 @@ impl RepositoryInstructionSet {
     /// Serializes a validated collection within the persisted-data size bound.
     pub fn to_json(&self) -> Result<String, InstructionError> {
         self.validate()?;
-        let json = serde_json::to_string(self).map_err(|_| InstructionError::InvalidSerializedData)?;
+        let json = serde_json::to_string(self)
+            .map_err(|_| InstructionError::InvalidSerializedData)?;
         if json.len() > MAX_REPOSITORY_INSTRUCTION_SET_JSON_BYTES {
             return Err(InstructionError::SerializedDataTooLarge);
         }
