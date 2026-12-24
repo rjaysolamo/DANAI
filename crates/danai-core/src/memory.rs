@@ -375,12 +375,13 @@ impl EngineeringMemory {
             }
         }
         let rationale = format!("memory superseded:{replacement_id}:{}", derived_artifact_ids.join(","));
+        let outcome = self.outcome;
         self.superseded_by = Some(replacement_id.clone());
         self.correction_targets = derived_artifact_ids.clone();
         self.updated_at_unix_ms = occurred_at_unix_ms;
         self.append_audit(
-            self.outcome,
-            self.outcome,
+            outcome,
+            outcome,
             actor,
             occurred_at_unix_ms,
             &rationale,
@@ -1114,6 +1115,36 @@ mod tests {
         assert_eq!(matches[0].outcome, MemoryOutcome::Applied);
         assert_eq!(matches[0].confidence(), MemoryConfidence::Applied);
         assert_eq!(matches[0].artifacts.len(), 5);
+    }
+
+    #[test]
+    fn correction_marks_old_memory_and_returns_derived_invalidation_targets() {
+        let mut original = proposed();
+        let replacement = original.corrected(
+            "Updated engineering lesson",
+            original.artifacts.clone(),
+            human(),
+            120,
+            "corrected the lesson",
+        ).expect("replacement");
+        let directive = original.mark_superseded(
+            replacement.id.clone(),
+            human(),
+            130,
+            vec!["vector-index:old-entry".to_owned(), "dataset:old-row".to_owned()],
+        ).expect("correction directive");
+        assert_eq!(directive.superseded_memory_id, original.id);
+        assert_eq!(directive.replacement_memory_id, replacement.id);
+        assert!(original.superseded_by.is_some());
+        assert!(retrieve_scoped(&[original.clone()], &original.scope, original.task_id)
+            .expect("retrieval")
+            .is_empty());
+        assert_eq!(original.transition(
+            MemoryOutcome::Applied,
+            MemoryActor::new(MemoryActorKind::Agent, "agent").expect("actor"),
+            140,
+            "late update",
+        ), Err(MemoryError::Superseded));
     }
 
     #[test]
