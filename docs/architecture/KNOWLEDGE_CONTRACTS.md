@@ -12,9 +12,9 @@ must depend inward on these contracts rather than defining parallel schemas.
 A `KnowledgeSource` records the source kind, source URI supplied by the source adapter, optional
 revision, source content SHA-256, timestamps, media type, language, trust
 classification, indexing state, and lifecycle state. Its stable identifier is
-derived from source kind, URI, and revision. A content change at the same
-revision is therefore detected as a metadata inconsistency rather than silently
-creating a new identity.
+derived from source kind, URI, and revision. The identifier represents the source revision, not its content digest. Adapters
+must compare `content_hash` when refreshing a revision and explicitly record a
+changed revision or update the revision metadata when the upstream source changes.
 
 An `EvidenceChunk` links to one source identifier and retains a deterministic
 chunk identifier, ordinal, optional repository path/symbol/document section,
