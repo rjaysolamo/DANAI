@@ -293,18 +293,7 @@ pub struct DeletionStoreVerification {
 }
 
 fn status_transition_allowed(current: DeletionTargetStatus, next: DeletionTargetStatus) -> bool {
-    matches!(
-        (current, next),
-        (
-            DeletionTargetStatus::Pending,
-            DeletionTargetStatus::Deleted
-                | DeletionTargetStatus::NotFound
-                | DeletionTargetStatus::Blocked
-        ) | (
-            DeletionTargetStatus::Blocked,
-            DeletionTargetStatus::Deleted | DeletionTargetStatus::NotFound
-        )
-    )
+    danai_core::privacy::deletion_status_transition_allowed(current, next)
 }
 
 fn validate_update(
@@ -681,6 +670,32 @@ mod tests {
         assert_eq!(store.verify().expect("verify").incomplete_count, 0);
         drop(store);
         let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn store_and_domain_enforce_the_same_terminal_status_rules() {
+        for status in [
+            DeletionTargetStatus::Deleted,
+            DeletionTargetStatus::NotFound,
+        ] {
+            assert!(!status_transition_allowed(status, status));
+            assert!(!status_transition_allowed(
+                status,
+                DeletionTargetStatus::Blocked
+            ));
+            assert!(!status_transition_allowed(
+                status,
+                DeletionTargetStatus::Pending
+            ));
+        }
+        assert!(status_transition_allowed(
+            DeletionTargetStatus::Blocked,
+            DeletionTargetStatus::Deleted
+        ));
+        assert!(status_transition_allowed(
+            DeletionTargetStatus::Blocked,
+            DeletionTargetStatus::NotFound
+        ));
     }
 
     #[test]
