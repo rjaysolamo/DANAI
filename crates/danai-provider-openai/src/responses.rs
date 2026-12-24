@@ -5,11 +5,11 @@
 //! finite timeouts, redirect refusal, and secret-safe logging.
 
 use super::{MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, OpenAiTransport, malformed, map_status};
-use danai_policy::ExternalModelProcessingAuthorization;
 use danai_model::{
     FinishReason, ModelDescriptor, ModelError, ModelErrorKind, ModelProvider, ModelRequest,
     ModelResponse, ModelRole, TokenUsage,
 };
+use danai_policy::ExternalModelProcessingAuthorization;
 use serde_json::{Value, json};
 use std::fmt::{Debug, Formatter};
 use std::io::Read;
@@ -425,8 +425,13 @@ mod tests {
     #[test]
     fn maps_responses_api_completion_through_model_client() {
         let transport = transport(200, response());
-        let provider = OpenAiResponsesProvider::new("test-secret", descriptor(), transport.clone(), authorization())
-            .expect("provider");
+        let provider = OpenAiResponsesProvider::new(
+            "test-secret",
+            descriptor(),
+            transport.clone(),
+            authorization(),
+        )
+        .expect("provider");
         let result = ModelClient::new(Arc::new(provider))
             .complete(&request())
             .expect("completion");
@@ -445,9 +450,13 @@ mod tests {
 
     #[test]
     fn debug_redacts_api_key() {
-        let provider =
-            OpenAiResponsesProvider::new("do-not-print", descriptor(), transport(200, response()), authorization())
-                .expect("provider");
+        let provider = OpenAiResponsesProvider::new(
+            "do-not-print",
+            descriptor(),
+            transport(200, response()),
+            authorization(),
+        )
+        .expect("provider");
         let debug = format!("{provider:?}");
         assert!(!debug.contains("do-not-print"));
         assert!(debug.contains("[REDACTED]"));
@@ -456,8 +465,9 @@ mod tests {
     #[test]
     fn maps_token_limit_incomplete_status() {
         let body = br#"{"model":"gpt-6-luna","status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"partial"}]}],"usage":{"input_tokens":2,"output_tokens":3,"total_tokens":5}}"#.to_vec();
-        let provider = OpenAiResponsesProvider::new("k", descriptor(), transport(200, body), authorization())
-            .expect("provider");
+        let provider =
+            OpenAiResponsesProvider::new("k", descriptor(), transport(200, body), authorization())
+                .expect("provider");
         let response = provider.complete(&request()).expect("partial response");
         assert_eq!(response.finish_reason, FinishReason::Length);
     }
@@ -465,16 +475,26 @@ mod tests {
     #[test]
     fn rejects_tool_calls_and_unknown_incomplete_reasons() {
         let tool_call = br#"{"model":"gpt-6-luna","status":"completed","output":[{"type":"function_call","name":"run"}],"usage":{"input_tokens":2,"output_tokens":1,"total_tokens":3}}"#.to_vec();
-        let provider = OpenAiResponsesProvider::new("k", descriptor(), transport(200, tool_call), authorization())
-            .expect("provider");
+        let provider = OpenAiResponsesProvider::new(
+            "k",
+            descriptor(),
+            transport(200, tool_call),
+            authorization(),
+        )
+        .expect("provider");
         assert_eq!(
             provider.complete(&request()).expect_err("tool call").kind,
             ModelErrorKind::MalformedResponse
         );
 
         let incomplete = br#"{"model":"gpt-6-luna","status":"incomplete","incomplete_details":{"reason":"content_filter"},"output":[],"usage":{"input_tokens":2,"output_tokens":0,"total_tokens":2}}"#.to_vec();
-        let provider = OpenAiResponsesProvider::new("k", descriptor(), transport(200, incomplete), authorization())
-            .expect("provider");
+        let provider = OpenAiResponsesProvider::new(
+            "k",
+            descriptor(),
+            transport(200, incomplete),
+            authorization(),
+        )
+        .expect("provider");
         assert_eq!(
             provider.complete(&request()).expect_err("incomplete").kind,
             ModelErrorKind::MalformedResponse
@@ -484,16 +504,26 @@ mod tests {
     #[test]
     fn rejects_inconsistent_usage_and_wrong_model() {
         let invalid = br#"{"model":"gpt-6-luna","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"x"}]}],"usage":{"input_tokens":2,"output_tokens":3,"total_tokens":99}}"#.to_vec();
-        let provider = OpenAiResponsesProvider::new("k", descriptor(), transport(200, invalid), authorization())
-            .expect("provider");
+        let provider = OpenAiResponsesProvider::new(
+            "k",
+            descriptor(),
+            transport(200, invalid),
+            authorization(),
+        )
+        .expect("provider");
         assert_eq!(
             provider.complete(&request()).expect_err("usage").kind,
             ModelErrorKind::MalformedResponse
         );
 
         let mismatch = br#"{"model":"other","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"x"}]}],"usage":{"input_tokens":2,"output_tokens":1,"total_tokens":3}}"#.to_vec();
-        let provider = OpenAiResponsesProvider::new("k", descriptor(), transport(200, mismatch), authorization())
-            .expect("provider");
+        let provider = OpenAiResponsesProvider::new(
+            "k",
+            descriptor(),
+            transport(200, mismatch),
+            authorization(),
+        )
+        .expect("provider");
         assert_eq!(
             provider.complete(&request()).expect_err("model").kind,
             ModelErrorKind::MalformedResponse
@@ -519,8 +549,13 @@ mod tests {
             }
         }
 
-        let provider = OpenAiResponsesProvider::new("k", descriptor(), Arc::new(FailingTransport), authorization())
-            .expect("provider");
+        let provider = OpenAiResponsesProvider::new(
+            "k",
+            descriptor(),
+            Arc::new(FailingTransport),
+            authorization(),
+        )
+        .expect("provider");
         let error = provider
             .complete(&request())
             .expect_err("transport failure");
@@ -531,8 +566,8 @@ mod tests {
     #[test]
     fn rejects_serialized_request_over_byte_limit_before_transport() {
         let transport = transport(200, response());
-        let provider =
-            OpenAiResponsesProvider::new("k", descriptor(), transport.clone(), authorization()).expect("provider");
+        let provider = OpenAiResponsesProvider::new("k", descriptor(), transport.clone(), authorization())
+            .expect("provider");
         let mut request = request();
         request.messages = (0..64)
             .map(|index| ModelMessage {
@@ -555,7 +590,9 @@ mod tests {
         let provider = OpenAiResponsesProvider::new(
             "k",
             descriptor(),
-            transport(200, vec![b'x'; MAX_RESPONSE_BYTES + 1]), authorization())
+            transport(200, vec![b'x'; MAX_RESPONSE_BYTES + 1]),
+            authorization(),
+        )
         .expect("provider");
         assert_eq!(
             provider.complete(&request()).expect_err("size").kind,
