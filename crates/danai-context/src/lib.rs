@@ -219,16 +219,12 @@ mod explicit_path_tests {
     fn context_reads_only_paths_from_the_trusted_allowlist() {
         let root = tempfile::tempdir().expect("temporary repository");
         fs::write(root.path().join("tracked.rs"), "fn tracked() {}").expect("tracked source");
-        fs::write(root.path().join("untracked.rs"), "fn untracked() {}")
-            .expect("untracked source");
+        fs::write(root.path().join("untracked.rs"), "fn untracked() {}").expect("untracked source");
         let allowed = BTreeSet::from(["tracked.rs".to_owned()]);
 
-        let context = build_repository_context_for_paths(
-            root.path(),
-            ContextOptions::default(),
-            &allowed,
-        )
-        .expect("allowlisted context");
+        let context =
+            build_repository_context_for_paths(root.path(), ContextOptions::default(), &allowed)
+                .expect("allowlisted context");
 
         assert_eq!(context.files.len(), 1);
         assert_eq!(context.files[0].path, "tracked.rs");
