@@ -20,18 +20,19 @@ const GENESIS_HASH: &str = "0000000000000000000000000000000000000000000000000000
 pub struct DeletionProgressSnapshot {
     pub request: DeletionRequest,
     pub updated_at_unix_ms: u64,
+    pub last_updated_by: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(
-    tag = "kind",
-    content = "request",
-    rename_all = "snake_case",
-    deny_unknown_fields
-)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum DeletionLedgerEvent {
-    Created(DeletionRequest),
-    StatusUpdated(DeletionRequest),
+    Created {
+        request: DeletionRequest,
+    },
+    StatusUpdated {
+        request: DeletionRequest,
+        reported_by: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -61,9 +62,11 @@ struct DeletionLedgerState {
 
 /// Process-safe, append-only persistence for deletion requests and progress.
 ///
-/// Every update records a complete validated request snapshot in a separate
-/// hash chain. A blocked target can later be resolved, while deleted/not-found
-/// results are terminal and cannot be reverted.
+/// Every update records a complete validated request snapshot, reporter ID,
+/// and timestamp in a separate hash chain. Reporter IDs are claims supplied by
+/// the host; authentication remains the host application's responsibility. A
+/// blocked target can later be resolved, while deleted/not-found results are
+/// terminal and cannot be reverted.
 #[derive(Debug)]
 pub struct DeletionStore {
     file: Mutex<File>,
@@ -122,7 +125,7 @@ impl DeletionStore {
                 file,
                 &state,
                 occurred_at_unix_ms,
-                DeletionLedgerEvent::Created(request),
+                DeletionLedgerEvent::Created { request },
             )?;
             Ok(())
         })
@@ -138,8 +141,10 @@ impl DeletionStore {
         request_id: &str,
         target_index: usize,
         status: DeletionTargetStatus,
+        reported_by: &str,
         occurred_at_unix_ms: u64,
     ) -> Result<DeletionProgressSnapshot, MemoryStoreError> {
+        validate_reporter(reported_by)?;
         self.with_exclusive(|file| {
             let state = load_state(file)?;
             let previous = state.requests.get(request_id).ok_or_else(|| {
@@ -176,12 +181,16 @@ impl DeletionStore {
                 file,
                 &state,
                 occurred_at_unix_ms,
-                DeletionLedgerEvent::StatusUpdated(request.clone()),
+                DeletionLedgerEvent::StatusUpdated {
+                    request: request.clone(),
+                    reported_by: reported_by.to_owned(),
+                },
             )?;
 
             Ok(DeletionProgressSnapshot {
                 request,
                 updated_at_unix_ms: occurred_at_unix_ms,
+                last_updated_by: reported_by.to_owned(),
             })
         })
     }
@@ -352,6 +361,19 @@ fn validate_update(
     next.validate().map_err(map_privacy_error)
 }
 
+fn validate_reporter(reported_by: &str) -> Result<(), MemoryStoreError> {
+    if reported_by.trim().is_empty()
+        || reported_by.len() > 256
+        || reported_by.chars().any(char::is_control)
+    {
+        return Err(MemoryStoreError::new(
+            MemoryStoreErrorKind::InvalidRecord,
+            "deletion status reporter ID is invalid",
+        ));
+    }
+    Ok(())
+}
+
 fn map_privacy_error(error: danai_core::privacy::PrivacyError) -> MemoryStoreError {
     MemoryStoreError::new(MemoryStoreErrorKind::InvalidRecord, error.to_string())
 }
@@ -450,7 +472,7 @@ fn apply_event(
     occurred_at_unix_ms: u64,
 ) -> Result<(), MemoryStoreError> {
     let snapshot = match event {
-        DeletionLedgerEvent::Created(request) => {
+        DeletionLedgerEvent::Created { request } => {
             request.validate().map_err(map_privacy_error)?;
             if request.requested_at_unix_ms != occurred_at_unix_ms
                 || request
@@ -465,11 +487,21 @@ fn apply_event(
                 ));
             }
             DeletionProgressSnapshot {
+                last_updated_by: request.requested_by.clone(),
                 request,
                 updated_at_unix_ms: occurred_at_unix_ms,
             }
         }
-        DeletionLedgerEvent::StatusUpdated(request) => {
+        DeletionLedgerEvent::StatusUpdated {
+            request,
+            reported_by,
+        } => {
+            validate_reporter(&reported_by).map_err(|_| {
+                MemoryStoreError::new(
+                    MemoryStoreErrorKind::CorruptLedger,
+                    "deletion status reporter ID is invalid",
+                )
+            })?;
             let previous = state.requests.get(&request.request_id).ok_or_else(|| {
                 MemoryStoreError::new(
                     MemoryStoreErrorKind::CorruptLedger,
@@ -485,6 +517,7 @@ fn apply_event(
             DeletionProgressSnapshot {
                 request,
                 updated_at_unix_ms: occurred_at_unix_ms,
+                last_updated_by: reported_by,
             }
         }
     };
@@ -604,6 +637,7 @@ mod tests {
                 &request.request_id,
                 0,
                 DeletionTargetStatus::Deleted,
+                "memory-adapter",
                 110,
             )
             .expect("record first target");
@@ -616,6 +650,7 @@ mod tests {
         assert_eq!(persisted.request.statuses[0], DeletionTargetStatus::Deleted);
         assert_eq!(persisted.request.statuses[1], DeletionTargetStatus::Pending);
         assert_eq!(persisted.updated_at_unix_ms, 110);
+        assert_eq!(persisted.last_updated_by, "memory-adapter");
         assert_eq!(reopened.verify().expect("verify").record_count, 2);
         drop(reopened);
         let _ = fs::remove_file(path);
@@ -632,6 +667,7 @@ mod tests {
                 &request.request_id,
                 0,
                 DeletionTargetStatus::Deleted,
+                "memory-adapter",
                 110,
             )
             .expect("delete first");
@@ -640,6 +676,7 @@ mod tests {
                 &request.request_id,
                 1,
                 DeletionTargetStatus::Blocked,
+                "index-adapter",
                 120,
             )
             .expect("block second");
@@ -650,6 +687,7 @@ mod tests {
                 &request.request_id,
                 1,
                 DeletionTargetStatus::NotFound,
+                "index-adapter",
                 130,
             )
             .expect("retry result");
@@ -671,6 +709,7 @@ mod tests {
                 &request.request_id,
                 0,
                 DeletionTargetStatus::Deleted,
+                "memory-adapter",
                 110,
             )
             .expect("delete");
@@ -680,6 +719,7 @@ mod tests {
                     &request.request_id,
                     0,
                     DeletionTargetStatus::Pending,
+                    "memory-adapter",
                     120,
                 )
                 .expect_err("terminal result cannot revert")
@@ -702,6 +742,7 @@ mod tests {
                 &request.request_id,
                 0,
                 DeletionTargetStatus::Blocked,
+                "memory-adapter",
                 110,
             )
             .expect("blocked");
@@ -710,6 +751,7 @@ mod tests {
                 &request.request_id,
                 0,
                 DeletionTargetStatus::Deleted,
+                "memory-adapter",
                 120,
             )
             .expect("retry succeeded");
@@ -749,6 +791,7 @@ mod tests {
                     "missing-request",
                     0,
                     DeletionTargetStatus::Deleted,
+                    "memory-adapter",
                     110,
                 )
                 .expect_err("missing request")
