@@ -678,12 +678,8 @@ fn apply_event(state: &mut LedgerState, event: MemoryLedgerEvent) -> Result<(), 
                     "correction event contains mismatched snapshots or directive",
                 )
             })?;
-            state
-                .memories
-                .insert(superseded.id.clone(), *superseded);
-            state
-                .memories
-                .insert(replacement.id.clone(), *replacement);
+            state.memories.insert(superseded.id.clone(), *superseded);
+            state.memories.insert(replacement.id.clone(), *replacement);
             Ok(())
         }
     }
