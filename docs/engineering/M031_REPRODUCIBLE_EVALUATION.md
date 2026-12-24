@@ -23,6 +23,22 @@ patch correctness, test generation, CI diagnosis, and security detection.
 Tasks can be marked adversarial to distinguish prompt-injection and unsafe-tool
 scenarios from ordinary capability checks.
 
+## Pinned fixture material
+
+The core evaluation contract now includes an in-memory `BenchmarkFixtureSet`.
+Each fixture supplies the raw input and rubric bytes for one task, and both are
+checked against the SHA-256 digests pinned in the manifest. The set must contain
+exactly one fixture for every manifest task; missing, duplicate, extra, or
+modified fixtures are rejected. Individual inputs/rubrics and the aggregate
+fixture set have explicit byte limits.
+
+Fixture values intentionally do not implement serialization. Raw benchmark
+content therefore cannot be accidentally embedded in a serialized manifest,
+run report, or audit record by deriving serde traits. Operators supply fixture
+bytes at evaluation time; manifests retain only content digests and task
+metadata. Adversarial tasks use the same integrity checks and remain explicitly
+marked in the manifest.
+
 ## Run evidence and metrics
 
 Each run records provider/model identity and revisions for the model, prompt,
@@ -47,7 +63,7 @@ audit, worker, and workspace boundaries rather than create a parallel executor.
 
 ## Limitations and next steps
 
-This slice does not yet provide benchmark fixture curation, provider invocation,
+This slice does not yet provide a fixture catalog or versioned fixture publishing workflow, provider invocation,
 isolated task execution, raw evidence storage, confidence intervals, or a
 command-line runner. Those require explicit adapters and integration tests.
 No performance claim should be made until a complete run captures the pinned

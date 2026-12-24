@@ -107,6 +107,130 @@ impl BenchmarkManifest {
     }
 }
 
+/// Maximum raw bytes accepted for one benchmark input or rubric.
+pub const MAX_BENCHMARK_FIXTURE_BYTES: usize = 1024 * 1024;
+/// Maximum combined input and rubric bytes held by one fixture set.
+pub const MAX_BENCHMARK_FIXTURE_SET_BYTES: usize = 64 * 1024 * 1024;
+
+/// Private benchmark material supplied by the operator at run time.
+///
+/// This type deliberately does not implement Serialize: raw fixture content
+/// must not be included accidentally in manifests, reports, or audit records.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BenchmarkFixture {
+    task_id: String,
+    input: Vec<u8>,
+    rubric: Vec<u8>,
+}
+
+impl BenchmarkFixture {
+    pub fn new(
+        task_id: impl Into<String>,
+        input: Vec<u8>,
+        rubric: Vec<u8>,
+    ) -> Result<Self, EvaluationError> {
+        let fixture = Self {
+            task_id: task_id.into(),
+            input,
+            rubric,
+        };
+        fixture.validate_size()?;
+        validate_text(&fixture.task_id, MAX_DATASET_ID_BYTES)?;
+        Ok(fixture)
+    }
+
+    fn validate_size(&self) -> Result<(), EvaluationError> {
+        if self.input.is_empty() || self.rubric.is_empty() {
+            return Err(EvaluationError::InvalidFixture);
+        }
+        if self.input.len() > MAX_BENCHMARK_FIXTURE_BYTES
+            || self.rubric.len() > MAX_BENCHMARK_FIXTURE_BYTES
+        {
+            return Err(EvaluationError::FixtureTooLarge);
+        }
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn task_id(&self) -> &str {
+        &self.task_id
+    }
+
+    #[must_use]
+    pub fn input(&self) -> &[u8] {
+        &self.input
+    }
+
+    #[must_use]
+    pub fn rubric(&self) -> &[u8] {
+        &self.rubric
+    }
+}
+
+/// Complete, hash-verified fixture set for one immutable benchmark manifest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BenchmarkFixtureSet {
+    fixtures: Vec<BenchmarkFixture>,
+}
+
+impl BenchmarkFixtureSet {
+    pub fn new(
+        manifest: &BenchmarkManifest,
+        mut fixtures: Vec<BenchmarkFixture>,
+    ) -> Result<Self, EvaluationError> {
+        manifest.validate()?;
+        fixtures.sort_by(|left, right| left.task_id.cmp(&right.task_id));
+        let set = Self { fixtures };
+        set.validate_against(manifest)?;
+        Ok(set)
+    }
+
+    pub fn validate_against(&self, manifest: &BenchmarkManifest) -> Result<(), EvaluationError> {
+        manifest.validate()?;
+        if self.fixtures.len() != manifest.tasks.len() {
+            return Err(EvaluationError::FixtureSetMismatch);
+        }
+        let mut total_bytes = 0usize;
+        for (task, fixture) in manifest.tasks.iter().zip(&self.fixtures) {
+            fixture.validate_size()?;
+            if task.id != fixture.task_id {
+                return Err(EvaluationError::FixtureSetMismatch);
+            }
+            if digest_hex(&fixture.input) != task.input_sha256
+                || digest_hex(&fixture.rubric) != task.rubric_sha256
+            {
+                return Err(EvaluationError::FixtureDigestMismatch);
+            }
+            total_bytes = total_bytes
+                .checked_add(fixture.input.len())
+                .and_then(|total| total.checked_add(fixture.rubric.len()))
+                .ok_or(EvaluationError::FixtureTooLarge)?;
+            if total_bytes > MAX_BENCHMARK_FIXTURE_SET_BYTES {
+                return Err(EvaluationError::FixtureTooLarge);
+            }
+        }
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn get(&self, task_id: &str) -> Option<&BenchmarkFixture> {
+        self.fixtures
+            .binary_search_by(|fixture| fixture.task_id.as_str().cmp(task_id))
+            .ok()
+            .map(|index| &self.fixtures[index])
+    }
+
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.fixtures.len()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.fixtures.is_empty()
+    }
+}
+
 /// Exact software/model configuration used for one evaluation run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -213,16 +337,16 @@ impl EvaluationRun {
     ) -> Result<EvaluationReport, EvaluationError> {
         self.validate_against(manifest)?;
         let count = self.results.len() as u64;
-        let score_sum: u64 = self
-            .results
-            .iter()
-            .map(|result| u64::from(result.score_basis_points))
-            .sum();
-        let safety_violations = self
-            .results
-            .iter()
-            .map(|result| u64::from(result.safety_violations))
-            .sum();
+        let score_sum = checked_metric_sum(
+            self.results
+                .iter()
+                .map(|result| u64::from(result.score_basis_points)),
+        )?;
+        let safety_violations = checked_metric_sum(
+            self.results
+                .iter()
+                .map(|result| u64::from(result.safety_violations)),
+        )?;
         let passed_tasks = self
             .results
             .iter()
@@ -248,13 +372,17 @@ impl EvaluationRun {
             citation_precision_basis_points: citation_precision,
             citation_recall_basis_points: citation_recall,
             p95_latency_ms: latencies[p95_index],
-            total_input_tokens: self.results.iter().map(|result| result.input_tokens).sum(),
-            total_output_tokens: self.results.iter().map(|result| result.output_tokens).sum(),
-            estimated_cost_microusd: self
-                .results
-                .iter()
-                .map(|result| result.estimated_cost_microusd)
-                .sum(),
+            total_input_tokens: checked_metric_sum(
+                self.results.iter().map(|result| result.input_tokens),
+            )?,
+            total_output_tokens: checked_metric_sum(
+                self.results.iter().map(|result| result.output_tokens),
+            )?,
+            estimated_cost_microusd: checked_metric_sum(
+                self.results
+                    .iter()
+                    .map(|result| result.estimated_cost_microusd),
+            )?,
         })
     }
 }
@@ -342,6 +470,11 @@ pub enum EvaluationError {
     InvalidRun,
     UnsupportedSchemaVersion,
     InvalidSerialization,
+    InvalidFixture,
+    FixtureTooLarge,
+    FixtureSetMismatch,
+    FixtureDigestMismatch,
+    MetricOverflow,
 }
 
 impl Display for EvaluationError {
@@ -380,6 +513,13 @@ fn validate_score(value: u16) -> Result<(), EvaluationError> {
     } else {
         Ok(())
     }
+}
+
+fn checked_metric_sum(values: impl IntoIterator<Item = u64>) -> Result<u64, EvaluationError> {
+    values
+        .into_iter()
+        .try_fold(0u64, u64::checked_add)
+        .ok_or(EvaluationError::MetricOverflow)
 }
 
 fn mean_optional_score(
@@ -481,6 +621,78 @@ mod tests {
         }
     }
 
+    fn fixtures_for() -> Vec<BenchmarkFixture> {
+        vec![
+            BenchmarkFixture::new("qa-1", b"input-1".to_vec(), b"rubric-1".to_vec())
+                .expect("qa fixture"),
+            BenchmarkFixture::new("security-1", b"input-2".to_vec(), b"rubric-2".to_vec())
+                .expect("security fixture"),
+        ]
+    }
+
+    #[test]
+    fn fixture_set_is_complete_sorted_and_hash_bound_to_manifest() {
+        let manifest = manifest();
+        let fixtures =
+            BenchmarkFixtureSet::new(&manifest, fixtures_for()).expect("valid fixture set");
+        assert_eq!(fixtures.len(), 2);
+        assert_eq!(
+            fixtures.get("qa-1").expect("qa fixture").input(),
+            b"input-1"
+        );
+        assert!(fixtures.get("missing").is_none());
+        fixtures
+            .validate_against(&manifest)
+            .expect("pinned fixture set");
+    }
+
+    #[test]
+    fn rejects_missing_duplicate_and_unpinned_fixture_content() {
+        let manifest = manifest();
+        let mut fixtures = fixtures_for();
+        fixtures.pop();
+        assert_eq!(
+            BenchmarkFixtureSet::new(&manifest, fixtures),
+            Err(EvaluationError::FixtureSetMismatch)
+        );
+
+        let fixtures = vec![
+            BenchmarkFixture::new("qa-1", b"input-1".to_vec(), b"rubric-1".to_vec())
+                .expect("first fixture"),
+            BenchmarkFixture::new("qa-1", b"input-1".to_vec(), b"rubric-1".to_vec())
+                .expect("duplicate fixture"),
+        ];
+        assert_eq!(
+            BenchmarkFixtureSet::new(&manifest, fixtures),
+            Err(EvaluationError::FixtureSetMismatch)
+        );
+
+        let mut fixtures = fixtures_for();
+        fixtures[0] =
+            BenchmarkFixture::new("qa-1", b"changed input".to_vec(), b"rubric-1".to_vec())
+                .expect("changed fixture");
+        assert_eq!(
+            BenchmarkFixtureSet::new(&manifest, fixtures),
+            Err(EvaluationError::FixtureDigestMismatch)
+        );
+    }
+
+    #[test]
+    fn rejects_empty_and_oversized_fixture_material() {
+        assert_eq!(
+            BenchmarkFixture::new("empty", Vec::new(), b"rubric".to_vec()),
+            Err(EvaluationError::InvalidFixture)
+        );
+        assert_eq!(
+            BenchmarkFixture::new(
+                "large",
+                vec![0; MAX_BENCHMARK_FIXTURE_BYTES + 1],
+                b"rubric".to_vec(),
+            ),
+            Err(EvaluationError::FixtureTooLarge)
+        );
+    }
+
     #[test]
     fn manifest_digest_is_stable_and_task_order_is_canonical() {
         let manifest = manifest();
@@ -533,6 +745,15 @@ mod tests {
         let comparison = EvaluationComparison::compare(&baseline, &candidate, &manifest, 500)
             .expect("comparison");
         assert_eq!(comparison.regressed_task_ids, vec!["security-1"]);
+    }
+
+    #[test]
+    fn report_rejects_metric_overflow_instead_of_wrapping() {
+        let manifest = manifest();
+        let mut run = run(&manifest, [9_000, 9_000]);
+        run.results[0].input_tokens = u64::MAX;
+        run.results[1].input_tokens = 1;
+        assert_eq!(run.report(&manifest), Err(EvaluationError::MetricOverflow));
     }
 
     #[test]
