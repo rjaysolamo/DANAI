@@ -385,7 +385,10 @@ mod tests {
             danai_evaluation_store::EvaluationStoreErrorKind::NotFound
         );
         assert_eq!(
-            evaluation.report(&run_id).expect_err("report is hidden").kind,
+            evaluation
+                .report(&run_id)
+                .expect_err("report is hidden")
+                .kind,
             danai_evaluation_store::EvaluationStoreErrorKind::NotFound
         );
 
@@ -421,6 +424,4 @@ mod tests {
         let _ = fs::remove_file(progress_path);
         let _ = fs::remove_file(evaluation_path);
     }
-
-
 }
