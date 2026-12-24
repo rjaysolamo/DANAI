@@ -213,7 +213,7 @@ impl EvidenceChunk {
 
     pub fn validate(&self) -> Result<(), KnowledgeError> {
         validate_hash(&self.source_id)?;
-        validate_optional_text(self.path.as_deref(), MAX_EVIDENCE_PATH_BYTES)?;
+        validate_evidence_path(self.path.as_deref())?;
         validate_optional_text(self.symbol.as_deref(), MAX_EVIDENCE_LABEL_BYTES)?;
         validate_optional_text(self.section.as_deref(), MAX_EVIDENCE_LABEL_BYTES)?;
         validate_content(&self.content)?;
@@ -421,7 +421,7 @@ fn validate_evidence_path(value: Option<&str>) -> Result<(), KnowledgeError> {
     };
     validate_bounded_text(path, MAX_EVIDENCE_PATH_BYTES, false)?;
     if path.starts_with('/')
-        || path.contains('\\\\')
+        || path.contains('\\')
         || path.contains(':')
         || path
             .split('/')
