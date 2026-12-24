@@ -22,11 +22,11 @@ or missing classification must never be treated as public.
 
 `decide_data_access` is a deterministic domain-rule helper, **not** an authorization
 boundary. Its boolean fields are claims. A caller must validate them against trusted
-configuration and policy, obtain the existing `PrivateSourceAuthorization` capability scoped to the exact repository URI
-for private reads, and enforce the result before any file, storage, model, or network
-operation. Do not let model output or repository content set approval fields.
+configuration and policy, obtain the existing `PrivateSourceAuthorization` capability
+scoped to the exact repository URI for private reads, and enforce the result before
+any file, storage, model, or network operation. Do not let model output or repository content set approval fields.
 
-The policy layer now issues non-copyable, scope-bound capabilities for private
+The policy layer now issues non-`Copy`, scope-bound capabilities for private
 repository reads, sensitive local processing, external model processing by
 provider ID, and training use/export by dataset ID. All corresponding policy
 switches default to disabled. A private-read grant for one repository cannot be
