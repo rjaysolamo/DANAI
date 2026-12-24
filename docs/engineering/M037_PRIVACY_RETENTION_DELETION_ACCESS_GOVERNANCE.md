@@ -42,8 +42,8 @@ The policy layer now issues non-`Copy`, scope-bound capabilities for private
 repository reads, sensitive local processing, external model processing by
 provider ID, and training use/export by dataset ID. It also defines an
 `ExternalSourceAuthorization` capability bound to provider ID, source URI,
-SHA-256 content hash, and `public` classification. The capability rejects changed content, changed paths, other providers, and non-public
-classifications. The repository-backed patch proposal path now issues and validates a
+SHA-256 content hash, and `public` classification. The capability rejects changed
+content, changed paths, other providers, and non-public classifications. The repository-backed patch proposal path now issues and validates a
 capability for each included file using its provider ID, repository-relative source URI,
 SHA-256 hash of original bytes, and the current trusted repository-wide classification.
 This remains a coarse classification assertion, not independent per-file classification.
