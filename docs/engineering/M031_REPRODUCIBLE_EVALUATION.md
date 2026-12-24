@@ -70,3 +70,19 @@ No performance claim should be made until a complete run captures the pinned
 manifest, exact configuration, sample size, measured outputs, and safety
 results. Private inputs must remain excluded from external providers unless
 explicitly configured and authorized.
+
+
+## Durable evaluation evidence
+
+The `danai-evaluation-store` crate stores validated benchmark manifests and
+completed `EvaluationRun` records in a private append-only JSONL hash chain.
+A run cannot be stored before its exact manifest is registered, and reports
+are recomputed from the stored run and pinned manifest rather than stored as
+unverified aggregates. Dataset ID/version pairs are immutable. Re-registering
+the exact manifest or run is idempotent; conflicting manifests are rejected.
+
+The store persists only manifest metadata and per-task measured result fields.
+Raw fixture bytes are not serializable through the core fixture types and are
+not copied into the ledger. This is persistence for evaluation evidence, not
+a benchmark runner: no provider calls, fixture execution, isolation, or
+performance claims are introduced by this slice.
