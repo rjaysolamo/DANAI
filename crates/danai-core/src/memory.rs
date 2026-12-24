@@ -29,7 +29,10 @@ pub struct MemoryScope {
 }
 
 impl MemoryScope {
-    pub fn new(repository_uri: impl Into<String>, revision: impl Into<String>) -> Result<Self, MemoryError> {
+    pub fn new(
+        repository_uri: impl Into<String>,
+        revision: impl Into<String>,
+    ) -> Result<Self, MemoryError> {
         let scope = Self {
             repository_uri: repository_uri.into(),
             revision: revision.into(),
@@ -109,7 +112,10 @@ pub struct MemoryActor {
 
 impl MemoryActor {
     pub fn new(kind: MemoryActorKind, id: impl Into<String>) -> Result<Self, MemoryError> {
-        let actor = Self { kind, id: id.into() };
+        let actor = Self {
+            kind,
+            id: id.into(),
+        };
         actor.validate()?;
         Ok(actor)
     }
@@ -246,10 +252,16 @@ impl EngineeringMemory {
                 self.has_artifact(EvidenceArtifactKind::TestResult)
                     && self.has_artifact(EvidenceArtifactKind::CiRun)
             }
-            (MemoryOutcome::Applied | MemoryOutcome::TestPassed | MemoryOutcome::ReviewApproved,
-                MemoryOutcome::Reverted, MemoryActorKind::Human | MemoryActorKind::System) => true,
-            (MemoryOutcome::Proposed | MemoryOutcome::Applied | MemoryOutcome::TestPassed,
-                MemoryOutcome::Uncertain, _) => true,
+            (
+                MemoryOutcome::Applied | MemoryOutcome::TestPassed | MemoryOutcome::ReviewApproved,
+                MemoryOutcome::Reverted,
+                MemoryActorKind::Human | MemoryActorKind::System,
+            ) => true,
+            (
+                MemoryOutcome::Proposed | MemoryOutcome::Applied | MemoryOutcome::TestPassed,
+                MemoryOutcome::Uncertain,
+                _,
+            ) => true,
             _ => false,
         };
         if !allowed {
@@ -322,7 +334,10 @@ impl EngineeringMemory {
         }
         let rationale = rationale.into();
         validate_text(&rationale, MAX_MEMORY_RATIONALE_BYTES)?;
-        if self.deleted || self.superseded_by.is_some() || occurred_at_unix_ms < self.updated_at_unix_ms {
+        if self.deleted
+            || self.superseded_by.is_some()
+            || occurred_at_unix_ms < self.updated_at_unix_ms
+        {
             return Err(MemoryError::StaleEvidence);
         }
         let mut corrected = Self::proposed(
@@ -374,18 +389,15 @@ impl EngineeringMemory {
                 return Err(MemoryError::DuplicateDerivedArtifact);
             }
         }
-        let rationale = format!("memory superseded:{replacement_id}:{}", derived_artifact_ids.join(","));
+        let rationale = format!(
+            "memory superseded:{replacement_id}:{}",
+            derived_artifact_ids.join(",")
+        );
         let outcome = self.outcome;
         self.superseded_by = Some(replacement_id.clone());
         self.correction_targets = derived_artifact_ids.clone();
         self.updated_at_unix_ms = occurred_at_unix_ms;
-        self.append_audit(
-            outcome,
-            outcome,
-            actor,
-            occurred_at_unix_ms,
-            &rationale,
-        )?;
+        self.append_audit(outcome, outcome, actor, occurred_at_unix_ms, &rationale)?;
         self.validate()?;
         Ok(MemoryCorrectionDirective {
             superseded_memory_id: self.id.clone(),
@@ -421,7 +433,10 @@ impl EngineeringMemory {
             }
         }
         let previous = self.outcome;
-        let deletion_rationale = format!("memory deletion requested:{}", derived_artifact_ids.join(","));
+        let deletion_rationale = format!(
+            "memory deletion requested:{}",
+            derived_artifact_ids.join(",")
+        );
         self.deleted = true;
         self.deletion_targets = derived_artifact_ids.clone();
         self.updated_at_unix_ms = occurred_at_unix_ms;
@@ -531,7 +546,8 @@ impl EngineeringMemory {
             .audit
             .last()
             .map_or_else(|| "0".repeat(64), |event| event.event_hash.clone());
-        let sequence = u32::try_from(self.audit.len()).map_err(|_| MemoryError::AuditLimitReached)?;
+        let sequence =
+            u32::try_from(self.audit.len()).map_err(|_| MemoryError::AuditLimitReached)?;
         let rationale_hash = digest_hex(rationale.as_bytes());
         let event_hash = audit_identity(
             sequence,
@@ -561,8 +577,20 @@ impl EngineeringMemory {
         }
         self.scope.validate()?;
         validate_text(&self.summary, MAX_MEMORY_SUMMARY_BYTES)?;
-        validate_artifacts(&self.scope, self.task_id, &self.artifacts, self.created_at_unix_ms)?;
-        if self.id != memory_identity(&self.scope, self.task_id, &self.summary, self.created_at_unix_ms) {
+        validate_artifacts(
+            &self.scope,
+            self.task_id,
+            &self.artifacts,
+            self.created_at_unix_ms,
+        )?;
+        if self.id
+            != memory_identity(
+                &self.scope,
+                self.task_id,
+                &self.summary,
+                self.created_at_unix_ms,
+            )
+        {
             return Err(MemoryError::IdentityMismatch);
         }
         if self.updated_at_unix_ms < self.created_at_unix_ms
@@ -632,7 +660,11 @@ impl EngineeringMemory {
             previous_outcome = Some(event.to);
             previous_timestamp = event.occurred_at_unix_ms;
         }
-        if self.audit.last().is_some_and(|event| event.occurred_at_unix_ms != self.updated_at_unix_ms) {
+        if self
+            .audit
+            .last()
+            .is_some_and(|event| event.occurred_at_unix_ms != self.updated_at_unix_ms)
+        {
             return Err(MemoryError::AuditChainInvalid);
         }
         for feedback in &self.feedback {
@@ -645,7 +677,11 @@ impl EngineeringMemory {
                 return Err(MemoryError::HumanFeedbackRequired);
             }
         }
-        if self.audit.last().is_some_and(|event| event.to != self.outcome) {
+        if self
+            .audit
+            .last()
+            .is_some_and(|event| event.to != self.outcome)
+        {
             return Err(MemoryError::AuditChainInvalid);
         }
         if self.outcome == MemoryOutcome::ReviewApproved
@@ -938,19 +974,29 @@ mod tests {
     #[test]
     fn human_approval_promotes_only_complete_verified_evidence() {
         let mut memory = proposed();
-        memory.transition(
-            MemoryOutcome::Applied,
-            MemoryActor::new(MemoryActorKind::Agent, "agent:danai").expect("actor"),
-            110,
-            "patch applied",
-        ).expect("applied");
-        memory.transition(
-            MemoryOutcome::TestPassed,
-            MemoryActor::new(MemoryActorKind::System, "ci:runner").expect("actor"),
-            120,
-            "tests passed",
-        ).expect("tests passed");
-        memory.record_human_feedback(human(), FeedbackDecision::Approve, "reviewed and accepted", 130)
+        memory
+            .transition(
+                MemoryOutcome::Applied,
+                MemoryActor::new(MemoryActorKind::Agent, "agent:danai").expect("actor"),
+                110,
+                "patch applied",
+            )
+            .expect("applied");
+        memory
+            .transition(
+                MemoryOutcome::TestPassed,
+                MemoryActor::new(MemoryActorKind::System, "ci:runner").expect("actor"),
+                120,
+                "tests passed",
+            )
+            .expect("tests passed");
+        memory
+            .record_human_feedback(
+                human(),
+                FeedbackDecision::Approve,
+                "reviewed and accepted",
+                130,
+            )
             .expect("human approval");
         assert!(memory.is_promoted());
         memory.validate().expect("valid promoted memory");
@@ -959,7 +1005,9 @@ mod tests {
     #[test]
     fn incomplete_or_conflicting_evidence_cannot_be_promoted() {
         let mut memory = proposed();
-        memory.artifacts.retain(|artifact| artifact.kind != EvidenceArtifactKind::Review);
+        memory
+            .artifacts
+            .retain(|artifact| artifact.kind != EvidenceArtifactKind::Review);
         memory.transition(
             MemoryOutcome::Applied,
             MemoryActor::new(MemoryActorKind::Agent, "agent:danai").expect("actor"),
@@ -982,21 +1030,26 @@ mod tests {
     #[test]
     fn rejected_and_reverted_evidence_never_enters_promoted_retrieval() {
         let mut rejected = proposed();
-        rejected.record_human_feedback(human(), FeedbackDecision::Reject, "incorrect result", 110)
+        rejected
+            .record_human_feedback(human(), FeedbackDecision::Reject, "incorrect result", 110)
             .expect("reject feedback");
         let mut reverted = proposed();
-        reverted.transition(
-            MemoryOutcome::Applied,
-            MemoryActor::new(MemoryActorKind::Agent, "agent:danai").expect("actor"),
-            110,
-            "patch applied",
-        ).expect("applied");
-        reverted.transition(
-            MemoryOutcome::Reverted,
-            MemoryActor::new(MemoryActorKind::Human, "reviewer").expect("actor"),
-            120,
-            "regression found",
-        ).expect("reverted");
+        reverted
+            .transition(
+                MemoryOutcome::Applied,
+                MemoryActor::new(MemoryActorKind::Agent, "agent:danai").expect("actor"),
+                110,
+                "patch applied",
+            )
+            .expect("applied");
+        reverted
+            .transition(
+                MemoryOutcome::Reverted,
+                MemoryActor::new(MemoryActorKind::Human, "reviewer").expect("actor"),
+                120,
+                "regression found",
+            )
+            .expect("reverted");
         assert!(!rejected.is_promoted());
         assert!(!reverted.is_promoted());
     }
@@ -1009,7 +1062,8 @@ mod tests {
             memory.record_human_feedback(agent, FeedbackDecision::Approve, "approve", 110),
             Err(MemoryError::HumanFeedbackRequired)
         );
-        memory.record_human_feedback(human(), FeedbackDecision::Reject, "not acceptable", 120)
+        memory
+            .record_human_feedback(human(), FeedbackDecision::Reject, "not acceptable", 120)
             .expect("human rejection");
         memory.validate().expect("audit chain valid");
         assert_eq!(memory.outcome, MemoryOutcome::Rejected);
@@ -1049,13 +1103,15 @@ mod tests {
     #[test]
     fn correction_creates_a_new_proposed_record_linked_to_the_old_one() {
         let memory = proposed();
-        let corrected = memory.corrected(
-            "Corrected engineering lesson",
-            memory.artifacts.clone(),
-            human(),
-            120,
-            "clarified the reproduction steps",
-        ).expect("corrected record");
+        let corrected = memory
+            .corrected(
+                "Corrected engineering lesson",
+                memory.artifacts.clone(),
+                human(),
+                120,
+                "clarified the reproduction steps",
+            )
+            .expect("corrected record");
         assert_eq!(corrected.outcome, MemoryOutcome::Proposed);
         assert_eq!(corrected.supersedes.as_deref(), Some(memory.id.as_str()));
         assert_ne!(corrected.id, memory.id);
@@ -1064,11 +1120,16 @@ mod tests {
     #[test]
     fn deletion_returns_derived_index_and_dataset_invalidation_targets() {
         let mut memory = proposed();
-        let directive = memory.deletion_directive(
-            human(),
-            120,
-            vec!["vector-index:entry-1".to_owned(), "dataset:row-7".to_owned()],
-        ).expect("deletion directive");
+        let directive = memory
+            .deletion_directive(
+                human(),
+                120,
+                vec![
+                    "vector-index:entry-1".to_owned(),
+                    "dataset:row-7".to_owned(),
+                ],
+            )
+            .expect("deletion directive");
         assert!(memory.deleted);
         assert_eq!(directive.memory_id, memory.id);
         assert_eq!(directive.derived_artifact_ids.len(), 2);
@@ -1086,12 +1147,14 @@ mod tests {
     #[test]
     fn audit_chain_detects_tampering_and_stale_events_are_rejected() {
         let mut memory = proposed();
-        memory.transition(
-            MemoryOutcome::Applied,
-            MemoryActor::new(MemoryActorKind::Agent, "agent").expect("actor"),
-            110,
-            "applied",
-        ).expect("transition");
+        memory
+            .transition(
+                MemoryOutcome::Applied,
+                MemoryActor::new(MemoryActorKind::Agent, "agent").expect("actor"),
+                110,
+                "applied",
+            )
+            .expect("transition");
         assert_eq!(
             memory.transition(
                 MemoryOutcome::Uncertain,
@@ -1108,15 +1171,17 @@ mod tests {
     #[test]
     fn scoped_retrieval_exposes_outcome_confidence_and_provenance() {
         let mut memory = proposed();
-        memory.transition(
-            MemoryOutcome::Applied,
-            MemoryActor::new(MemoryActorKind::Agent, "agent").expect("actor"),
-            120,
-            "patch applied",
-        ).expect("applied");
+        memory
+            .transition(
+                MemoryOutcome::Applied,
+                MemoryActor::new(MemoryActorKind::Agent, "agent").expect("actor"),
+                120,
+                "patch applied",
+            )
+            .expect("applied");
         let task_id = memory.task_id;
-        let matches = retrieve_scoped(&[memory.clone()], &memory.scope, task_id)
-            .expect("scoped retrieval");
+        let matches =
+            retrieve_scoped(&[memory.clone()], &memory.scope, task_id).expect("scoped retrieval");
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].outcome, MemoryOutcome::Applied);
         assert_eq!(matches[0].confidence(), MemoryConfidence::Applied);
@@ -1126,46 +1191,63 @@ mod tests {
     #[test]
     fn correction_marks_old_memory_and_returns_derived_invalidation_targets() {
         let mut original = proposed();
-        original.transition(
-            MemoryOutcome::Applied,
-            MemoryActor::new(MemoryActorKind::Agent, "agent").expect("actor"),
-            120,
-            "patch applied",
-        ).expect("applied");
-        original.transition(
-            MemoryOutcome::TestPassed,
-            MemoryActor::new(MemoryActorKind::System, "ci").expect("actor"),
-            130,
-            "tests passed",
-        ).expect("tests passed");
-        original.record_human_feedback(human(), FeedbackDecision::Approve, "approved", 140)
+        original
+            .transition(
+                MemoryOutcome::Applied,
+                MemoryActor::new(MemoryActorKind::Agent, "agent").expect("actor"),
+                120,
+                "patch applied",
+            )
+            .expect("applied");
+        original
+            .transition(
+                MemoryOutcome::TestPassed,
+                MemoryActor::new(MemoryActorKind::System, "ci").expect("actor"),
+                130,
+                "tests passed",
+            )
+            .expect("tests passed");
+        original
+            .record_human_feedback(human(), FeedbackDecision::Approve, "approved", 140)
             .expect("approval");
         assert!(original.is_promoted());
-        let replacement = original.corrected(
-            "Updated engineering lesson",
-            original.artifacts.clone(),
-            human(),
-            150,
-            "corrected the lesson",
-        ).expect("replacement");
-        let directive = original.mark_superseded(
-            replacement.id.clone(),
-            human(),
-            160,
-            vec!["vector-index:old-entry".to_owned(), "dataset:old-row".to_owned()],
-        ).expect("correction directive");
+        let replacement = original
+            .corrected(
+                "Updated engineering lesson",
+                original.artifacts.clone(),
+                human(),
+                150,
+                "corrected the lesson",
+            )
+            .expect("replacement");
+        let directive = original
+            .mark_superseded(
+                replacement.id.clone(),
+                human(),
+                160,
+                vec![
+                    "vector-index:old-entry".to_owned(),
+                    "dataset:old-row".to_owned(),
+                ],
+            )
+            .expect("correction directive");
         assert_eq!(directive.superseded_memory_id, original.id);
         assert_eq!(directive.replacement_memory_id, replacement.id);
         assert!(original.superseded_by.is_some());
-        assert!(retrieve_scoped(&[original.clone()], &original.scope, original.task_id)
-            .expect("retrieval")
-            .is_empty());
-        assert_eq!(original.transition(
-            MemoryOutcome::Applied,
-            MemoryActor::new(MemoryActorKind::Agent, "agent").expect("actor"),
-            140,
-            "late update",
-        ), Err(MemoryError::Superseded));
+        assert!(
+            retrieve_scoped(&[original.clone()], &original.scope, original.task_id)
+                .expect("retrieval")
+                .is_empty()
+        );
+        assert_eq!(
+            original.transition(
+                MemoryOutcome::Applied,
+                MemoryActor::new(MemoryActorKind::Agent, "agent").expect("actor"),
+                140,
+                "late update",
+            ),
+            Err(MemoryError::Superseded)
+        );
     }
 
     #[test]
@@ -1185,31 +1267,45 @@ mod tests {
     #[test]
     fn promoted_retrieval_requires_exact_repository_revision_and_task() {
         let mut memory = proposed();
-        memory.transition(
-            MemoryOutcome::Applied,
-            MemoryActor::new(MemoryActorKind::Agent, "agent").expect("actor"),
-            110,
-            "applied",
-        ).expect("applied");
-        memory.transition(
-            MemoryOutcome::TestPassed,
-            MemoryActor::new(MemoryActorKind::System, "ci").expect("actor"),
-            120,
-            "tests passed",
-        ).expect("tested");
-        memory.record_human_feedback(human(), FeedbackDecision::Approve, "approved", 130)
+        memory
+            .transition(
+                MemoryOutcome::Applied,
+                MemoryActor::new(MemoryActorKind::Agent, "agent").expect("actor"),
+                110,
+                "applied",
+            )
+            .expect("applied");
+        memory
+            .transition(
+                MemoryOutcome::TestPassed,
+                MemoryActor::new(MemoryActorKind::System, "ci").expect("actor"),
+                120,
+                "tests passed",
+            )
+            .expect("tested");
+        memory
+            .record_human_feedback(human(), FeedbackDecision::Approve, "approved", 130)
             .expect("approved");
         let task_id = memory.task_id;
-        assert_eq!(retrieve_promoted(&[memory.clone()], &memory.scope, task_id).expect("retrieval").len(), 1);
-        assert!(retrieve_promoted(
-            &[memory.clone()],
-            &MemoryScope::new("repo://org/project", "revision-b").expect("scope"),
-            task_id,
-        ).expect("different revision").is_empty());
-        assert!(retrieve_promoted(
-            &[memory.clone()],
-            &memory.scope,
-            TaskId::new(),
-        ).expect("different task").is_empty());
+        assert_eq!(
+            retrieve_promoted(&[memory.clone()], &memory.scope, task_id)
+                .expect("retrieval")
+                .len(),
+            1
+        );
+        assert!(
+            retrieve_promoted(
+                &[memory.clone()],
+                &MemoryScope::new("repo://org/project", "revision-b").expect("scope"),
+                task_id,
+            )
+            .expect("different revision")
+            .is_empty()
+        );
+        assert!(
+            retrieve_promoted(&[memory.clone()], &memory.scope, TaskId::new(),)
+                .expect("different task")
+                .is_empty()
+        );
     }
 }
