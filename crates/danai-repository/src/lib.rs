@@ -17,6 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, Instant};
 
 /// Bounds applied to a repository scan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,6 +26,8 @@ pub struct ScanOptions {
     pub max_files: usize,
     /// Maximum directory depth relative to the repository root.
     pub max_depth: usize,
+    /// Maximum time spent traversing the repository, in milliseconds.
+    pub max_elapsed_ms: u64,
 }
 
 impl Default for ScanOptions {
@@ -32,6 +35,7 @@ impl Default for ScanOptions {
         Self {
             max_files: 100_000,
             max_depth: 64,
+            max_elapsed_ms: 10_000,
         }
     }
 }
@@ -100,6 +104,9 @@ impl RepositoryScanner {
         if options.max_depth == 0 {
             bail!("max_depth must be greater than zero");
         }
+        if options.max_elapsed_ms == 0 {
+            bail!("max_elapsed_ms must be greater than zero");
+        }
 
         let requested_root = root.as_ref();
         let canonical_root = fs::canonicalize(requested_root).with_context(|| {
@@ -147,7 +154,12 @@ impl RepositoryScanner {
             })
             .build();
 
+        let started = Instant::now();
         for result in walker {
+            if started.elapsed() >= Duration::from_millis(options.max_elapsed_ms) {
+                truncated = true;
+                break;
+            }
             let entry = result.context("failed while traversing repository")?;
             let path = entry.path();
 
@@ -521,6 +533,7 @@ mod tests {
             ScanOptions {
                 max_files: 2,
                 max_depth: 8,
+                max_elapsed_ms: 10_000,
             },
         )
         .expect("repository scan succeeds");
@@ -544,6 +557,7 @@ mod tests {
             ScanOptions {
                 max_files: 10,
                 max_depth: 2,
+                max_elapsed_ms: 10_000,
             },
         )
         .expect("repository scan succeeds");
