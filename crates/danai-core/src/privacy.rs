@@ -47,6 +47,8 @@ pub struct DataAccessRequest {
     pub operation: DataOperation,
     pub private_source_authorized: bool,
     pub sensitive_data_approved: bool,
+    pub training_approved: bool,
+    pub export_approved: bool,
     pub external_processing_approved: bool,
 }
 
@@ -58,6 +60,8 @@ pub enum DataAccessDecision {
     DeniedPrivateSource,
     DeniedSensitiveData,
     DeniedRestrictedData,
+    DeniedTraining,
+    DeniedExport,
     DeniedExternalProcessing,
 }
 
@@ -83,6 +87,14 @@ pub fn decide_data_access(request: DataAccessRequest) -> DataAccessDecision {
         if request.operation == DataOperation::ExternalProcess {
             return DataAccessDecision::DeniedExternalProcessing;
         }
+    }
+
+    if request.operation == DataOperation::Train && !request.training_approved {
+        return DataAccessDecision::DeniedTraining;
+    }
+
+    if request.operation == DataOperation::Export && !request.export_approved {
+        return DataAccessDecision::DeniedExport;
     }
 
     if request.operation == DataOperation::ExternalProcess
@@ -294,6 +306,8 @@ mod tests {
             operation,
             private_source_authorized: false,
             sensitive_data_approved: false,
+            training_approved: false,
+            export_approved: false,
             external_processing_approved: false,
         }
     }
@@ -324,6 +338,8 @@ mod tests {
         );
         restricted.private_source_authorized = true;
         restricted.sensitive_data_approved = true;
+        restricted.training_approved = true;
+        restricted.export_approved = true;
         restricted.external_processing_approved = true;
         assert_eq!(
             decide_data_access(restricted),
