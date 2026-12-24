@@ -23,6 +23,9 @@ pub const MAX_REPOSITORY_PATH_BYTES: usize = 4096;
 #[serde(deny_unknown_fields)]
 pub struct Policy {
     pub allow_repository_reads: bool,
+    /// Whether private repository content may be read after explicit caller authorization.
+    #[serde(default)]
+    pub allow_private_repository_reads: bool,
     pub allow_patch_proposals: bool,
     pub allow_patch_application: bool,
     pub allow_verification: bool,
@@ -37,6 +40,7 @@ impl Default for Policy {
     fn default() -> Self {
         Self {
             allow_repository_reads: true,
+            allow_private_repository_reads: false,
             allow_patch_proposals: true,
             allow_patch_application: false,
             allow_verification: true,
@@ -105,6 +109,7 @@ pub enum PolicyErrorKind {
     ActionLimitReached,
     VerificationNotDeclared,
     InvalidRequest,
+    PrivateSourceDenied,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -136,6 +141,31 @@ impl Error for PolicyError {}
 pub struct PolicySession {
     policy: Policy,
     actions_by_step: BTreeMap<String, usize>,
+}
+
+/// Unforgeable capability returned only by an explicitly permissive policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PrivateSourceAuthorization {
+    _private: (),
+}
+
+impl Policy {
+    /// Issues a capability for reading private repository content.
+    ///
+    /// Private reads are denied by default and require both repository reads
+    /// and the dedicated private-source policy flag to be enabled.
+    pub fn authorize_private_repository_read(
+        &self,
+    ) -> Result<PrivateSourceAuthorization, PolicyError> {
+        if !self.allow_repository_reads || !self.allow_private_repository_reads {
+            return Err(PolicyError::new(
+                PolicyErrorKind::PrivateSourceDenied,
+                "private repository reads are disabled by policy",
+            ));
+        }
+
+        Ok(PrivateSourceAuthorization { _private: () })
+    }
 }
 
 impl PolicySession {
@@ -454,6 +484,23 @@ mod tests {
             patch_application_approved: false,
             verification: None,
         }
+    }
+
+    #[test]
+    fn private_repository_authorization_is_disabled_by_default() {
+        assert_eq!(
+            Policy::default()
+                .authorize_private_repository_read()
+                .expect_err("private reads are disabled")
+                .kind,
+            PolicyErrorKind::PrivateSourceDenied
+        );
+
+        let policy = Policy {
+            allow_private_repository_reads: true,
+            ..Policy::default()
+        };
+        assert!(policy.authorize_private_repository_read().is_ok());
     }
 
     #[test]
