@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use std::ffi::OsStr;
 use std::path::{Component, Path};
 
-use crate::{SymbolKind, analyze_rust_source};
+use crate::{DEFAULT_MAX_SOURCE_BYTES, SymbolKind, analyze_rust_source};
 
 pub const DEFAULT_MAX_SEGMENTS: usize = 512;
 pub const DEFAULT_MAX_SEGMENT_BYTES: usize = 64 * 1024;
@@ -502,47 +502,35 @@ fn raw_result(
     max_segment_bytes: usize,
 ) -> SegmentationResult {
     let mut segments = Vec::new();
-    let mut truncated = source.len() > max_segment_bytes || max_segments == 0;
-    if !source.is_empty() && max_segments > 0 {
-        let mut start = 0;
-        for (ordinal, (index, _)) in source
-            .char_indices()
-            .filter(|(index, _)| *index > 0 && index % max_segment_bytes.max(1) == 0)
-            .enumerate()
-        {
-            if ordinal + 1 >= max_segments {
-                truncated = true;
-                break;
-            }
-            if index > start {
-                segments.push(make_segment(
-                    &path,
-                    language,
-                    SegmentKind::RawText,
-                    None,
-                    source,
-                    start,
-                    index,
-                    ordinal,
-                ));
-                start = index;
-            }
-        }
-        if start < source.len() && segments.len() < max_segments {
-            segments.push(make_segment(
-                &path,
-                language,
-                SegmentKind::RawText,
-                None,
-                source,
-                start,
-                source.len(),
-                segments.len(),
-            ));
-        } else if start < source.len() {
+    let mut start = 0;
+    let mut truncated = false;
+
+    while start < source.len() {
+        if segments.len() >= max_segments {
             truncated = true;
+            break;
         }
+
+        let target = start.saturating_add(max_segment_bytes);
+        let end = source
+            .char_indices()
+            .map(|(offset, _)| offset)
+            .find(|offset| *offset > start && *offset >= target)
+            .unwrap_or(source.len());
+
+        segments.push(make_segment(
+            &path,
+            language,
+            SegmentKind::RawText,
+            None,
+            source,
+            start,
+            end,
+            segments.len(),
+        ));
+        start = end;
     }
+
     SegmentationResult {
         path,
         language,
