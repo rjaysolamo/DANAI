@@ -1006,6 +1006,38 @@ mod tests {
     }
 
     #[test]
+    fn scoped_retrieval_exposes_outcome_confidence_and_provenance() {
+        let mut memory = proposed();
+        memory.transition(
+            MemoryOutcome::Applied,
+            MemoryActor::new(MemoryActorKind::Agent, "agent").expect("actor"),
+            120,
+            "patch applied",
+        ).expect("applied");
+        let task_id = memory.task_id;
+        let matches = retrieve_scoped(&[memory.clone()], &memory.scope, task_id)
+            .expect("scoped retrieval");
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].outcome, MemoryOutcome::Applied);
+        assert_eq!(matches[0].confidence(), MemoryConfidence::Applied);
+        assert_eq!(matches[0].artifacts.len(), 5);
+    }
+
+    #[test]
+    fn deletion_rejects_duplicate_derived_artifact_targets() {
+        let mut memory = proposed();
+        assert_eq!(
+            memory.deletion_directive(
+                human(),
+                120,
+                vec!["vector:one".to_owned(), "vector:one".to_owned()],
+            ),
+            Err(MemoryError::DuplicateDerivedArtifact)
+        );
+        assert!(!memory.deleted);
+    }
+
+    #[test]
     fn promoted_retrieval_requires_exact_repository_revision_and_task() {
         let mut memory = proposed();
         memory.transition(
