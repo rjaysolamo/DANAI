@@ -74,9 +74,7 @@ pub fn decide_data_access(request: DataAccessRequest) -> DataAccessDecision {
         return DataAccessDecision::DeniedRestrictedData;
     }
 
-    if request.classification == DataClassification::Private
-        && !request.private_source_authorized
-    {
+    if request.classification == DataClassification::Private && !request.private_source_authorized {
         return DataAccessDecision::DeniedPrivateSource;
     }
 
@@ -97,9 +95,7 @@ pub fn decide_data_access(request: DataAccessRequest) -> DataAccessDecision {
         return DataAccessDecision::DeniedExport;
     }
 
-    if request.operation == DataOperation::ExternalProcess
-        && !request.external_processing_approved
-    {
+    if request.operation == DataOperation::ExternalProcess && !request.external_processing_approved {
         return DataAccessDecision::DeniedExternalProcessing;
     }
 
@@ -136,9 +132,9 @@ impl RetentionPolicy {
             return Err(PrivacyError::InvalidTimestamp);
         }
 
-        let age_expired = self.max_age_ms.is_some_and(|max_age| {
-            now_unix_ms.saturating_sub(created_at_unix_ms) >= max_age
-        });
+        let age_expired = self
+            .max_age_ms
+            .is_some_and(|max_age| now_unix_ms.saturating_sub(created_at_unix_ms) >= max_age);
         let absolute_expired = self
             .retain_until_unix_ms
             .is_some_and(|deadline| now_unix_ms >= deadline);
@@ -297,10 +293,7 @@ fn validate_id(value: &str) -> Result<(), PrivacyError> {
 mod tests {
     use super::*;
 
-    fn request(
-        classification: DataClassification,
-        operation: DataOperation,
-    ) -> DataAccessRequest {
+    fn request(classification: DataClassification, operation: DataOperation) -> DataAccessRequest {
         DataAccessRequest {
             classification,
             operation,
@@ -315,10 +308,7 @@ mod tests {
     #[test]
     fn private_and_external_access_are_denied_without_separate_approval() {
         assert_eq!(
-            decide_data_access(request(
-                DataClassification::Private,
-                DataOperation::Ingest
-            )),
+            decide_data_access(request(DataClassification::Private, DataOperation::Ingest)),
             DataAccessDecision::DeniedPrivateSource
         );
         assert_eq!(
@@ -332,10 +322,7 @@ mod tests {
 
     #[test]
     fn restricted_data_is_always_denied_and_sensitive_data_stays_local() {
-        let mut restricted = request(
-            DataClassification::Restricted,
-            DataOperation::Retrieve,
-        );
+        let mut restricted = request(DataClassification::Restricted, DataOperation::Retrieve);
         restricted.private_source_authorized = true;
         restricted.sensitive_data_approved = true;
         restricted.training_approved = true;
@@ -382,10 +369,7 @@ mod tests {
         );
 
         let export = request(DataClassification::Public, DataOperation::Export);
-        assert_eq!(
-            decide_data_access(export),
-            DataAccessDecision::DeniedExport
-        );
+        assert_eq!(decide_data_access(export), DataAccessDecision::DeniedExport);
 
         let approved_training = DataAccessRequest {
             training_approved: true,
