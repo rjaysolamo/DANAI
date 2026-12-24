@@ -71,9 +71,11 @@ This remains a coarse repository-wide operator assertion, not independent per-fi
 classification. Repository-backed patch proposals bind each included file to a
 revision-specific capability before constructing the model request. Non-empty caller-added
 context is also bound to a separate capability using its source hash and a reserved
-repository-scoped URI. The goal and generated task/developer instructions remain covered
-only by the coarse request classification, and provider adapters still enforce only their
-separate provider-scoped capability. Do not infer that a repository is public from its
+repository-scoped URI. The goal and generated task/developer instructions are also bound to separate
+provider/source/hash/classification capabilities before request construction. Their source
+namespace is derived from the repository-context snapshot hash. Provider adapters still
+enforce only their separate provider-scoped capability and do not consume per-source
+authorizations at the outbound boundary. Do not infer that a repository is public from its
 visibility or from successful secret redaction.
 
 ## Secret handling
