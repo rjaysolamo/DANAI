@@ -189,7 +189,7 @@ impl EngineeringMemory {
     ) -> Result<Self, MemoryError> {
         let summary = summary.into();
         validate_text(&summary, MAX_MEMORY_SUMMARY_BYTES)?;
-        validate_artifacts(&scope, task_id, &artifacts)?;
+        validate_artifacts(&scope, task_id, &artifacts, created_at_unix_ms)?;
         let id = memory_identity(&scope, task_id, &summary, created_at_unix_ms);
         let mut memory = Self {
             schema_version: MEMORY_SCHEMA_VERSION,
@@ -265,7 +265,6 @@ impl EngineeringMemory {
         occurred_at_unix_ms: u64,
     ) -> Result<(), MemoryError> {
         actor.validate()?;
-        actor.validate()?;
         if actor.kind != MemoryActorKind::Human {
             return Err(MemoryError::HumanFeedbackRequired);
         }
@@ -311,6 +310,7 @@ impl EngineeringMemory {
         occurred_at_unix_ms: u64,
         rationale: impl Into<String>,
     ) -> Result<Self, MemoryError> {
+        actor.validate()?;
         if actor.kind != MemoryActorKind::Human {
             return Err(MemoryError::HumanFeedbackRequired);
         }
