@@ -98,6 +98,16 @@ impl DeletionStore {
 
     pub fn insert(&self, request: DeletionRequest) -> Result<(), MemoryStoreError> {
         request.validate().map_err(map_privacy_error)?;
+        if request
+            .statuses
+            .iter()
+            .any(|status| *status != DeletionTargetStatus::Pending)
+        {
+            return Err(MemoryStoreError::new(
+                MemoryStoreErrorKind::InvalidRecord,
+                "new deletion requests must begin with every target pending",
+            ));
+        }
         let request_id = request.request_id.clone();
         let occurred_at_unix_ms = request.requested_at_unix_ms;
         self.with_exclusive(|file| {
@@ -443,6 +453,10 @@ fn apply_event(
         DeletionLedgerEvent::Created(request) => {
             request.validate().map_err(map_privacy_error)?;
             if request.requested_at_unix_ms != occurred_at_unix_ms
+                || request
+                    .statuses
+                    .iter()
+                    .any(|status| *status != DeletionTargetStatus::Pending)
                 || state.requests.contains_key(&request.request_id)
             {
                 return Err(MemoryStoreError::new(
@@ -700,6 +714,21 @@ mod tests {
             )
             .expect("retry succeeded");
         assert_eq!(resolved.request.statuses[0], DeletionTargetStatus::Deleted);
+        drop(store);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn rejects_requests_preloaded_with_completed_statuses() {
+        let path = temp_path("preloaded");
+        let store = DeletionStore::open(&path).expect("open");
+        let mut request = request();
+        request.statuses[0] = DeletionTargetStatus::Deleted;
+        assert_eq!(
+            store.insert(request).expect_err("pre-completed request").kind,
+            MemoryStoreErrorKind::InvalidRecord
+        );
+        assert_eq!(store.verify().expect("verify").request_count, 0);
         drop(store);
         let _ = fs::remove_file(path);
     }
