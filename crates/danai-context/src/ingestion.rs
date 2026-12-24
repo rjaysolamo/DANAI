@@ -520,9 +520,7 @@ mod tests {
         let root = tempfile::tempdir().expect("documentation root");
         let allowed = BTreeSet::from(["../README.md".to_owned()]);
 
-        assert!(
-            ingest_configured_documentation(root.path(), &options(), &allowed, None).is_err()
-        );
+        assert!(ingest_configured_documentation(root.path(), &options(), &allowed, None).is_err());
     }
 
     #[test]
