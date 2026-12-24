@@ -131,7 +131,7 @@ pub fn ingest_configured_documentation(
 
 fn is_configured_documentation_path(path: &str) -> bool {
     let relative = Path::new(path);
-    if path.contains(['\\\\', ':'])
+    if path.contains(['\\', ':'])
         || relative.is_absolute()
         || relative
             .components()
