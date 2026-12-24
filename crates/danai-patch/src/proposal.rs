@@ -379,7 +379,13 @@ fn assemble_repository_context(
     let mut context = build_repository_context(repository_root, context_options)
         .map_err(|error| PatchProposalError::InvalidInput(error.to_string()))?;
     if let Some((provider_id, classification, policy)) = authorization {
-        authorize_repository_sources(&context, provider_id, classification, policy)?;
+        authorize_repository_sources(
+            &context,
+            additional_context,
+            provider_id,
+            classification,
+            policy,
+        )?;
     }
     context.root = std::path::PathBuf::from(".");
     let mut serialized_context = serde_json::to_string(&context)
@@ -399,6 +405,7 @@ fn assemble_repository_context(
 /// Issues and validates a capability for every repository file included in context.
 fn authorize_repository_sources(
     context: &RepositoryContext,
+    additional_context: &str,
     provider_id: &str,
     classification: DataClassification,
     policy: &PolicySession,
@@ -447,6 +454,35 @@ fn authorize_repository_sources(
         ) {
             return Err(PatchProposalError::InvalidInput(
                 "repository source authorization does not match the included revision".to_owned(),
+            ));
+        }
+    }
+
+    if !additional_context.is_empty() {
+        let source_uri = format!("repo://local/{repository_id}/__danai/caller-context");
+        let content_hash = format!("{:x}", Sha256::digest(additional_context.as_bytes()));
+        let authorization = policy
+            .authorize_external_source_processing(
+                provider_id,
+                &source_uri,
+                &content_hash,
+                classification,
+            )
+            .map_err(|error| {
+                PatchProposalError::InvalidInput(format!(
+                    "caller context source authorization denied: {error}"
+                ))
+            })?;
+
+        if !authorization.authorizes_source(
+            provider_id,
+            &source_uri,
+            &content_hash,
+            classification,
+        ) {
+            return Err(PatchProposalError::InvalidInput(
+                "caller context source authorization does not match the included revision"
+                    .to_owned(),
             ));
         }
     }
@@ -769,6 +805,46 @@ mod tests {
         )
         .expect_err("oversized caller context");
         assert!(error.to_string().contains("additional caller context"));
+    }
+
+    #[test]
+    fn caller_context_requires_its_own_public_source_authorization() {
+        use std::fs;
+        use uuid::Uuid;
+
+        let root = std::env::temp_dir().join(format!("danai-caller-context-auth-{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).expect("create empty repository");
+        let mut policy = PolicySession::new(Policy {
+            allow_external_model_processing: true,
+            ..Policy::default()
+        })
+        .expect("policy");
+
+        let error = assemble_repository_context(
+            &root,
+            ContextOptions::default(),
+            "caller supplied source data",
+            Some(("openai", DataClassification::Unknown, &policy)),
+        )
+        .expect_err("unknown caller context classification must be denied");
+
+        assert!(error.to_string().contains("caller context source authorization denied"));
+
+        policy = PolicySession::new(Policy {
+            allow_external_model_processing: true,
+            ..Policy::default()
+        })
+        .expect("public policy");
+        let context = assemble_repository_context(
+            &root,
+            ContextOptions::default(),
+            "caller supplied source data",
+            Some(("openai", DataClassification::Public, &policy)),
+        )
+        .expect("public caller context authorization");
+        assert!(context.contains("caller supplied source data"));
+
+        fs::remove_dir_all(root).expect("remove temporary repository");
     }
 
     #[test]
