@@ -279,7 +279,7 @@ fn build_catalog(
         sources.into_values().collect(),
         chunks.into_values().collect(),
     )
-    .map_err(KnowledgeError::into)?;
+    ?;
 
     Ok(RepositoryIngestion {
         catalog,
