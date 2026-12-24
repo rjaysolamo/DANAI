@@ -10,14 +10,17 @@ use danai_core::privacy::{DeletionTargetStatus, DerivedDataKind};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeletionExecutionReport {
     pub snapshot: DeletionProgressSnapshot,
+    /// Targets whose owning adapter was actually invoked.
     pub processed_targets: usize,
+    /// Targets still requiring an adapter or a successful retry.
     pub blocked_targets: usize,
 }
 
 /// Coordinates the registered local deletion adapters and records their outcomes.
 ///
 /// The host must authenticate the actor before construction. Unsupported target
-/// kinds remain blocked, and adapter errors leave the target retryable.
+/// kinds remain blocked and are not reported as processed work. Adapter errors
+/// leave the target retryable.
 #[derive(Debug)]
 pub struct DeletionCoordinator<'a> {
     progress: &'a DeletionStore,
@@ -51,7 +54,8 @@ impl<'a> DeletionCoordinator<'a> {
     /// Executes pending or blocked targets once, persisting each adapter result.
     ///
     /// Callers supply the current timestamp. Terminal targets are skipped on
-    /// retry. Unsupported kinds remain blocked instead of claiming completion.
+    /// retry. Unsupported kinds remain pending/blocked for a future adapter;
+    /// no completion status is recorded without an owning adapter confirming it.
     pub fn execute(
         &self,
         request_id: &str,
@@ -65,8 +69,6 @@ impl<'a> DeletionCoordinator<'a> {
             ));
         }
 
-        // Clone the immutable target list before updating snapshots to avoid
-        // borrowing the snapshot across a replacement of its current state.
         let targets = snapshot.request.targets.clone();
         let statuses = snapshot.request.statuses.clone();
         let mut processed_targets = 0;
@@ -82,26 +84,35 @@ impl<'a> DeletionCoordinator<'a> {
                 continue;
             }
 
+            // Unsupported targets are not adapter invocations. Keep pending
+            // targets pending; retain blocked state for previously attempted ones.
             let status = match target.kind {
-                DerivedDataKind::MemoryRecord => self.memory.delete_memory_target(
-                    target,
-                    self.actor.clone(),
-                    event_timestamp,
-                    Vec::new(),
-                )?,
-                DerivedDataKind::EvaluationExample => self
-                    .evaluation
-                    .delete_evaluation_target(target, &self.reporter_id, event_timestamp)
-                    .map_err(|error| {
-                        MemoryStoreError::new(
-                            MemoryStoreErrorKind::InvalidRecord,
-                            error.to_string(),
-                        )
-                    })?,
-                _ => DeletionTargetStatus::Blocked,
+                DerivedDataKind::MemoryRecord => {
+                    processed_targets += 1;
+                    self.memory.delete_memory_target(
+                        target,
+                        self.actor.clone(),
+                        event_timestamp,
+                        Vec::new(),
+                    )?
+                }
+                DerivedDataKind::EvaluationExample => {
+                    processed_targets += 1;
+                    self.evaluation
+                        .delete_evaluation_target(target, &self.reporter_id, event_timestamp)
+                        .map_err(|error| {
+                            MemoryStoreError::new(
+                                MemoryStoreErrorKind::InvalidRecord,
+                                error.to_string(),
+                            )
+                        })?
+                }
+                _ => {
+                    blocked_targets += 1;
+                    continue;
+                }
             };
 
-            processed_targets += 1;
             if current == DeletionTargetStatus::Blocked && status == DeletionTargetStatus::Blocked {
                 blocked_targets += 1;
                 continue;
@@ -182,7 +193,7 @@ mod tests {
     }
 
     #[test]
-    fn executes_memory_target_and_blocks_unregistered_target_kinds() {
+    fn executes_memory_target_and_leaves_unsupported_targets_pending() {
         let memory_path = temp_path("memory");
         let progress_path = temp_path("progress");
         let evaluation_path = temp_path("evaluation");
@@ -207,6 +218,10 @@ mod tests {
                     kind: DerivedDataKind::RetrievalIndex,
                     id: "index-entry-1".to_owned(),
                 },
+                DeletionTarget {
+                    kind: DerivedDataKind::DatasetExport,
+                    id: "dataset-export-1".to_owned(),
+                },
             ],
         )
         .expect("request");
@@ -217,11 +232,15 @@ mod tests {
         let report = coordinator
             .execute("coordinator-request", 210)
             .expect("execute");
-        assert_eq!(report.processed_targets, 2);
-        assert_eq!(report.blocked_targets, 1);
+        assert_eq!(report.processed_targets, 1);
+        assert_eq!(report.blocked_targets, 2);
         assert_eq!(
             report.snapshot.request.statuses,
-            vec![DeletionTargetStatus::Deleted, DeletionTargetStatus::Blocked]
+            vec![
+                DeletionTargetStatus::Deleted,
+                DeletionTargetStatus::Pending,
+                DeletionTargetStatus::Pending
+            ]
         );
         assert!(!report.snapshot.request.is_complete());
         assert!(memory.get(&record.id).expect("tombstone").deleted);
@@ -229,16 +248,69 @@ mod tests {
         let retry = coordinator
             .execute("coordinator-request", 220)
             .expect("retry");
-        assert_eq!(retry.processed_targets, 1);
-        assert_eq!(retry.blocked_targets, 1);
+        assert_eq!(retry.processed_targets, 0);
+        assert_eq!(retry.blocked_targets, 2);
         assert_eq!(
-            retry.snapshot.request.statuses[0],
-            DeletionTargetStatus::Deleted
+            retry.snapshot.request.statuses,
+            vec![
+                DeletionTargetStatus::Deleted,
+                DeletionTargetStatus::Pending,
+                DeletionTargetStatus::Pending
+            ]
         );
+
+        drop(coordinator);
+        drop(progress);
+        drop(memory);
+        drop(evaluation);
+        let _ = fs::remove_file(memory_path);
+        let _ = fs::remove_file(progress_path);
+        let _ = fs::remove_file(evaluation_path);
+    }
+
+    #[test]
+    fn unsupported_blocked_targets_remain_blocked_without_being_counted_as_processed() {
+        let memory_path = temp_path("unsupported-memory");
+        let progress_path = temp_path("unsupported-progress");
+        let evaluation_path = temp_path("unsupported-evaluation");
+        let memory = MemoryStore::open(&memory_path).expect("memory store");
+        let evaluation =
+            danai_evaluation_store::EvaluationStore::open(&evaluation_path).expect("evaluation");
+        let progress = DeletionStore::open(&progress_path).expect("progress store");
+        let request = DeletionRequest::new(
+            "unsupported-request",
+            "unsupported-source",
+            "reviewer",
+            200,
+            vec![DeletionTarget {
+                kind: DerivedDataKind::Embedding,
+                id: "embedding-1".to_owned(),
+            }],
+        )
+        .expect("request");
+        progress.insert(request).expect("insert request");
+        progress
+            .record_status(
+                "unsupported-request",
+                0,
+                DeletionTargetStatus::Blocked,
+                "previous-adapter",
+                205,
+            )
+            .expect("record previous blocked result");
+
+        let coordinator = DeletionCoordinator::new(&progress, &memory, &evaluation, human())
+            .expect("coordinator");
+        let report = coordinator
+            .execute("unsupported-request", 210)
+            .expect("unsupported target remains safe");
+        assert_eq!(report.processed_targets, 0);
+        assert_eq!(report.blocked_targets, 1);
         assert_eq!(
-            retry.snapshot.request.statuses[1],
-            DeletionTargetStatus::Blocked
+            report.snapshot.request.statuses,
+            vec![DeletionTargetStatus::Blocked]
         );
+        assert_eq!(report.snapshot.updated_at_unix_ms, 205);
 
         drop(coordinator);
         drop(progress);
@@ -305,6 +377,7 @@ mod tests {
         let _ = fs::remove_file(progress_path);
         let _ = fs::remove_file(evaluation_path);
     }
+
     #[test]
     fn executes_evaluation_example_target_and_persists_tombstone() {
         let memory_path = temp_path("evaluation-memory");
@@ -361,7 +434,7 @@ mod tests {
             "evaluation-source",
             "reviewer",
             200,
-            vec![danai_core::privacy::DeletionTarget {
+            vec![DeletionTarget {
                 kind: DerivedDataKind::EvaluationExample,
                 id: run_id.clone(),
             }],
