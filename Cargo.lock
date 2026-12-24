@@ -461,6 +461,7 @@ name = "danai-provider-openai"
 version = "0.1.0"
 dependencies = [
  "danai-model",
+ "danai-policy",
  "reqwest",
  "serde_json",
 ]
