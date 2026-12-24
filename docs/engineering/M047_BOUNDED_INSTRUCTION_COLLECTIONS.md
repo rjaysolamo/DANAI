@@ -5,7 +5,7 @@
 - Each record is revalidated before collection.
 - Paths are sorted to produce deterministic serialized collections.
 - Duplicate paths and noncanonical persisted ordering are rejected.
-- Aggregate UTF-8 content is limited to 4 MiB; each file remains limited to 1 MiB.
+- Collections are limited to 128 records and 4 MiB of aggregate UTF-8 content; each file remains limited to 1 MiB.
 - Persisted collections must pass `validate` before use.
 
 This is a data-integrity boundary only. It does not discover or read files, execute instructions, grant capabilities, approve tool calls, or enable skill execution. Repository content remains untrusted, and authorization stays with the existing policy and approval boundary.
