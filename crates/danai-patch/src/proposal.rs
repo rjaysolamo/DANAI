@@ -96,15 +96,7 @@ pub fn propose_patch(
         high_risk_approved,
         max_output_tokens,
     } = request;
-    let source_decision = decide_data_access(DataAccessRequest {
-        classification: source_classification,
-        operation: DataOperation::ExternalProcess,
-        private_source_authorized: false,
-        sensitive_data_approved: false,
-        training_approved: false,
-        export_approved: false,
-        external_processing_approved: true,
-    });
+    let source_decision = source_access_decision(source_classification);
     if source_decision != DataAccessDecision::Allowed {
         return Err(PatchProposalError::InvalidInput(format!(
             "repository source classification denies external processing: {source_decision:?}"
@@ -211,6 +203,50 @@ pub fn propose_patch(
         model: response.model,
         usage: response.usage,
     })
+}
+
+fn source_access_decision(classification: DataClassification) -> DataAccessDecision {
+    decide_data_access(DataAccessRequest {
+        classification,
+        operation: DataOperation::ExternalProcess,
+        private_source_authorized: false,
+        sensitive_data_approved: false,
+        training_approved: false,
+        export_approved: false,
+        external_processing_approved: true,
+    })
+}
+
+fn external_processing_audit_event(
+    classification: DataClassification,
+    decision: DataAccessDecision,
+) -> (AuditEventKind, AuditOutcome) {
+    match (classification, decision) {
+        (DataClassification::Public, DataAccessDecision::Allowed) => (
+            AuditEventKind::ExternalProcessingAuthorizedPublic,
+            AuditOutcome::Allowed,
+        ),
+        (DataClassification::Unknown, _) => (
+            AuditEventKind::ExternalProcessingDeniedUnknown,
+            AuditOutcome::Denied,
+        ),
+        (DataClassification::Public, _) => (
+            AuditEventKind::ExternalProcessingDeniedPublic,
+            AuditOutcome::Denied,
+        ),
+        (DataClassification::Private, _) => (
+            AuditEventKind::ExternalProcessingDeniedPrivate,
+            AuditOutcome::Denied,
+        ),
+        (DataClassification::Sensitive, _) => (
+            AuditEventKind::ExternalProcessingDeniedSensitive,
+            AuditOutcome::Denied,
+        ),
+        (DataClassification::Restricted, _) => (
+            AuditEventKind::ExternalProcessingDeniedRestricted,
+            AuditOutcome::Denied,
+        ),
+    }
 }
 
 /// Builds bounded, redacted repository context and proposes a patch from it.
@@ -331,6 +367,21 @@ pub fn propose_patch_audited(
         .goal
         .len()
         .saturating_add(request.repository_context.len());
+    let decision = source_access_decision(request.source_classification);
+    let (kind, outcome) =
+        external_processing_audit_event(request.source_classification, decision);
+    audit
+        .append(AuditEvent {
+            kind,
+            outcome,
+            step_id: Some(step_id.clone()),
+            resource_path: None,
+            input_bytes: u64::try_from(input_bytes).unwrap_or(u64::MAX),
+            output_bytes: 0,
+            duration_ms: 0,
+        })
+        .map_err(|error| PatchProposalError::Audit(error.to_string()))?;
+
     let result = propose_patch(client, request, policy);
     let output_bytes = result.as_ref().map_or(0, |proposal| proposal.patch.len());
     let event = AuditEvent {
@@ -691,7 +742,7 @@ mod tests {
             proposal_request(
                 &plan_step,
                 "Add a small helper",
-                "private source context",
+                "public source context",
                 false,
             ),
             &mut policy,
@@ -701,10 +752,59 @@ mod tests {
 
         assert_eq!(proposal.review.total_additions, 1);
         let verified = AuditLog::verify(&path).expect("audit chain");
-        assert_eq!(verified.record_count, 1);
+        assert_eq!(verified.record_count, 2);
         let contents = fs::read_to_string(&path).expect("read audit log");
+        let records = contents.lines().collect::<Vec<_>>();
+        let egress: serde_json::Value =
+            serde_json::from_str(records[0]).expect("parse egress audit record");
+        assert_eq!(
+            egress["event"]["kind"],
+            "external_processing_authorized_public"
+        );
+        assert_eq!(egress["event"]["outcome"], "allowed");
         assert!(!contents.contains("generated"));
-        assert!(!contents.contains("private source context"));
+        assert!(!contents.contains("public source context"));
+
+        drop(audit);
+        fs::remove_file(path).expect("remove audit log");
+    }
+
+    #[test]
+    fn audited_external_processing_denials_record_classification_without_source_text() {
+        use danai_audit::AuditLog;
+        use std::fs;
+        use uuid::Uuid;
+
+        let path = std::env::temp_dir().join(format!(
+            "danai-egress-denied-audit-{}.jsonl",
+            Uuid::new_v4()
+        ));
+        let audit = AuditLog::open(&path).expect("audit log");
+        let client = client(&patch(), FinishReason::Stop, usage(50));
+        let plan_step = step(RiskLevel::Low);
+        let mut policy = PolicySession::new(Policy::default()).expect("policy");
+        let mut request = proposal_request(
+            &plan_step,
+            "Do not send this goal",
+            "classified source text",
+            false,
+        );
+        request.source_classification = DataClassification::Unknown;
+
+        let error = propose_patch_audited(&client, request, &mut policy, &audit)
+            .expect_err("unknown source classification must be denied");
+        assert!(matches!(error, PatchProposalError::InvalidInput(_)));
+
+        let verified = AuditLog::verify(&path).expect("audit chain");
+        assert_eq!(verified.record_count, 2);
+        let contents = fs::read_to_string(&path).expect("read audit log");
+        let records = contents.lines().collect::<Vec<_>>();
+        let egress: serde_json::Value =
+            serde_json::from_str(records[0]).expect("parse egress audit record");
+        assert_eq!(egress["event"]["kind"], "external_processing_denied_unknown");
+        assert_eq!(egress["event"]["outcome"], "denied");
+        assert!(!contents.contains("Do not send this goal"));
+        assert!(!contents.contains("classified source text"));
 
         drop(audit);
         fs::remove_file(path).expect("remove audit log");
