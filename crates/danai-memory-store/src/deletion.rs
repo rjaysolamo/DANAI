@@ -293,20 +293,7 @@ pub struct DeletionStoreVerification {
 }
 
 fn status_transition_allowed(current: DeletionTargetStatus, next: DeletionTargetStatus) -> bool {
-    let mut request = DeletionRequest::new(
-        "transition-check",
-        "transition-check",
-        "transition-check",
-        0,
-        vec![danai_core::privacy::DeletionTarget {
-            kind: danai_core::privacy::DerivedDataKind::RawSource,
-            id: "transition-check".to_owned(),
-        }],
-    );
-    request.as_mut().is_ok_and(|request| {
-        request.statuses[0] = current;
-        request.record_status(0, next).is_ok()
-    })
+    danai_core::privacy::deletion_status_transition_allowed(current, next)
 }
 
 fn validate_update(
