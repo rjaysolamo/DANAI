@@ -215,9 +215,6 @@ pub fn retrieve(
     let mut ranked = Vec::new();
     for chunk in &candidates {
         let score = lexical_score(chunk, &terms, &document_frequency, average_length);
-        if score == 0 {
-            continue;
-        }
         let source = sources
             .get(chunk.source_id.as_str())
             .copied()
@@ -256,6 +253,8 @@ pub fn retrieve(
             hit.score = hit.lexical_score.saturating_add(hit.semantic_score);
         }
     }
+
+    ranked.retain(|hit| hit.lexical_score > 0 || hit.semantic_score > 0);
 
     ranked.sort_by(|left, right| {
         right
