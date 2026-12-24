@@ -537,7 +537,7 @@ mod tests {
 
     #[test]
     fn source_identity_is_stable_for_the_same_source_revision() {
-        assert_eq!(make_make_source("repo://owner/project/src/lib.rs", &content_hash("v1")).id,
+        assert_eq!(make_source("repo://owner/project/src/lib.rs", &content_hash("v1")).id,
             make_source("repo://owner/project/src/lib.rs", &content_hash("v2")).id);
         assert_ne!(
             make_source("repo://owner/project/src/lib.rs", &content_hash("v1")).id,
@@ -617,7 +617,7 @@ mod tests {
 
     #[test]
     fn catalog_sorts_records_and_rejects_duplicate_source_ids() {
-        let first = make_make_source("repo://owner/project/a.rs", &content_hash("a"));
+        let first = make_source("repo://owner/project/a.rs", &content_hash("a"));
         let duplicate = make_source("repo://owner/project/a.rs", &content_hash("changed"));
         assert_eq!(
             KnowledgeCatalog::new(vec![first, duplicate], Vec::new()),
@@ -637,7 +637,7 @@ mod tests {
             Err(KnowledgeError::DuplicateChunkId)
         );
         let orphan = chunk(
-            &make_make_source("repo://owner/project/orphan.rs", &content_hash("orphan")),
+            &make_source("repo://owner/project/orphan.rs", &content_hash("orphan")),
             0,
             "orphan",
         );
@@ -679,12 +679,12 @@ mod tests {
 
     #[test]
     fn stale_and_deleted_sources_have_explicit_lifecycle_states() {
-        let mut stale = make_make_source("repo://owner/project/stale.rs", &content_hash("stale"));
+        let mut stale = make_source("repo://owner/project/stale.rs", &content_hash("stale"));
         stale.lifecycle = SourceLifecycle::Stale;
         stale.indexing_state = IndexingState::Stale;
         stale.validate().expect("stale source is valid");
 
-        let mut deleted = make_make_source("repo://owner/project/deleted.rs", &content_hash("deleted"));
+        let mut deleted = make_source("repo://owner/project/deleted.rs", &content_hash("deleted"));
         deleted.lifecycle = SourceLifecycle::Deleted;
         deleted.indexing_state = IndexingState::Deleted;
         deleted.validate().expect("deleted source is valid");
