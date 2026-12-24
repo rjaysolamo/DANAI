@@ -6,6 +6,10 @@ rust-version.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+danai-docs = { path = "../danai-docs" }
 proc-macro2.workspace = true
 serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
 syn.workspace = true
+toml.workspace = true

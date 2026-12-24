@@ -1,9 +1,12 @@
 //! Bounded, syntax-aware source analysis for supported languages.
 //!
-//! The initial implementation parses Rust source only. It never reads files,
-//! executes macros, expands procedural macros, or runs repository code.
+//! Rust syntax analysis and deterministic multi-language segmentation are
+//! pure operations over caller-supplied text. They never read files, execute
+//! macros, expand procedural macros, or run repository code.
 
 #![forbid(unsafe_code)]
+
+pub mod segmentation;
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
