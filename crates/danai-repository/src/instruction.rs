@@ -233,6 +233,21 @@ mod tests {
     }
 
     #[test]
+    fn instruction_set_rejects_excessive_record_count() {
+        let records = (0..=MAX_REPOSITORY_INSTRUCTION_SET_RECORDS)
+            .map(|index| {
+                RepositoryInstruction::new(format!("dir{index}/AGENTS.md"), "")
+                    .expect("instruction record")
+            })
+            .collect();
+
+        assert_eq!(
+            RepositoryInstructionSet::new(records),
+            Err(InstructionError::InstructionSetTooLarge)
+        );
+    }
+
+    #[test]
     fn instruction_set_rejects_non_deterministic_persisted_order() {
         let readme = RepositoryInstruction::new("README.md", "docs").expect("readme");
         let agents = RepositoryInstruction::new("AGENTS.md", "rules").expect("agents");
