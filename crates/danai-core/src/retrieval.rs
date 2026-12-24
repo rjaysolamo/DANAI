@@ -588,7 +588,7 @@ mod tests {
 
         let semantic_only = retrieve(
             &catalog,
-            &RetrievalQuery::new("term absent from every chunk"),
+            &RetrievalQuery::new("unmatched zebra"),
             Some(&FixedSemantic),
         )
         .expect("semantic-only search");
