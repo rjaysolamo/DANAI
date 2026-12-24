@@ -501,6 +501,19 @@ mod tests {
             ..Policy::default()
         };
         assert!(policy.authorize_private_repository_read().is_ok());
+
+        let reads_disabled = Policy {
+            allow_repository_reads: false,
+            allow_private_repository_reads: true,
+            ..Policy::default()
+        };
+        assert_eq!(
+            reads_disabled
+                .authorize_private_repository_read()
+                .expect_err("repository reads are disabled")
+                .kind,
+            PolicyErrorKind::PrivateSourceDenied
+        );
     }
 
     #[test]
