@@ -12,9 +12,7 @@ pub use deletion::{DeletionProgressSnapshot, DeletionStore, DeletionStoreVerific
 pub use deletion_coordinator::{DeletionCoordinator, DeletionExecutionReport};
 
 use danai_core::TaskId;
-use danai_core::memory::{
-    EngineeringMemory, MemoryCorrectionDirective, MemoryError, MemoryScope,
-};
+use danai_core::memory::{EngineeringMemory, MemoryCorrectionDirective, MemoryError, MemoryScope};
 use danai_core::privacy::{DeletionTarget, DeletionTargetStatus, DerivedDataKind};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
@@ -680,12 +678,8 @@ fn apply_event(state: &mut LedgerState, event: MemoryLedgerEvent) -> Result<(), 
                     "correction event contains mismatched snapshots or directive",
                 )
             })?;
-            state
-                .memories
-                .insert(superseded.id.clone(), superseded);
-            state
-                .memories
-                .insert(replacement.id.clone(), replacement);
+            state.memories.insert(superseded.id.clone(), superseded);
+            state.memories.insert(replacement.id.clone(), replacement);
             Ok(())
         }
     }
@@ -932,9 +926,18 @@ mod tests {
                 .kind,
             MemoryStoreErrorKind::InvalidRecord
         );
-        assert!(store.get(&original.id).expect("original unchanged").superseded_by.is_none());
+        assert!(
+            store
+                .get(&original.id)
+                .expect("original unchanged")
+                .superseded_by
+                .is_none()
+        );
         assert_eq!(
-            store.get(&replacement.id).expect_err("replacement not written").kind,
+            store
+                .get(&replacement.id)
+                .expect_err("replacement not written")
+                .kind,
             MemoryStoreErrorKind::NotFound
         );
         assert_eq!(store.verify().expect("verify").record_count, 1);
@@ -964,9 +967,18 @@ mod tests {
                 .kind,
             MemoryStoreErrorKind::InvalidRecord
         );
-        assert!(store.get(&original.id).expect("original unchanged").superseded_by.is_none());
+        assert!(
+            store
+                .get(&original.id)
+                .expect("original unchanged")
+                .superseded_by
+                .is_none()
+        );
         assert_eq!(
-            store.get(&replacement.id).expect_err("replacement not written").kind,
+            store
+                .get(&replacement.id)
+                .expect_err("replacement not written")
+                .kind,
             MemoryStoreErrorKind::NotFound
         );
         assert_eq!(store.verify().expect("verify").record_count, 1);
