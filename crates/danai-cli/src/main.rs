@@ -35,7 +35,7 @@ fn authorize_openai_external_processing() -> Result<ExternalModelProcessingAutho
         ..Policy::default()
     }
     .authorize_external_model_processing("openai")
-    .map_err(Into::into)
+    .map_err(anyhow::Error::from)
 }
 
 #[derive(Debug, Parser)]
