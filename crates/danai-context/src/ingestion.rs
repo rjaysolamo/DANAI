@@ -7,11 +7,12 @@
 
 use anyhow::{Result, bail};
 use danai_core::knowledge::{
-    EvidenceChunk, EvidenceTrust, IndexingState, KnowledgeCatalog, KnowledgeError, KnowledgeSource,
+    EvidenceChunk, EvidenceTrust, IndexingState, KnowledgeCatalog, KnowledgeSource,
     KnowledgeSourceKind, SourceLifecycle,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use danai_repository::Language;
 
 use crate::{ContextOptions, RepositoryContext, build_repository_context};
 
@@ -54,7 +55,7 @@ impl Default for IngestionOptions {
 }
 
 /// Per-source result of comparing the current inventory with the previous catalog.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum IngestionOutcomeKind {
     Indexed,
     Unchanged,
@@ -180,7 +181,7 @@ fn build_catalog(
             Some(language_name(file.language).to_owned()),
             EvidenceTrust::Untrusted,
         )
-        .map_err(KnowledgeError::into)?;
+        ?;
         source.indexing_state = IndexingState::Indexed;
 
         let source_id = source.id.clone();
@@ -200,7 +201,7 @@ fn build_catalog(
                 None,
                 file.content.clone(),
             )
-            .map_err(KnowledgeError::into)?;
+            ?;
             chunks.insert(chunk.id.clone(), chunk);
         }
 
@@ -254,7 +255,7 @@ fn build_catalog(
     })
 }
 
-fn is_documentation_path(path: &str, language: crate::danai_repository::Language) -> bool {
+fn is_documentation_path(path: &str, language: Language) -> bool {
     language == crate::danai_repository::Language::Markdown
         || path.starts_with("docs/")
         || path.eq_ignore_ascii_case("readme")
@@ -263,7 +264,6 @@ fn is_documentation_path(path: &str, language: crate::danai_repository::Language
 }
 
 fn language_name(language: crate::danai_repository::Language) -> &'static str {
-    use crate::danai_repository::Language;
     match language {
         Language::Rust => "rust",
         Language::TypeScript => "typescript",
