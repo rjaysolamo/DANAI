@@ -11,7 +11,9 @@ use sha2::{Digest, Sha256};
 use std::ffi::OsStr;
 use std::path::{Component, Path};
 
-use crate::{DEFAULT_MAX_SOURCE_BYTES, SymbolKind, analyze_rust_source};
+use crate::{SymbolKind, analyze_rust_source};
+#[cfg(test)]
+use crate::DEFAULT_MAX_SOURCE_BYTES;
 
 pub const DEFAULT_MAX_SEGMENTS: usize = 512;
 pub const DEFAULT_MAX_SEGMENT_BYTES: usize = 64 * 1024;
