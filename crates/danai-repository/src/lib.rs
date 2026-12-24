@@ -567,6 +567,20 @@ mod tests {
     }
 
     #[test]
+    fn rejects_zero_traversal_time_budget() {
+        let root = tempfile::tempdir().expect("temporary directory");
+        assert!(RepositoryScanner::scan(
+            root.path(),
+            ScanOptions {
+                max_files: 10,
+                max_depth: 8,
+                max_elapsed_ms: 0,
+            },
+        )
+        .is_err());
+    }
+
+    #[test]
     fn rejects_non_directory_roots() {
         let root = tempfile::tempdir().expect("temporary directory");
         let file = root.path().join("file.txt");
