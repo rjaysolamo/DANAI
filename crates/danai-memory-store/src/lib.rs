@@ -47,7 +47,7 @@ pub struct MemoryStoreError {
 }
 
 impl MemoryStoreError {
-    fn new(kind: MemoryStoreErrorKind, message: impl Into<String>) -> Self {
+    pub(crate) fn new(kind: MemoryStoreErrorKind, message: impl Into<String>) -> Self {
         Self {
             kind,
             message: message.into(),
