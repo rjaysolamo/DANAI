@@ -256,14 +256,14 @@ fn build_catalog(
 }
 
 fn is_documentation_path(path: &str, language: Language) -> bool {
-    language == crate::danai_repository::Language::Markdown
+    language == Language::Markdown
         || path.starts_with("docs/")
         || path.eq_ignore_ascii_case("readme")
         || path.to_ascii_lowercase().ends_with(".md")
         || path.to_ascii_lowercase().ends_with(".mdx")
 }
 
-fn language_name(language: crate::danai_repository::Language) -> &'static str {
+fn language_name(language: Language) -> &'static str {
     match language {
         Language::Rust => "rust",
         Language::TypeScript => "typescript",
