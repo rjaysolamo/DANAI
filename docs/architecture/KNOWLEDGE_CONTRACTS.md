@@ -75,3 +75,14 @@ enforces one-target-at-a-time monotonic status transitions and verifies a
 hash-chained history on reopen. It records reported outcomes only; the host must
 authenticate reporters and execute each target deletion through its owning
 storage/index/dataset adapter before reporting completion.
+
+
+## Memory deletion target adapter
+
+`MemoryStore::delete_memory_target` handles only `DerivedDataKind::MemoryRecord`.
+It requires a human actor, appends the domain deletion directive as a new
+hash-chained memory snapshot, and reports deleted only after the write succeeds.
+It is idempotent and reports not-found for an absent memory ID. Retrieval indexes,
+embeddings, caches, evaluation examples, and dataset exports require their own
+owning adapters; the progress ledger must not mark those targets complete without
+their confirmation.
