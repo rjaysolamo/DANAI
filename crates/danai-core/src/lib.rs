@@ -2,6 +2,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod knowledge;
+
 use serde::{Deserialize, Serialize};
 use std::error::Error;
 use std::fmt::{Display, Formatter};
