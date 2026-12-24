@@ -466,6 +466,7 @@ impl EngineeringMemory {
         if self.audit.len() >= MAX_MEMORY_AUDIT_EVENTS {
             return Err(MemoryError::AuditLimitReached);
         }
+        actor.validate()?;
         let previous_hash = self
             .audit
             .last()
@@ -528,10 +529,15 @@ impl EngineeringMemory {
             return Err(MemoryError::InvalidRecord);
         }
         let mut previous_hash = "0".repeat(64);
+        let mut previous_outcome = None;
+        let mut previous_timestamp = self.created_at_unix_ms;
         for (index, event) in self.audit.iter().enumerate() {
             event.actor.validate()?;
             validate_hash(&event.rationale_hash)?;
-            if event.sequence != index as u32
+            if event.occurred_at_unix_ms < previous_timestamp
+                || event.occurred_at_unix_ms > self.updated_at_unix_ms
+                || previous_outcome.is_some_and(|outcome| outcome != event.from)
+                || event.sequence != index as u32
                 || event.previous_hash != previous_hash
                 || event.event_hash
                     != audit_identity(
@@ -547,11 +553,19 @@ impl EngineeringMemory {
                 return Err(MemoryError::AuditChainInvalid);
             }
             previous_hash.clone_from(&event.event_hash);
+            previous_outcome = Some(event.to);
+            previous_timestamp = event.occurred_at_unix_ms;
+        }
+        if self.audit.last().is_some_and(|event| event.occurred_at_unix_ms != self.updated_at_unix_ms) {
+            return Err(MemoryError::AuditChainInvalid);
         }
         for feedback in &self.feedback {
             feedback.actor.validate()?;
             validate_text(&feedback.rationale, MAX_MEMORY_RATIONALE_BYTES)?;
-            if feedback.actor.kind != MemoryActorKind::Human {
+            if feedback.actor.kind != MemoryActorKind::Human
+                || feedback.occurred_at_unix_ms < self.created_at_unix_ms
+                || feedback.occurred_at_unix_ms > self.updated_at_unix_ms
+            {
                 return Err(MemoryError::HumanFeedbackRequired);
             }
         }
