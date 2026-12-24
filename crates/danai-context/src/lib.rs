@@ -593,7 +593,7 @@ mod tests {
     #[test]
     fn skips_utf8_files_with_binary_control_bytes() {
         let root = tempfile::tempdir().expect("temporary repository");
-        fs::write(root.path().join("binary.rs"), "valid text\\0binary control")
+        fs::write(root.path().join("binary.rs"), "valid text\0binary control")
             .expect("binary-like UTF-8 file");
 
         let context = build_repository_context(root.path(), ContextOptions::default())
