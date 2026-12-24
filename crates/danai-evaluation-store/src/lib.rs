@@ -1113,7 +1113,7 @@ mod tests {
         };
         assert_eq!(
             store
-                .delete_evaluation_target(&invalid_reporter, "bad\\nreporter", 300)
+                .delete_evaluation_target(&invalid_reporter, "bad\nreporter", 300)
                 .expect_err("invalid reporter")
                 .kind,
             EvaluationStoreErrorKind::InvalidRecord
