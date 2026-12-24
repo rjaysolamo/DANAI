@@ -385,6 +385,22 @@ impl Policy {
 }
 
 impl PolicySession {
+    /// Issues a provider- and source-revision-scoped external processing capability.
+    pub fn authorize_external_source_processing(
+        &self,
+        provider_id: &str,
+        source_uri: &str,
+        content_hash: &str,
+        classification: DataClassification,
+    ) -> Result<ExternalSourceAuthorization, PolicyError> {
+        self.policy.authorize_external_source_processing(
+            provider_id,
+            source_uri,
+            content_hash,
+            classification,
+        )
+    }
+
     pub fn new(policy: Policy) -> Result<Self, PolicyError> {
         if policy.max_patch_bytes == 0
             || policy.max_patch_bytes > HARD_MAX_PATCH_BYTES
