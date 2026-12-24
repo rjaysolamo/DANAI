@@ -793,7 +793,11 @@ mod tests {
     #[test]
     fn returns_only_a_policy_reviewed_patch() {
         let client = client(&patch(), FinishReason::Stop, usage(50));
-        let mut policy = PolicySession::new(Policy { allow_external_model_processing: true, ..Policy::default() }).expect("policy");
+        let mut policy = PolicySession::new(Policy {
+            allow_external_model_processing: true,
+            ..Policy::default()
+        })
+        .expect("policy");
         let plan_step = step(RiskLevel::Low);
         let proposal = propose_patch(
             &client,
@@ -815,7 +819,11 @@ mod tests {
     #[test]
     fn rejects_truncated_and_over_budget_model_responses() {
         let truncated = client(&patch(), FinishReason::Length, usage(50));
-        let mut policy = PolicySession::new(Policy { allow_external_model_processing: true, ..Policy::default() }).expect("policy");
+        let mut policy = PolicySession::new(Policy {
+            allow_external_model_processing: true,
+            ..Policy::default()
+        })
+        .expect("policy");
         assert!(matches!(
             propose_patch(
                 &truncated,
@@ -826,7 +834,11 @@ mod tests {
         ));
 
         let over_budget = client(&patch(), FinishReason::Stop, usage(129));
-        let mut policy = PolicySession::new(Policy { allow_external_model_processing: true, ..Policy::default() }).expect("policy");
+        let mut policy = PolicySession::new(Policy {
+            allow_external_model_processing: true,
+            ..Policy::default()
+        })
+        .expect("policy");
         assert!(matches!(
             propose_patch(
                 &over_budget,
@@ -879,7 +891,11 @@ mod tests {
     #[test]
     fn rejects_model_output_that_is_not_a_valid_scoped_diff() {
         let client = client("not a unified diff", FinishReason::Stop, usage(20));
-        let mut policy = PolicySession::new(Policy { allow_external_model_processing: true, ..Policy::default() }).expect("policy");
+        let mut policy = PolicySession::new(Policy {
+            allow_external_model_processing: true,
+            ..Policy::default()
+        })
+        .expect("policy");
         let error = propose_patch(
             &client,
             proposal_request(&step(RiskLevel::Low), "Add helper", "source", false),
@@ -1116,7 +1132,11 @@ mod tests {
         let audit = AuditLog::open(&path).expect("audit log");
         let client = client(&patch(), FinishReason::Stop, usage(50));
         let plan_step = step(RiskLevel::Low);
-        let mut policy = PolicySession::new(Policy { allow_external_model_processing: true, ..Policy::default() }).expect("policy");
+        let mut policy = PolicySession::new(Policy {
+            allow_external_model_processing: true,
+            ..Policy::default()
+        })
+        .expect("policy");
         let proposal = propose_patch_audited(
             &client,
             proposal_request(
@@ -1196,7 +1216,11 @@ mod tests {
     #[test]
     fn requires_approval_for_high_risk_proposals() {
         let client = client(&patch(), FinishReason::Stop, usage(50));
-        let mut policy = PolicySession::new(Policy { allow_external_model_processing: true, ..Policy::default() }).expect("policy");
+        let mut policy = PolicySession::new(Policy {
+            allow_external_model_processing: true,
+            ..Policy::default()
+        })
+        .expect("policy");
         let error = propose_patch(
             &client,
             proposal_request(
