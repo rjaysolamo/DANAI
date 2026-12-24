@@ -515,7 +515,10 @@ mod tests {
 
     #[test]
     fn deletion_status_rejects_terminal_self_transitions() {
-        for terminal in [DeletionTargetStatus::Deleted, DeletionTargetStatus::NotFound] {
+        for terminal in [
+            DeletionTargetStatus::Deleted,
+            DeletionTargetStatus::NotFound,
+        ] {
             let mut deletion = DeletionRequest::new(
                 "request-terminal",
                 "source-terminal",
