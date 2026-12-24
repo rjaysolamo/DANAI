@@ -139,7 +139,15 @@ fn is_configured_documentation_path(path: &str) -> bool {
 }
 
 fn validate_options(options: &IngestionOptions) -> Result<()> {
-    if options.repository_uri.trim().is_empty()
+    let Some((scheme, location)) = options.repository_uri.split_once("://") else {
+        bail!("repository URI must include a scheme and location");
+    };
+    if scheme.is_empty()
+        || !scheme.chars().all(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '+' | '-' | '.')
+        })
+        || location.trim().is_empty()
+        || location.chars().any(char::is_whitespace)
         || options.repository_uri.len() > MAX_REPOSITORY_URI_BYTES
         || options.repository_uri.chars().any(char::is_control)
         || options.revision.trim().is_empty()
@@ -630,6 +638,9 @@ mod tests {
         let root = tempfile::tempdir().expect("repository");
         let mut invalid = options();
         invalid.repository_uri = " ".to_owned();
+        assert!(ingest_repository(root.path(), &invalid, None).is_err());
+        invalid = options();
+        invalid.repository_uri = "owner/project".to_owned();
         assert!(ingest_repository(root.path(), &invalid, None).is_err());
         invalid = options();
         invalid.revision = "bad\nrevision".to_owned();
