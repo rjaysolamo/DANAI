@@ -537,8 +537,10 @@ mod tests {
 
     #[test]
     fn source_identity_is_stable_for_the_same_source_revision() {
-        assert_eq!(make_source("repo://owner/project/src/lib.rs", &content_hash("v1")).id,
-            make_source("repo://owner/project/src/lib.rs", &content_hash("v2")).id);
+        assert_eq!(
+            make_source("repo://owner/project/src/lib.rs", &content_hash("v1")).id,
+            make_source("repo://owner/project/src/lib.rs", &content_hash("v2")).id
+        );
         assert_ne!(
             make_source("repo://owner/project/src/lib.rs", &content_hash("v1")).id,
             make_source("repo://owner/project/src/main.rs", &content_hash("v1")).id
@@ -594,8 +596,9 @@ mod tests {
     #[test]
     fn validates_evidence_provenance_and_source_offsets() {
         let source = make_source("repo://owner/project/src/lib.rs", &content_hash("source"));
-        let evidence = chunk(&source, 0, "fn example() {}");
+        let evidence = chunk(&source, 0, "fn example() {\n    true\n}\n");
         evidence.validate().expect("valid evidence");
+        assert!(evidence.content.contains('\n'));
         assert_eq!(evidence.source_id, source.id);
         assert_eq!(evidence.path.as_deref(), Some("src/lib.rs"));
         assert_eq!(
@@ -612,6 +615,26 @@ mod tests {
                 "invalid",
             ),
             Err(KnowledgeError::InvalidOffsets)
+        );
+    }
+
+    #[test]
+    fn rejects_nul_bytes_in_evidence_content() {
+        let source = make_source("repo://owner/project/a.rs", &content_hash("source"));
+        assert_eq!(
+            EvidenceChunk::new(
+                source.id,
+                0,
+                None,
+                None,
+                None,
+                0,
+                1,
+                None,
+                None,
+                "\\0",
+            ),
+            Err(KnowledgeError::InvalidText)
         );
     }
 
