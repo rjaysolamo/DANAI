@@ -5,6 +5,7 @@
 
 #![forbid(unsafe_code)]
 
+use danai_core::privacy::DataClassification;
 use danai_planner::{PlanStep, RiskLevel, VerificationCheck};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -123,6 +124,7 @@ pub enum PolicyErrorKind {
     TrainingDataUseDenied,
     TrainingDataExportDenied,
     InvalidAuthorizationScope,
+    InvalidSourceRevision,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -174,6 +176,15 @@ pub struct ExternalModelProcessingAuthorization {
     provider_id: String,
 }
 
+/// Capability scoped to one public source revision and provider for external processing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExternalSourceAuthorization {
+    provider_id: String,
+    source_uri: String,
+    content_hash: String,
+    classification: DataClassification,
+}
+
 /// Capability scoped to one dataset for training use.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrainingDataUseAuthorization {
@@ -219,6 +230,22 @@ impl ExternalModelProcessingAuthorization {
     #[must_use]
     pub fn authorizes_provider(&self, provider_id: &str) -> bool {
         self.provider_id == provider_id
+    }
+}
+
+impl ExternalSourceAuthorization {
+    #[must_use]
+    pub fn authorizes_source(
+        &self,
+        provider_id: &str,
+        source_uri: &str,
+        content_hash: &str,
+        classification: DataClassification,
+    ) -> bool {
+        self.provider_id == provider_id
+            && self.source_uri == source_uri
+            && self.content_hash == content_hash
+            && self.classification == classification
     }
 }
 
@@ -287,6 +314,42 @@ impl Policy {
         }
         Ok(ExternalModelProcessingAuthorization {
             provider_id: provider_id.to_owned(),
+        })
+    }
+
+    /// Issues a capability for one exact public source revision and provider.
+    ///
+    /// The content hash must be the SHA-256 digest of the bytes actually read.
+    /// Non-public classifications are denied; separate provider authorization
+    /// is still required at the provider adapter boundary.
+    pub fn authorize_external_source_processing(
+        &self,
+        provider_id: &str,
+        source_uri: &str,
+        content_hash: &str,
+        classification: DataClassification,
+    ) -> Result<ExternalSourceAuthorization, PolicyError> {
+        validate_authorization_scope(provider_id)?;
+        validate_authorization_scope(source_uri)?;
+        if content_hash.len() != 64
+            || !content_hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            return Err(PolicyError::new(
+                PolicyErrorKind::InvalidSourceRevision,
+                "source revision must be a 64-character SHA-256 digest",
+            ));
+        }
+        if !self.allow_external_model_processing || classification != DataClassification::Public {
+            return Err(PolicyError::new(
+                PolicyErrorKind::ExternalProcessingDenied,
+                "source revision is not approved for external processing",
+            ));
+        }
+        Ok(ExternalSourceAuthorization {
+            provider_id: provider_id.to_owned(),
+            source_uri: source_uri.to_owned(),
+            content_hash: content_hash.to_ascii_lowercase(),
+            classification,
         })
     }
 
@@ -737,6 +800,98 @@ mod tests {
             .expect("training data export");
         assert!(export.authorizes_dataset("dataset-1"));
         assert!(!export.authorizes_dataset("dataset-2"));
+    }
+
+    #[test]
+    fn external_source_authorization_is_public_provider_and_revision_bound() {
+        let policy = Policy {
+            allow_external_model_processing: true,
+            ..Policy::default()
+        };
+        let hash = "a".repeat(64);
+        let authorization = policy
+            .authorize_external_source_processing(
+                "openai",
+                "repo://owner/project/src/lib.rs",
+                &hash,
+                DataClassification::Public,
+            )
+            .expect("public source revision is authorized");
+
+        assert!(authorization.authorizes_source(
+            "openai",
+            "repo://owner/project/src/lib.rs",
+            &hash,
+            DataClassification::Public,
+        ));
+        assert!(!authorization.authorizes_source(
+            "openai",
+            "repo://owner/project/src/lib.rs",
+            &"b".repeat(64),
+            DataClassification::Public,
+        ));
+        assert!(!authorization.authorizes_source(
+            "other-provider",
+            "repo://owner/project/src/lib.rs",
+            &hash,
+            DataClassification::Public,
+        ));
+        assert!(!authorization.authorizes_source(
+            "openai",
+            "repo://owner/project/src/other.rs",
+            &hash,
+            DataClassification::Public,
+        ));
+        assert!(!authorization.authorizes_source(
+            "openai",
+            "repo://owner/project/src/lib.rs",
+            &hash,
+            DataClassification::Private,
+        ));
+    }
+
+    #[test]
+    fn external_source_authorization_denies_unknown_and_invalid_hashes() {
+        let policy = Policy {
+            allow_external_model_processing: true,
+            ..Policy::default()
+        };
+        assert_eq!(
+            policy
+                .authorize_external_source_processing(
+                    "openai",
+                    "repo://owner/project/src/lib.rs",
+                    &"a".repeat(64),
+                    DataClassification::Unknown,
+                )
+                .expect_err("unknown classification is denied")
+                .kind,
+            PolicyErrorKind::ExternalProcessingDenied
+        );
+        assert_eq!(
+            policy
+                .authorize_external_source_processing(
+                    "openai",
+                    "repo://owner/project/src/lib.rs",
+                    "not-a-hash",
+                    DataClassification::Public,
+                )
+                .expect_err("invalid source revision")
+                .kind,
+            PolicyErrorKind::InvalidSourceRevision
+        );
+        assert_eq!(
+            Policy::default()
+                .authorize_external_source_processing(
+                    "openai",
+                    "repo://owner/project/src/lib.rs",
+                    &"a".repeat(64),
+                    DataClassification::Public,
+                )
+                .expect_err("external processing is disabled")
+                .kind,
+            PolicyErrorKind::ExternalProcessingDenied
+        );
     }
 
     #[test]
