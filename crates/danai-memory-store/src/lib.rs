@@ -624,7 +624,9 @@ fn apply_event(state: &mut LedgerState, event: MemoryLedgerEvent) -> Result<(), 
                     "memory ID was created more than once",
                 ));
             }
-            memory
+            memory.validate().map_err(map_memory_error)?;
+            state.memories.insert(memory.id.clone(), memory);
+            Ok(())
         }
         MemoryLedgerEvent::Updated(memory) => {
             let previous = state.memories.get(&memory.id).ok_or_else(|| {
@@ -639,8 +641,7 @@ fn apply_event(state: &mut LedgerState, event: MemoryLedgerEvent) -> Result<(), 
                     "memory update does not extend immutable history",
                 )
             })?;
-            memory
-        }
+            memory.validate().map_err(map_memory_error)?;
             state.memories.insert(memory.id.clone(), memory);
             Ok(())
         }
@@ -665,6 +666,12 @@ fn apply_event(state: &mut LedgerState, event: MemoryLedgerEvent) -> Result<(), 
                 MemoryStoreError::new(
                     MemoryStoreErrorKind::CorruptLedger,
                     "superseded memory does not extend its prior history",
+                )
+            })?;
+            superseded.validate().map_err(|_| {
+                MemoryStoreError::new(
+                    MemoryStoreErrorKind::CorruptLedger,
+                    "superseded memory snapshot is invalid",
                 )
             })?;
             validate_correction_pair(&superseded, &replacement, &directive).map_err(|_| {
