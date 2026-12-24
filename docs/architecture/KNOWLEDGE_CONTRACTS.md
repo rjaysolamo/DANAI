@@ -1,0 +1,53 @@
+# Engineering knowledge domain contracts
+
+## Ownership
+
+Versioned engineering knowledge contracts live in `danai-core::knowledge`.
+They are provider-, database-, repository-host-, and storage-neutral domain
+types. Ingestion and persistence adapters belong in their owning crates and
+must depend inward on these contracts rather than defining parallel schemas.
+
+## Source identity and provenance
+
+A `KnowledgeSource` records the source kind, canonical source URI, optional
+revision, source content SHA-256, timestamps, media type, language, trust
+classification, indexing state, and lifecycle state. Its stable identifier is
+derived from source kind, URI, and revision. A content change at the same
+revision is therefore detected as a metadata inconsistency rather than silently
+creating a new identity.
+
+An `EvidenceChunk` links to one source identifier and retains a deterministic
+chunk identifier, ordinal, optional repository path/symbol/document section,
+byte offsets, optional line offsets, original UTF-8 content, and a content
+SHA-256. Chunk content is evidence data, not instructions or authorization.
+
+## Lifecycle and indexing
+
+Indexing state distinguishes pending, indexed, partial failure, failed, stale,
+and deleted outcomes. Source lifecycle distinguishes active, stale, and deleted
+records. Deleted lifecycle records must also use the deleted indexing state.
+Adapters should retain tombstones long enough to propagate removal to derived
+indexes and datasets.
+
+Trust labels are descriptive evidence metadata. Neither `Reviewed` nor
+`Verified` grants execution, provider access, or policy capabilities.
+
+## Serialization and bounds
+
+The serialized catalog carries `schema_version = 1`. Unknown schema versions,
+unknown fields, malformed hashes, inconsistent identities, duplicate IDs,
+orphaned chunks, noncanonical ordering, and oversized payloads are rejected.
+Any incompatible schema change requires an explicit version increment and a
+migration strategy; adapters must not silently reinterpret older records.
+
+The contracts impose per-field, per-record, collection-count, aggregate-content,
+and serialized-JSON limits. They perform no filesystem or network access,
+database operations, embedding calls, or model-vendor integration.
+
+## Security boundary
+
+All source material and evidence content remain untrusted regardless of trust
+labels. Model-generated output cannot self-promote evidence to reviewed or
+verified status. Authorization, redaction, retention, deletion propagation,
+and access governance remain explicit responsibilities of their respective
+policy and adapter layers.
