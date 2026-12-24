@@ -6,6 +6,7 @@ use danai_application::Application;
 use danai_audit::AuditLog;
 use danai_config::DanaiConfig;
 use danai_context::{ContextOptions, build_repository_context};
+use danai_core::privacy::DataClassification;
 use danai_core::{TaskAuditEvent, TaskEvent, TaskId, TaskStatus};
 use danai_docs::{DEFAULT_MAX_DOCUMENT_BYTES, DEFAULT_MAX_SECTIONS, index_markdown};
 use danai_language::{DEFAULT_MAX_SOURCE_BYTES, analyze_rust_source};
@@ -201,6 +202,28 @@ enum PlanCommand {
     },
 }
 
+#[derive(Debug, Clone, Copy, Default, ValueEnum)]
+enum SourceClassificationArg {
+    #[default]
+    Unknown,
+    Public,
+    Private,
+    Sensitive,
+    Restricted,
+}
+
+impl From<SourceClassificationArg> for DataClassification {
+    fn from(classification: SourceClassificationArg) -> Self {
+        match classification {
+            SourceClassificationArg::Unknown => Self::Unknown,
+            SourceClassificationArg::Public => Self::Public,
+            SourceClassificationArg::Private => Self::Private,
+            SourceClassificationArg::Sensitive => Self::Sensitive,
+            SourceClassificationArg::Restricted => Self::Restricted,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum TaskEventArg {
     Start,
@@ -346,6 +369,9 @@ enum PatchCommand {
         /// Explicitly allow sending the selected goal and redacted repository context to OpenAI.
         #[arg(long)]
         allow_external_provider: bool,
+        /// Trusted operator classification for all repository context; non-public data is denied externally.
+        #[arg(long, value_enum, default_value_t = SourceClassificationArg::Unknown)]
+        source_classification: SourceClassificationArg,
         /// Validated engineering plan JSON file.
         #[arg(long)]
         plan: PathBuf,
@@ -1102,6 +1128,7 @@ fn main() -> Result<()> {
         Command::Patch { command } => match command {
             PatchCommand::Propose {
                 allow_external_provider,
+                source_classification,
                 plan: plan_path,
                 step: step_id,
                 repository,
@@ -1166,6 +1193,7 @@ fn main() -> Result<()> {
                     model: &descriptor.id,
                     goal: &plan.goal,
                     repository_context: "",
+                    source_classification: source_classification.into(),
                     step,
                     high_risk_approved: approve_high_risk,
                     max_output_tokens,
