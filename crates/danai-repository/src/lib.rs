@@ -535,7 +535,7 @@ mod tests {
     #[test]
     fn explicit_tracked_paths_include_gitignored_files() {
         let root = tempfile::tempdir().expect("temporary directory");
-        fs::write(root.path().join(".gitignore"), "ignored.rs\\n").expect("ignore rules");
+        fs::write(root.path().join(".gitignore"), "ignored.rs\n").expect("ignore rules");
         fs::write(root.path().join("ignored.rs"), "tracked but ignored").expect("tracked file");
         fs::write(root.path().join("other.rs"), "not tracked").expect("untracked file");
         let allowed = BTreeSet::from(["ignored.rs".to_owned()]);
