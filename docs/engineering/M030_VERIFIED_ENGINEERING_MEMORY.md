@@ -26,7 +26,9 @@ hash-linked audit sequence.
 - Rejected, reverted, and uncertain evidence is not returned by promoted
   memory retrieval.
 - Corrections create a new proposed record linked to the prior record rather
-  than silently rewriting historical evidence.
+  than silently rewriting historical evidence. The prior record can be marked
+  superseded, excluded from retrieval, and paired with a correction directive
+  that names derived indexes/datasets to refresh.
 
 The actor identity and actor kind are supplied by the trusted application
 boundary. This crate validates their shape and authority class; authentication
@@ -45,7 +47,9 @@ records.
 
 A human deletion request marks the memory record deleted and returns a
 `MemoryDeletionDirective` listing the exact derived index/dataset artifact IDs
-the persistence adapter must invalidate. This is an adapter contract, not a
+the persistence adapter must invalidate. Corrections use a separate
+`MemoryCorrectionDirective` to invalidate derived representations of the
+superseded record. This is an adapter contract, not a
 claim that external indexes have already been deleted. The host must execute
 and verify invalidation across every registered derived store before reporting
 deletion complete.
