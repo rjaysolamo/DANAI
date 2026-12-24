@@ -42,8 +42,8 @@ impl RepositoryInstruction {
     ) -> Result<Self, InstructionError> {
         let path = path.into();
         let content = content.into();
-        let kind = instruction_kind(&path).ok_or(InstructionError::UnsupportedPath)?;
         validate_path(&path)?;
+        let kind = instruction_kind(&path).ok_or(InstructionError::UnsupportedPath)?;
         if content.len() > MAX_REPOSITORY_INSTRUCTION_BYTES {
             return Err(InstructionError::ContentTooLarge);
         }
@@ -215,6 +215,18 @@ mod tests {
         assert_eq!(
             RepositoryInstruction::new(long_path, "untrusted"),
             Err(InstructionError::InvalidPath)
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_paths_before_instruction_classification() {
+        assert_eq!(
+            RepositoryInstruction::new("../unknown.txt", "untrusted"),
+            Err(InstructionError::InvalidPath)
+        );
+        assert_eq!(
+            RepositoryInstruction::new("scripts/install.sh", "untrusted"),
+            Err(InstructionError::UnsupportedPath)
         );
     }
 
