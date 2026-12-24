@@ -344,8 +344,7 @@ impl EvaluationStore {
                 .runs
                 .iter()
                 .filter(|(run_id, run)| {
-                    run.manifest_sha256 == manifest_sha256
-                        && !state.deleted_runs.contains(*run_id)
+                    run.manifest_sha256 == manifest_sha256 && !state.deleted_runs.contains(*run_id)
                 })
                 .map(|(_, run)| run)
                 .cloned()
@@ -1036,9 +1035,7 @@ mod tests {
         let path = temp_path("delete-run");
         let store = EvaluationStore::open(&path).expect("open");
         let manifest = manifest();
-        let manifest_digest = store
-            .register_manifest(manifest.clone())
-            .expect("register");
+        let manifest_digest = store.register_manifest(manifest.clone()).expect("register");
         let run = run(&manifest, [9_000, 8_000]);
         let run_id = store.record_run(run.clone()).expect("record");
         let target = DeletionTarget {
@@ -1059,11 +1056,17 @@ mod tests {
             DeletionTargetStatus::Deleted
         );
         assert_eq!(
-            store.get_run(&run_id).expect_err("deleted run is hidden").kind,
+            store
+                .get_run(&run_id)
+                .expect_err("deleted run is hidden")
+                .kind,
             EvaluationStoreErrorKind::NotFound
         );
         assert_eq!(
-            store.report(&run_id).expect_err("deleted report is hidden").kind,
+            store
+                .report(&run_id)
+                .expect_err("deleted report is hidden")
+                .kind,
             EvaluationStoreErrorKind::NotFound
         );
         assert!(
@@ -1078,7 +1081,10 @@ mod tests {
 
         let reopened = EvaluationStore::open_existing(&path).expect("reopen");
         assert_eq!(
-            reopened.get_run(&run_id).expect_err("tombstone replays").kind,
+            reopened
+                .get_run(&run_id)
+                .expect_err("tombstone replays")
+                .kind,
             EvaluationStoreErrorKind::NotFound
         );
         assert_eq!(
