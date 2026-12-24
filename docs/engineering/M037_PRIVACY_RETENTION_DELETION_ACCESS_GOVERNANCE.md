@@ -6,8 +6,11 @@ This change introduces provider-neutral domain contracts in `danai-core::privacy
 It does **not** yet provide a durable governance store, automatic retention worker,
 universal provider egress interceptor, deletion executor, or backup/third-party
 deletion integration. The OpenAI provider adapters now enforce a provider-scoped
-policy capability before each request, but source classification and all remaining
-lifecycle enforcement points still require integration.
+policy capability before each request. The repository-backed patch proposal path
+now requires a trusted operator classification and denies every classification
+except public before constructing an external model request. Other model request
+paths, per-source classification, revision-bound approvals, and remaining lifecycle
+enforcement points still require integration.
 
 ## Classification and access rules
 
@@ -15,7 +18,11 @@ Classifications are assigned by a trusted operator or source adapter. Unknown
 or missing classification must never be treated as public. The domain model now
 represents this state explicitly as `DataClassification::Unknown`, and
 `decide_data_access` returns `DeniedUnclassifiedData` for every operation,
-even when approval claims are set.
+even when approval claims are set. The `danai patch propose` command accepts
+`--source-classification` (default: `unknown`) as an operator assertion applying
+to the entire repository context. In this flow, only `public` is eligible for
+external processing; private data remains denied until a repository-scoped private
+authorization is bound to the outbound request.
 
 | Classification | Default behavior |
 |---|---|
@@ -43,6 +50,20 @@ constructed and check that capability again before each outbound request. The CL
 mints this capability only after the explicit `--allow-external-provider`
 consent flag is supplied. Training/export consumers and any future provider adapters
 must enforce their corresponding capabilities too.
+
+## Repository-backed model requests
+
+The patch proposal API carries a trusted caller's `DataClassification` alongside
+the repository context. It evaluates `ExternalProcess` access before constructing
+the provider-neutral model request. The CLI defaults this classification to
+`unknown`, so omitting `--source-classification public` fails closed. Private,
+sensitive, and restricted classifications are rejected in this path; the provider's
+separate `--allow-external-provider` capability is still required.
+
+This is a coarse repository-wide operator assertion, not per-file classification
+or revision-bound approval. Do not infer that a repository is public from its
+visibility or from successful secret redaction. Revision-specific provenance,
+per-source authorization, and egress audit events remain follow-up work.
 
 ## Secret handling
 
@@ -113,9 +134,10 @@ Before production use, the following remain necessary:
   operator identity and an auditable approval record; the current capability
   scopes are repository URI, provider ID, or dataset ID and do not yet bind a
   specific revision or actor.
-- Bind source classification and revision-level approval to outbound model requests,
-  and enforce the data-access decision before request construction; the current
-  provider capability proves provider opt-in but does not identify included sources.
+- Replace the coarse repository-wide patch classification assertion with trusted
+  per-source classification and revision-bound approval metadata on outbound model
+  requests; enforce it at every provider boundary. The current patch gate does not
+  identify individual included source revisions.
 - Enforce policy at every ingestion, retrieval, cache, memory, evaluation, and
   dataset export boundary, and require equivalent capabilities from future providers.
 - Persist retention schedules and deletion requests/progress, then execute them
