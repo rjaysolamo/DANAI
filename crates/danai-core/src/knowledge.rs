@@ -19,6 +19,7 @@ pub const MAX_EVIDENCE_LABEL_BYTES: usize = 512;
 pub const MAX_EVIDENCE_CONTENT_BYTES: usize = 256 * 1024;
 pub const MAX_KNOWLEDGE_SOURCES: usize = 10_000;
 pub const MAX_EVIDENCE_CHUNKS: usize = 100_000;
+pub const MAX_KNOWLEDGE_CATALOG_CONTENT_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_KNOWLEDGE_CATALOG_JSON_BYTES: usize = 16 * 1024 * 1024;
 
 /// Stable source identity category.
@@ -181,7 +182,7 @@ impl EvidenceChunk {
         validate_optional_text(path.as_deref(), MAX_EVIDENCE_PATH_BYTES)?;
         validate_optional_text(symbol.as_deref(), MAX_EVIDENCE_LABEL_BYTES)?;
         validate_optional_text(section.as_deref(), MAX_EVIDENCE_LABEL_BYTES)?;
-        validate_bounded_text(&content, MAX_EVIDENCE_CONTENT_BYTES, true)?;
+        validate_content(&content)?;
         validate_offsets(byte_start, byte_end, line_start, line_end)?;
         let content_hash = digest_hex(content.as_bytes());
         let id = chunk_identity(
@@ -213,7 +214,7 @@ impl EvidenceChunk {
         validate_optional_text(self.path.as_deref(), MAX_EVIDENCE_PATH_BYTES)?;
         validate_optional_text(self.symbol.as_deref(), MAX_EVIDENCE_LABEL_BYTES)?;
         validate_optional_text(self.section.as_deref(), MAX_EVIDENCE_LABEL_BYTES)?;
-        validate_bounded_text(&self.content, MAX_EVIDENCE_CONTENT_BYTES, true)?;
+        validate_content(&self.content)?;
         validate_offsets(
             self.byte_start,
             self.byte_end,
@@ -278,6 +279,7 @@ impl KnowledgeCatalog {
             return Err(KnowledgeError::CatalogTooLarge);
         }
 
+        let mut payload_bytes = 0usize;
         let mut previous_source: Option<&str> = None;
         for source in &self.sources {
             source.validate()?;
@@ -288,6 +290,11 @@ impl KnowledgeCatalog {
                 return Err(KnowledgeError::NonCanonicalOrder);
             }
             previous_source = Some(&source.id);
+            payload_bytes = payload_bytes
+                .checked_add(source.uri.len())
+                .and_then(|total| total.checked_add(source.revision.as_ref().map_or(0, String::len)))
+                .and_then(|total| total.checked_add(source.content_hash.len()))
+                .ok_or(KnowledgeError::CatalogTooLarge)?;
         }
 
         let mut previous_chunk: Option<(&str, u32, &str)> = None;
@@ -312,6 +319,18 @@ impl KnowledgeCatalog {
                 return Err(KnowledgeError::UnknownSource);
             }
             previous_chunk = Some(key);
+            payload_bytes = payload_bytes
+                .checked_add(chunk.content.len())
+                .and_then(|total| total.checked_add(chunk.path.as_ref().map_or(0, String::len)))
+                .and_then(|total| total.checked_add(chunk.symbol.as_ref().map_or(0, String::len)))
+                .and_then(|total| total.checked_add(chunk.section.as_ref().map_or(0, String::len)))
+                .ok_or(KnowledgeError::CatalogTooLarge)?;
+            if payload_bytes > MAX_KNOWLEDGE_CATALOG_CONTENT_BYTES {
+                return Err(KnowledgeError::CatalogTooLarge);
+            }
+        }
+        if payload_bytes > MAX_KNOWLEDGE_CATALOG_CONTENT_BYTES {
+            return Err(KnowledgeError::CatalogTooLarge);
         }
         Ok(())
     }
@@ -394,6 +413,18 @@ fn validate_optional_text(
     Ok(())
 }
 
+fn validate_content(value: &str) -> Result<(), KnowledgeError> {
+    if value.len() > MAX_EVIDENCE_CONTENT_BYTES {
+        return Err(KnowledgeError::TextTooLarge);
+    }
+    if value.chars().any(|character| character == '\\0'
+        || (character.is_control() && !matches!(character, '\\n' | '\\r' | '\\t')))
+    {
+        return Err(KnowledgeError::InvalidText);
+    }
+    Ok(())
+}
+
 fn validate_hash(value: &str) -> Result<(), KnowledgeError> {
     if value.len() != MAX_CONTENT_HASH_BYTES
         || !value
@@ -469,7 +500,7 @@ fn digest_hex(bytes: impl AsRef<[u8]>) -> String {
 mod tests {
     use super::*;
 
-    fn source(uri: &str, hash: &str) -> KnowledgeSource {
+    fn make_source(uri: &str, hash: &str) -> KnowledgeSource {
         KnowledgeSource::new(
             KnowledgeSourceKind::RepositoryFile,
             uri,
@@ -506,7 +537,7 @@ mod tests {
 
     #[test]
     fn source_identity_is_stable_for_the_same_source_revision() {
-        assert_eq!(source("repo://owner/project/src/lib.rs", &content_hash("v1")).id,
+        assert_eq!(make_source("repo://owner/project/src/lib.rs", &content_hash("v1")).id,
             source("repo://owner/project/src/lib.rs", &content_hash("v2")).id);
         assert_ne!(
             source("repo://owner/project/src/lib.rs", &content_hash("v1")).id,
@@ -586,7 +617,7 @@ mod tests {
 
     #[test]
     fn catalog_sorts_records_and_rejects_duplicate_source_ids() {
-        let first = source("repo://owner/project/a.rs", &content_hash("a"));
+        let first = make_source("repo://owner/project/a.rs", &content_hash("a"));
         let duplicate = source("repo://owner/project/a.rs", &content_hash("changed"));
         assert_eq!(
             KnowledgeCatalog::new(vec![first, duplicate], Vec::new()),
@@ -606,7 +637,7 @@ mod tests {
             Err(KnowledgeError::DuplicateChunkId)
         );
         let orphan = chunk(
-            &source("repo://owner/project/orphan.rs", &content_hash("orphan")),
+            &make_source("repo://owner/project/orphan.rs", &content_hash("orphan")),
             0,
             "orphan",
         );
@@ -648,12 +679,12 @@ mod tests {
 
     #[test]
     fn stale_and_deleted_sources_have_explicit_lifecycle_states() {
-        let mut stale = source("repo://owner/project/stale.rs", &content_hash("stale"));
+        let mut stale = make_source("repo://owner/project/stale.rs", &content_hash("stale"));
         stale.lifecycle = SourceLifecycle::Stale;
         stale.indexing_state = IndexingState::Stale;
         stale.validate().expect("stale source is valid");
 
-        let mut deleted = source("repo://owner/project/deleted.rs", &content_hash("deleted"));
+        let mut deleted = make_source("repo://owner/project/deleted.rs", &content_hash("deleted"));
         deleted.lifecycle = SourceLifecycle::Deleted;
         deleted.indexing_state = IndexingState::Deleted;
         deleted.validate().expect("deleted source is valid");
