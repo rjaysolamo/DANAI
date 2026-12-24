@@ -95,7 +95,8 @@ pub fn decide_data_access(request: DataAccessRequest) -> DataAccessDecision {
         return DataAccessDecision::DeniedExport;
     }
 
-    if request.operation == DataOperation::ExternalProcess && !request.external_processing_approved {
+    if request.operation == DataOperation::ExternalProcess && !request.external_processing_approved
+    {
         return DataAccessDecision::DeniedExternalProcessing;
     }
 
