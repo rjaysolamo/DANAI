@@ -6,7 +6,6 @@ use danai_audit::{AuditEvent, AuditEventKind, AuditLog, AuditOutcome};
 use danai_context::{
     ContextOptions, RepositoryContext, build_repository_context, redact_sensitive_content,
 };
-use sha2::{Digest, Sha256};
 use danai_core::privacy::{
     DataAccessDecision, DataAccessRequest, DataClassification, DataOperation, decide_data_access,
 };
@@ -16,6 +15,7 @@ use danai_model::{
 };
 use danai_planner::PlanStep;
 use danai_policy::PolicySession;
+use sha2::{Digest, Sha256};
 use std::error::Error;
 use std::fmt::{Display, Formatter};
 use std::path::Path;
@@ -784,8 +784,7 @@ mod tests {
 
         let root = std::env::temp_dir().join(format!("danai-source-auth-{}", Uuid::new_v4()));
         fs::create_dir_all(root.join("src")).expect("create source directory");
-        fs::write(root.join("src/lib.rs"), "pub fn source() {}\n")
-            .expect("write source");
+        fs::write(root.join("src/lib.rs"), "pub fn source() {}\n").expect("write source");
 
         let client = client(&patch(), FinishReason::Stop, usage(50));
         let plan_step = step(RiskLevel::Low);
@@ -800,7 +799,11 @@ mod tests {
         .expect_err("source capability must be denied by default");
 
         assert!(matches!(error, PatchProposalError::InvalidInput(_)));
-        assert!(error.to_string().contains("external model processing authorization denied"));
+        assert!(
+            error
+                .to_string()
+                .contains("external model processing authorization denied")
+        );
         fs::remove_dir_all(root).expect("remove temporary repository");
     }
 
