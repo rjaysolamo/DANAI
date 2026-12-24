@@ -534,6 +534,7 @@ mod tests {
                 max_file_bytes: 10,
                 max_total_bytes: 10,
                 max_depth: 8,
+                max_elapsed_ms: 10_000,
             },
         )
         .expect("bounded context");
@@ -557,6 +558,7 @@ mod tests {
                 max_file_bytes: 16,
                 max_total_bytes: 64,
                 max_depth: 8,
+                max_elapsed_ms: 10_000,
             },
         )
         .expect("bounded context");
