@@ -11,7 +11,7 @@ DANAI is an early-stage engineering agent foundation. The current Rust workspace
 - Read-only repository inventory, Rust source analysis, Markdown indexing, and bounded redacted repository context.
 - Provider-neutral model contracts, deterministic local stub provider, and OpenAI Chat Completions / Responses adapters with a bounded blocking HTTPS transport.
 - Bounded engineering-plan validation and a single-call plan-proposal runtime.
-- Task lifecycle and audit contracts, explicit policy authorization, and typed verification checks.
+- Task lifecycle and audit contracts, explicit policy authorization, privacy governance contracts, and typed verification checks.
 - A Linux bubblewrap worker for approved Cargo verification only; no arbitrary shell execution.
 - Bounded unified-diff review and model-assisted patch proposals; proposals are not applied automatically.
 - Tamper-evident audit logging, locked dependency verification, and a RustSec advisory gate.
@@ -28,7 +28,7 @@ The `danai-repository::skill` module validates a pinned source revision and comp
 
 See [M047 skill manifest verification](docs/engineering/M047_SKILL_MANIFEST_VERIFICATION.md) and [issue #103](https://github.com/rjaysolamo/DANAI/issues/103).
 
-## Design principles
+### Privacy governance (M037)\n\nThe `danai-core::privacy` module defines data classification, explicit training/export/external-processing gates, finite retention rules, and deletion progress contracts. These are domain contracts only; durable enforcement across storage, provider, cache, backup, and export adapters is not yet implemented. See [M037 privacy governance](docs/engineering/M037_PRIVACY_RETENTION_DELETION_ACCESS_GOVERNANCE.md) and [issue #50](https://github.com/rjaysolamo/DANAI/issues/50).\n\n## Design principles
 
 - Safety before autonomy: every action has an explicit permission boundary.
 - Evidence over assumptions: recommendations and changes are traceable to source material and verification.
