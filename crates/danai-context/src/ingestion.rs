@@ -447,7 +447,7 @@ mod tests {
         fs::write(&source_path, "fn main() {}").expect("source");
 
         let first = ingest_repository(root.path(), &options(), None).expect("first ingestion");
-        fs::write(root.path().join(".gitignore"), "src.rs\\n").expect("ignore rule");
+        fs::write(root.path().join(".gitignore"), "src.rs\n").expect("ignore rule");
         let second = ingest_repository(root.path(), &options(), Some(&first.catalog))
             .expect("refresh");
 
