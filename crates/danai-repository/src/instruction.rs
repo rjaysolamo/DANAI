@@ -99,6 +99,8 @@ pub enum InstructionError {
     InvalidPath,
     ContentTooLarge,
     DigestMismatch,
+    DuplicatePath,
+    InstructionSetTooLarge,
 }
 
 impl Display for InstructionError {
@@ -197,5 +199,63 @@ mod tests {
         let mut record = RepositoryInstruction::new("README.md", "documentation").expect("record");
         record.content.push_str(" changed");
         assert_eq!(record.validate(), Err(InstructionError::DigestMismatch));
+    }
+}
+
+
+/// Maximum combined UTF-8 content retained in one instruction collection.
+pub const MAX_REPOSITORY_INSTRUCTION_SET_BYTES: usize = 4 * 1024 * 1024;
+
+/// A deterministic, bounded collection of repository instruction records.
+///
+/// Records remain opaque data. Collection does not grant permission to execute
+/// instructions or invoke tools.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RepositoryInstructionSet {
+    records: Vec<RepositoryInstruction>,
+}
+
+impl RepositoryInstructionSet {
+    /// Validates and sorts records by path before retaining them.
+    pub fn new(mut records: Vec<RepositoryInstruction>) -> Result<Self, InstructionError> {
+        for record in &records {
+            record.validate()?;
+        }
+        records.sort_by(|left, right| left.path.cmp(&right.path));
+        let set = Self { records };
+        set.validate()?;
+        Ok(set)
+    }
+
+    /// Revalidates persisted records, ordering, uniqueness, and aggregate size.
+    pub fn validate(&self) -> Result<(), InstructionError> {
+        let mut total_bytes = 0usize;
+        let mut previous_path: Option<&str> = None;
+
+        for record in &self.records {
+            record.validate()?;
+            if previous_path.is_some_and(|path| path >= record.path()) {
+                return Err(InstructionError::DuplicatePath);
+            }
+            previous_path = Some(record.path());
+            total_bytes = total_bytes
+                .checked_add(record.content.len())
+                .ok_or(InstructionError::InstructionSetTooLarge)?;
+            if total_bytes > MAX_REPOSITORY_INSTRUCTION_SET_BYTES {
+                return Err(InstructionError::InstructionSetTooLarge);
+            }
+        }
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn records(&self) -> &[RepositoryInstruction] {
+        &self.records
+    }
+
+    #[must_use]
+    pub fn total_bytes(&self) -> usize {
+        self.records.iter().map(|record| record.content.len()).sum()
     }
 }
