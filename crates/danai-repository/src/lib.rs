@@ -569,15 +569,17 @@ mod tests {
     #[test]
     fn rejects_zero_traversal_time_budget() {
         let root = tempfile::tempdir().expect("temporary directory");
-        assert!(RepositoryScanner::scan(
-            root.path(),
-            ScanOptions {
-                max_files: 10,
-                max_depth: 8,
-                max_elapsed_ms: 0,
-            },
-        )
-        .is_err());
+        assert!(
+            RepositoryScanner::scan(
+                root.path(),
+                ScanOptions {
+                    max_files: 10,
+                    max_depth: 8,
+                    max_elapsed_ms: 0,
+                },
+            )
+            .is_err()
+        );
     }
 
     #[test]
