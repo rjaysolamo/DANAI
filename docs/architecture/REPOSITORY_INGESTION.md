@@ -20,9 +20,10 @@ integration are intentionally separate future adapters.
   build command, or binary is executed.
 - The existing scanner honors Git ignore/exclude rules, excludes sensitive
   paths and generated directories, and does not follow symbolic links.
-- The existing context reader enforces file-count, per-file, aggregate-byte,
-  and directory-depth limits, rejects binary content, and applies credential
+- The existing context reader enforces file-count, per-file, and
+  aggregate-byte limits, rejects non-UTF-8 content, and applies credential
   redaction before evidence chunks are constructed.
+- The repository scanner enforces directory-depth and traversal-time limits.
 - Evidence trust is always `untrusted`; a scan or successful ingestion does
   not authorize execution or promote evidence to trusted status.
 - Private repositories are rejected unless the caller explicitly marks the
