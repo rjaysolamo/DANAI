@@ -337,7 +337,11 @@ impl KnowledgeCatalog {
         source_id: &str,
         occurred_at_unix_ms: u64,
     ) -> Result<bool, KnowledgeError> {
-        let Some(source) = self.sources.iter_mut().find(|source| source.id == source_id) else {
+        let Some(source) = self
+            .sources
+            .iter_mut()
+            .find(|source| source.id == source_id)
+        else {
             return Ok(false);
         };
         if source.lifecycle == SourceLifecycle::Deleted {
@@ -731,28 +735,46 @@ mod tests {
     fn deleting_source_removes_chunks_and_marks_source_deleted_idempotently() {
         let source = make_source("repo://owner/project/delete.rs", &content_hash("source"));
         let evidence = chunk(&source, 0, "fn secret() {}");
-        let mut catalog = KnowledgeCatalog::new(vec![source.clone()], vec![evidence])
-            .expect("catalog");
+        let mut catalog =
+            KnowledgeCatalog::new(vec![source.clone()], vec![evidence]).expect("catalog");
 
-        assert!(catalog.delete_source(&source.id, 300).expect("delete source"));
+        assert!(
+            catalog
+                .delete_source(&source.id, 300)
+                .expect("delete source")
+        );
         assert_eq!(catalog.chunks.len(), 0);
-        let deleted = catalog.sources.first().expect("source retained as tombstone");
+        let deleted = catalog
+            .sources
+            .first()
+            .expect("source retained as tombstone");
         assert_eq!(deleted.lifecycle, SourceLifecycle::Deleted);
         assert_eq!(deleted.indexing_state, IndexingState::Deleted);
         assert_eq!(deleted.updated_at_unix_ms, 300);
         catalog.validate().expect("valid deleted catalog");
 
-        assert!(!catalog.delete_source(&source.id, 400).expect("idempotent delete"));
+        assert!(
+            !catalog
+                .delete_source(&source.id, 400)
+                .expect("idempotent delete")
+        );
         assert_eq!(catalog.sources[0].updated_at_unix_ms, 300);
-        assert!(!catalog.delete_source("missing-source", 400).expect("missing source"));
+        assert!(
+            !catalog
+                .delete_source("missing-source", 400)
+                .expect("missing source")
+        );
     }
 
     #[test]
     fn source_deletion_rejects_stale_timestamp_without_mutation() {
-        let source = make_source("repo://owner/project/stale-delete.rs", &content_hash("source"));
+        let source = make_source(
+            "repo://owner/project/stale-delete.rs",
+            &content_hash("source"),
+        );
         let evidence = chunk(&source, 0, "fn retained() {}");
-        let mut catalog = KnowledgeCatalog::new(vec![source.clone()], vec![evidence])
-            .expect("catalog");
+        let mut catalog =
+            KnowledgeCatalog::new(vec![source.clone()], vec![evidence]).expect("catalog");
 
         assert_eq!(
             catalog.delete_source(&source.id, 199),
@@ -767,11 +789,8 @@ mod tests {
         let source = make_source("repo://owner/project/chunks.rs", &content_hash("source"));
         let first = chunk(&source, 0, "fn first() {}");
         let second = chunk(&source, 1, "fn second() {}");
-        let mut catalog = KnowledgeCatalog::new(
-            vec![source],
-            vec![first.clone(), second.clone()],
-        )
-        .expect("catalog");
+        let mut catalog = KnowledgeCatalog::new(vec![source], vec![first.clone(), second.clone()])
+            .expect("catalog");
 
         assert!(catalog.delete_chunk(&first.id));
         assert_eq!(catalog.chunks, vec![second]);
