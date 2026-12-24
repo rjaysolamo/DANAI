@@ -789,6 +789,7 @@ mod tests {
                 .len(),
             1
         );
+        drop(store);
         let _ = fs::remove_file(path);
     }
 
@@ -805,6 +806,7 @@ mod tests {
             EvaluationStoreErrorKind::NotFound
         );
         assert_eq!(store.verify().expect("verify").record_count, 0);
+        drop(store);
         let _ = fs::remove_file(path);
     }
 
@@ -813,10 +815,10 @@ mod tests {
         let path = temp_path("manifest-conflict");
         let store = EvaluationStore::open(&path).expect("open");
         let manifest = manifest();
-        let digest = store.register_manifest(manifest.clone()).expect("register");
+        let manifest_digest = store.register_manifest(manifest.clone()).expect("register");
         assert_eq!(
             store.register_manifest(manifest.clone()).expect("idempotent"),
-            digest
+            manifest_digest
         );
         let conflicting = BenchmarkManifest::new(
             "danai-baseline",
@@ -835,6 +837,7 @@ mod tests {
             EvaluationStoreErrorKind::ConflictingManifest
         );
         assert_eq!(store.verify().expect("verify").record_count, 1);
+        drop(store);
         let _ = fs::remove_file(path);
     }
 
@@ -848,6 +851,7 @@ mod tests {
         let run_id = store.record_run(run.clone()).expect("record");
         assert_eq!(store.record_run(run).expect("repeat"), run_id);
         assert_eq!(store.verify().expect("verify").record_count, 2);
+        drop(store);
         let _ = fs::remove_file(path);
     }
 
@@ -898,6 +902,7 @@ mod tests {
                 .len(),
             1
         );
+        drop(store);
         let _ = fs::remove_file(path);
     }
 
