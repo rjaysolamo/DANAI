@@ -195,9 +195,9 @@ mod tests {
             "nested//AGENTS.md",
             "nested/./AGENTS.md",
             "nested/../AGENTS.md",
-            "nested\\\\rules/AGENTS.md",
+            "nested\\rules/AGENTS.md",
             "C:/repo/AGENTS.md",
-            "nested/\\u{0000}/AGENTS.md",
+            "nested/\u{0000}/AGENTS.md",
         ];
 
         for path in invalid_paths {
