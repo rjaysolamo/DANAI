@@ -106,8 +106,13 @@ do not claim irreversible deletion where it cannot be verified.
 Audit records should contain actor and operation identifiers, classification,
 policy decision, source/artifact identifiers or hashes, timestamp, and outcome.
 Do not store source text, prompts, secret values, or unnecessary personal data in
-audit records. The existing `danai-audit` log is hash-chained and metadata-only;
-the privacy contracts do not yet wire governance decisions into that log.
+audit records. The hash-chained `danai-audit` log now records repository-backed
+patch proposal egress decisions: public-context authorization and denials by
+unknown, public, private, sensitive, or restricted classification. These records
+contain only the event kind, outcome, plan step, and byte counts. They do not yet
+identify the actor, provider, or source revision, and an authorization event does
+not prove that a provider received or processed the request. Other access, export,
+and deletion decisions are not yet wired into the audit log.
 
 DANAI's current local repository ingestion does not fetch remote sources. The OpenAI
 provider adapters reject requests without a provider-scoped policy capability. The
@@ -142,7 +147,9 @@ Before production use, the following remain necessary:
   dataset export boundary, and require equivalent capabilities from future providers.
 - Persist retention schedules and deletion requests/progress, then execute them
   idempotently across every registered storage adapter.
-- Audit access, denied access, external transmission, export, and deletion outcomes.
+- Extend audit integration to access, denied reads, training/export, retention,
+  deletion outcomes, and provider transmission completion; bind events to
+  authenticated actor and source revision metadata.
 - Add provider-specific retention/residency configuration and backup lifecycle
   procedures.
 - Add integration tests proving deletion propagation and preventing deleted sources
