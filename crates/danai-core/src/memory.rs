@@ -174,6 +174,7 @@ pub struct EngineeringMemory {
     pub feedback: Vec<HumanFeedback>,
     pub audit: Vec<MemoryAuditEvent>,
     pub supersedes: Option<String>,
+    pub deletion_targets: Vec<String>,
     pub deleted: bool,
     pub created_at_unix_ms: u64,
     pub updated_at_unix_ms: u64,
@@ -202,6 +203,7 @@ impl EngineeringMemory {
             feedback: Vec::new(),
             audit: Vec::new(),
             supersedes: None,
+            deletion_targets: Vec::new(),
             deleted: false,
             created_at_unix_ms,
             updated_at_unix_ms: created_at_unix_ms,
@@ -367,14 +369,16 @@ impl EngineeringMemory {
             }
         }
         let previous = self.outcome;
+        let deletion_rationale = format!("memory deletion requested:{}", derived_artifact_ids.join(","));
         self.deleted = true;
+        self.deletion_targets = derived_artifact_ids.clone();
         self.updated_at_unix_ms = occurred_at_unix_ms;
         self.append_audit(
             previous,
             previous,
             actor,
             occurred_at_unix_ms,
-            "memory deletion requested",
+            &deletion_rationale,
         )?;
         Ok(MemoryDeletionDirective {
             memory_id: self.id.clone(),
@@ -394,6 +398,11 @@ impl EngineeringMemory {
             && self.feedback.iter().any(|feedback| {
                 feedback.decision == FeedbackDecision::Approve
                     && feedback.actor.kind == MemoryActorKind::Human
+                    && self.audit.iter().any(|event| {
+                        event.to == MemoryOutcome::ReviewApproved
+                            && event.actor == feedback.actor
+                            && event.occurred_at_unix_ms == feedback.occurred_at_unix_ms
+                    })
             })
             && self.require_promotion_evidence().is_ok()
     }
@@ -485,6 +494,25 @@ impl EngineeringMemory {
             || self.feedback.len() > MAX_MEMORY_AUDIT_EVENTS
         {
             return Err(MemoryError::InvalidRecord);
+        }
+        if let Some(supersedes) = self.supersedes.as_deref() {
+            validate_hash(supersedes)?;
+        }
+        if self.deletion_targets.len() > MAX_MEMORY_ARTIFACTS {
+            return Err(MemoryError::TooManyArtifacts);
+        }
+        let mut deletion_targets = BTreeSet::new();
+        for target in &self.deletion_targets {
+            validate_text(target, 256)?;
+            if !deletion_targets.insert(target.as_str()) {
+                return Err(MemoryError::DuplicateDerivedArtifact);
+            }
+        }
+        if self.deleted != !self.deletion_targets.is_empty() && self.deleted {
+            // An empty target list is valid when no derived indexes exist.
+            if !self.deletion_targets.is_empty() {
+                return Err(MemoryError::InvalidRecord);
+            }
         }
         let mut previous_hash = "0".repeat(64);
         for (index, event) in self.audit.iter().enumerate() {
