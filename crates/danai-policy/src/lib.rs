@@ -339,7 +339,9 @@ impl Policy {
                 "source revision must be a 64-character SHA-256 digest",
             ));
         }
-        if !self.allow_external_model_processing || classification != DataClassification::Public {
+        if !self.allow_external_model_processing
+            || classification != DataClassification::Public
+        {
             return Err(PolicyError::new(
                 PolicyErrorKind::ExternalProcessingDenied,
                 "source revision is not approved for external processing",
