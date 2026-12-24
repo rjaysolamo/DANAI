@@ -49,11 +49,13 @@ stale rather than silently treated as current.
 
 The default context budget is 64 files, 16 KiB per file, and 128 KiB total.
 Hard limits are 128 files, 64 KiB per file, and 512 KiB total, with a maximum
-directory depth of 128. The repository scanner also applies its own file and
-depth bounds. A truncated inventory is surfaced in the ingestion report.
+directory depth of 128. The repository scanner also applies its own file,
+depth, and elapsed-time bounds. Traversal checks the time budget between
+walker entries and surfaces a truncated inventory in the ingestion report; it
+cannot preempt an individual operating-system filesystem call.
 
 The current adapter is local-filesystem only. The caller supplies revision and
 timestamp metadata; this module does not invoke Git, fetch remote repositories,
-or infer private/public visibility. Time-budget enforcement for long-running
-filesystem traversal and discovery of newly ignored paths not present in a
-previous catalog remain limitations to address before broader production use.
+or infer private/public visibility. Discovery of newly ignored paths that were
+never present in a previous catalog remains a limitation before broader
+production use.
