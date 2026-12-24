@@ -417,12 +417,15 @@ mod tests {
         let first = ingest_repository(root.path(), &options(), None).expect("first ingestion");
         let mut previous = first.catalog;
         previous.sources[0].indexing_state = IndexingState::Failed;
-        let second = ingest_repository(root.path(), &options(), Some(&previous))
-            .expect("retry ingestion");
+        let second =
+            ingest_repository(root.path(), &options(), Some(&previous)).expect("retry ingestion");
 
         assert_eq!(second.outcomes[0].kind, IngestionOutcomeKind::Changed);
         assert_eq!(second.catalog.sources.len(), 1);
-        assert_eq!(second.catalog.sources[0].indexing_state, IndexingState::Indexed);
+        assert_eq!(
+            second.catalog.sources[0].indexing_state,
+            IndexingState::Indexed
+        );
     }
 
     #[test]
@@ -457,8 +460,8 @@ mod tests {
 
         let first = ingest_repository(root.path(), &options(), None).expect("first ingestion");
         fs::remove_file(source_path).expect("remove source");
-        let second = ingest_repository(root.path(), &options(), Some(&first.catalog))
-            .expect("refresh");
+        let second =
+            ingest_repository(root.path(), &options(), Some(&first.catalog)).expect("refresh");
 
         assert_eq!(second.catalog.sources.len(), 1);
         assert_eq!(
