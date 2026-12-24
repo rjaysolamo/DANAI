@@ -14,7 +14,9 @@ use danai_patch::{
     PatchProposalRequest, proposal::MAX_PATCH_OUTPUT_TOKENS, propose_patch_from_repository_audited,
 };
 use danai_planner::{EngineeringPlan, RiskLevel};
-use danai_policy::{ActionKind, AuthorizationRequest, Policy, PolicySession};
+use danai_policy::{
+    ActionKind, AuthorizationRequest, ExternalModelProcessingAuthorization, Policy, PolicySession,
+};
 use danai_provider_openai::{http::OpenAiHttpTransport, responses::OpenAiResponsesProvider};
 use danai_repository::{RepositoryScanner, ScanOptions};
 use danai_runtime::{AgentRuntime, DEFAULT_MAX_OUTPUT_TOKENS, RuntimeLimits};
@@ -26,6 +28,15 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
+
+fn authorize_openai_external_processing() -> Result<ExternalModelProcessingAuthorization> {
+    Policy {
+        allow_external_model_processing: true,
+        ..Policy::default()
+    }
+    .authorize_external_model_processing("openai")
+    .map_err(Into::into)
+}
 
 #[derive(Debug, Parser)]
 #[command(name = "danai", version, about = "Autonomous AI engineering agent")]
@@ -968,7 +979,12 @@ fn main() -> Result<()> {
                     },
                 };
                 let transport = Arc::new(OpenAiHttpTransport::new()?);
-                let provider = OpenAiResponsesProvider::from_env(descriptor.clone(), transport)?;
+                let authorization = authorize_openai_external_processing()?;
+                let provider = OpenAiResponsesProvider::from_env(
+                    descriptor.clone(),
+                    transport,
+                    authorization,
+                )?;
                 let client = ModelClient::new(Arc::new(provider));
                 let runtime = AgentRuntime::new(
                     client,
@@ -1135,7 +1151,12 @@ fn main() -> Result<()> {
                     },
                 };
                 let transport = Arc::new(OpenAiHttpTransport::new()?);
-                let provider = OpenAiResponsesProvider::from_env(descriptor.clone(), transport)?;
+                let authorization = authorize_openai_external_processing()?;
+                let provider = OpenAiResponsesProvider::from_env(
+                    descriptor.clone(),
+                    transport,
+                    authorization,
+                )?;
                 let client = ModelClient::new(Arc::new(provider));
                 let mut policy = PolicySession::new(Policy::default())?;
                 let audit = AuditLog::open(&audit_log)?;
