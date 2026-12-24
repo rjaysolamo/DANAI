@@ -665,6 +665,23 @@ mod tests {
     }
 
     #[test]
+    fn private_repository_authorization_must_match_repository_uri() {
+        let root = tempfile::tempdir().expect("repository");
+        let mut private_options = options();
+        private_options.visibility = SourceVisibility::Private;
+        private_options.private_authorization = Some(
+            Policy {
+                allow_private_repository_reads: true,
+                ..Policy::default()
+            }
+            .authorize_private_repository_read("repo://another/project")
+            .expect("authorization for another repository"),
+        );
+
+        assert!(ingest_repository(root.path(), &private_options, None).is_err());
+    }
+
+    #[test]
     fn rejects_invalid_repository_identity_and_revision() {
         let root = tempfile::tempdir().expect("repository");
         let mut invalid = options();
