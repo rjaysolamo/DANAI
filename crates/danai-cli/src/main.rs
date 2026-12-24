@@ -202,9 +202,8 @@ enum PlanCommand {
     },
 }
 
-#[derive(Debug, Clone, Copy, Default, ValueEnum)]
+#[derive(Debug, Clone, Copy, ValueEnum)]
 enum SourceClassificationArg {
-    #[default]
     Unknown,
     Public,
     Private,
@@ -370,7 +369,7 @@ enum PatchCommand {
         #[arg(long)]
         allow_external_provider: bool,
         /// Trusted operator classification for all repository context; non-public data is denied externally.
-        #[arg(long, value_enum, default_value_t = SourceClassificationArg::Unknown)]
+        #[arg(long, value_enum, default_value = "unknown")]
         source_classification: SourceClassificationArg,
         /// Validated engineering plan JSON file.
         #[arg(long)]
