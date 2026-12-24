@@ -380,6 +380,7 @@ impl EngineeringMemory {
             occurred_at_unix_ms,
             &deletion_rationale,
         )?;
+        self.validate()?;
         Ok(MemoryDeletionDirective {
             memory_id: self.id.clone(),
             repository_uri: self.scope.repository_uri.clone(),
@@ -388,6 +389,21 @@ impl EngineeringMemory {
             derived_artifact_ids,
             requested_at_unix_ms: occurred_at_unix_ms,
         })
+    }
+
+    /// Returns a qualitative confidence label derived from status and provenance.
+    #[must_use]
+    pub fn confidence(&self) -> MemoryConfidence {
+        match self.outcome {
+            MemoryOutcome::Proposed => MemoryConfidence::Unverified,
+            MemoryOutcome::Applied => MemoryConfidence::Applied,
+            MemoryOutcome::TestPassed => MemoryConfidence::Tested,
+            MemoryOutcome::ReviewApproved if self.is_promoted() => MemoryConfidence::HumanVerified,
+            MemoryOutcome::ReviewApproved
+            | MemoryOutcome::Rejected
+            | MemoryOutcome::Reverted
+            | MemoryOutcome::Uncertain => MemoryConfidence::Diagnostic,
+        }
     }
 
     /// Promotion is a queryable fact, not a side effect or training operation.
@@ -508,11 +524,8 @@ impl EngineeringMemory {
                 return Err(MemoryError::DuplicateDerivedArtifact);
             }
         }
-        if self.deleted != !self.deletion_targets.is_empty() && self.deleted {
-            // An empty target list is valid when no derived indexes exist.
-            if !self.deletion_targets.is_empty() {
-                return Err(MemoryError::InvalidRecord);
-            }
+        if !self.deleted && !self.deletion_targets.is_empty() {
+            return Err(MemoryError::InvalidRecord);
         }
         let mut previous_hash = "0".repeat(64);
         for (index, event) in self.audit.iter().enumerate() {
@@ -564,7 +577,36 @@ pub struct MemoryDeletionDirective {
     pub requested_at_unix_ms: u64,
 }
 
+/// Qualitative confidence derived from the verified outcome state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryConfidence {
+    Unverified,
+    Applied,
+    Tested,
+    HumanVerified,
+    Diagnostic,
+}
+
 /// Only records from the exact repository snapshot and task are returned.
+/// Returns non-deleted records from one exact repository snapshot and task.
+/// Each returned record exposes its outcome, confidence, and artifact provenance.
+pub fn retrieve_scoped<'a>(
+    records: &'a [EngineeringMemory],
+    scope: &MemoryScope,
+    task_id: TaskId,
+) -> Result<Vec<&'a EngineeringMemory>, MemoryError> {
+    scope.validate()?;
+    let mut matches = Vec::new();
+    for record in records {
+        record.validate()?;
+        if record.scope == *scope && record.task_id == task_id && !record.deleted {
+            matches.push(record);
+        }
+    }
+    Ok(matches)
+}
+
 pub fn retrieve_promoted<'a>(
     records: &'a [EngineeringMemory],
     scope: &MemoryScope,
