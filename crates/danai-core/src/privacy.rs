@@ -241,7 +241,11 @@ impl DeletionRequest {
         Ok(())
     }
 
-    /// Updates one target result. A blocked target keeps the request incomplete.
+    /// Updates one target result using the monotonic deletion state machine.
+    ///
+    /// Pending may become deleted, not-found, or blocked. Blocked may be
+    /// resolved to deleted or not-found after a retry. Confirmed terminal
+    /// results cannot be overwritten.
     pub fn record_status(
         &mut self,
         target_index: usize,
@@ -251,6 +255,21 @@ impl DeletionRequest {
         let Some(current) = self.statuses.get_mut(target_index) else {
             return Err(PrivacyError::InvalidDeletionTarget);
         };
+        let allowed = matches!(
+            (*current, status),
+            (
+                DeletionTargetStatus::Pending,
+                DeletionTargetStatus::Deleted
+                    | DeletionTargetStatus::NotFound
+                    | DeletionTargetStatus::Blocked
+            ) | (
+                DeletionTargetStatus::Blocked,
+                DeletionTargetStatus::Deleted | DeletionTargetStatus::NotFound
+            )
+        );
+        if !allowed {
+            return Err(PrivacyError::InvalidDeletionTransition);
+        }
         *current = status;
         Ok(())
     }
@@ -274,6 +293,7 @@ pub enum PrivacyError {
     InvalidTimestamp,
     InvalidDeletionRequest,
     InvalidDeletionTarget,
+    InvalidDeletionTransition,
     DuplicateDeletionTarget,
     UnsupportedSchemaVersion,
 }
@@ -443,6 +463,65 @@ mod tests {
             policy.is_expired(1_000, 999),
             Err(PrivacyError::InvalidTimestamp)
         );
+    }
+
+    #[test]
+    fn deletion_status_transitions_are_monotonic() {
+        let mut deletion = DeletionRequest::new(
+            "request-transitions",
+            "source-transitions",
+            "operator",
+            1_000,
+            vec![DeletionTarget {
+                kind: DerivedDataKind::RetrievalIndex,
+                id: "index-entry".to_owned(),
+            }],
+        )
+        .expect("valid request");
+
+        assert_eq!(
+            deletion.record_status(0, DeletionTargetStatus::Blocked),
+            Ok(())
+        );
+        assert_eq!(
+            deletion.record_status(0, DeletionTargetStatus::Deleted),
+            Ok(())
+        );
+        assert_eq!(
+            deletion.record_status(0, DeletionTargetStatus::Blocked),
+            Err(PrivacyError::InvalidDeletionTransition)
+        );
+        assert_eq!(
+            deletion.record_status(0, DeletionTargetStatus::Pending),
+            Err(PrivacyError::InvalidDeletionTransition)
+        );
+        assert_eq!(
+            deletion.record_status(0, DeletionTargetStatus::NotFound),
+            Err(PrivacyError::InvalidDeletionTransition)
+        );
+        assert!(deletion.is_complete());
+    }
+
+    #[test]
+    fn deletion_status_rejects_terminal_self_transitions() {
+        for terminal in [DeletionTargetStatus::Deleted, DeletionTargetStatus::NotFound] {
+            let mut deletion = DeletionRequest::new(
+                "request-terminal",
+                "source-terminal",
+                "operator",
+                1_000,
+                vec![DeletionTarget {
+                    kind: DerivedDataKind::MemoryRecord,
+                    id: "memory-entry".to_owned(),
+                }],
+            )
+            .expect("valid request");
+            assert_eq!(deletion.record_status(0, terminal), Ok(()));
+            assert_eq!(
+                deletion.record_status(0, terminal),
+                Err(PrivacyError::InvalidDeletionTransition)
+            );
+        }
     }
 
     #[test]
