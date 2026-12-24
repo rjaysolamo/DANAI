@@ -189,6 +189,36 @@ mod tests {
     }
 
     #[test]
+    fn rejects_non_canonical_instruction_paths() {
+        let invalid_paths = [
+            "/AGENTS.md",
+            "nested//AGENTS.md",
+            "nested/./AGENTS.md",
+            "nested/../AGENTS.md",
+            "nested\\\\rules/AGENTS.md",
+            "C:/repo/AGENTS.md",
+            "nested/\\u{0000}/AGENTS.md",
+        ];
+
+        for path in invalid_paths {
+            assert_eq!(
+                RepositoryInstruction::new(path, "untrusted"),
+                Err(InstructionError::InvalidPath),
+                "accepted invalid path: {path:?}"
+            );
+        }
+
+        let long_path = format!(
+            "{}/AGENTS.md",
+            "a".repeat(MAX_REPOSITORY_INSTRUCTION_PATH_BYTES)
+        );
+        assert_eq!(
+            RepositoryInstruction::new(long_path, "untrusted"),
+            Err(InstructionError::InvalidPath)
+        );
+    }
+
+    #[test]
     fn rejects_content_over_limit() {
         let content = "x".repeat(MAX_REPOSITORY_INSTRUCTION_BYTES + 1);
         assert_eq!(
