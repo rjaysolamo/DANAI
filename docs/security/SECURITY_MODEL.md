@@ -81,7 +81,9 @@ The model, skill, repository, and tool output cannot approve their own actions, 
 The local `danai-memory-store::DeletionStore` ledger durably records deletion
 requests and per-target status history. It is not an authorization system or
 deletion worker. Only trusted, authenticated adapters should call the status
-update API, and only after confirming the relevant storage operation. A pending
+update API, and only after confirming the relevant storage operation. Each
+status event stores a reporter ID claim and timestamp; the store does not
+authenticate that identity. A pending
 or blocked target is incomplete; the ledger considers a request complete only
 when all targets are reported deleted or not found. External backups and
 third-party copies remain outside this local guarantee.
