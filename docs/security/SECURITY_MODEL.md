@@ -50,7 +50,7 @@ Classify sources before ingestion; unknown classification is not public and is d
 
 ## 8. Auditability
 
-Record actor, task, policy decision, capability, target, timestamp, operation, outcome, and relevant artifact hashes. Avoid recording secret values or unnecessary source content.
+Record actor, task, policy decision, capability, target, timestamp, operation, outcome, and relevant artifact hashes. Avoid recording secret values or unnecessary source content. The repository-backed patch proposal path now writes hash-chained metadata events for public external-processing authorization and classification-based denials. These events do not yet bind an authenticated actor, provider identity, or source revision, and do not confirm provider receipt.
 
 ## 9. Release gate
 
