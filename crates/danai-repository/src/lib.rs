@@ -98,6 +98,26 @@ pub struct RepositoryScanner;
 impl RepositoryScanner {
     /// Scans a directory without reading file contents or following symlinks.
     pub fn scan(root: impl AsRef<Path>, options: ScanOptions) -> Result<RepositoryInventory> {
+        Self::scan_filtered(root, options, None)
+    }
+
+    /// Scans only paths supplied by a trusted repository metadata adapter.
+    ///
+    /// The allowlist is matched against normalized, slash-separated inventory
+    /// paths. File contents are never read by this scanner.
+    pub fn scan_paths(
+        root: impl AsRef<Path>,
+        options: ScanOptions,
+        allowed_paths: &BTreeSet<String>,
+    ) -> Result<RepositoryInventory> {
+        Self::scan_filtered(root, options, Some(allowed_paths))
+    }
+
+    fn scan_filtered(
+        root: impl AsRef<Path>,
+        options: ScanOptions,
+        allowed_paths: Option<&BTreeSet<String>>,
+    ) -> Result<RepositoryInventory> {
         if options.max_files == 0 {
             bail!("max_files must be greater than zero");
         }
@@ -182,10 +202,14 @@ impl RepositoryScanner {
                 continue;
             }
 
-            let metadata = entry.metadata().context("failed to read file metadata")?;
             let Some(path_text) = path_to_slash_string(relative) else {
                 continue;
             };
+            if allowed_paths.is_some_and(|paths| !paths.contains(&path_text)) {
+                continue;
+            }
+
+            let metadata = entry.metadata().context("failed to read file metadata")?;
             let language = detect_language(relative);
             let is_manifest = is_manifest_name(relative.file_name().unwrap_or_default());
             let record = FileRecord {
