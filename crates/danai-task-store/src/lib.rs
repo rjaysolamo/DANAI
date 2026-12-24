@@ -1,7 +1,8 @@
 //! Persistent, hash-chained task lifecycle ledger.
 //!
-//! The task ledger stores bounded lifecycle metadata only. It never stores
-//! prompts, repository contents, tool arguments, provider output, or credentials.
+//! The ledger stores bounded task descriptions and transition metadata only.
+//! It never stores prompts, repository contents, tool arguments, provider
+//! output, or credentials.
 
 #![forbid(unsafe_code)]
 
