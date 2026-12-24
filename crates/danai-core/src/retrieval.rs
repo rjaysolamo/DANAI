@@ -212,22 +212,24 @@ pub fn retrieve(
 
     let document_frequency = document_frequencies(&candidates, &terms);
     let average_length = average_document_length(&candidates);
-    let mut ranked = candidates
-        .iter()
-        .filter_map(|chunk| {
-            let score = lexical_score(chunk, &terms, &document_frequency, average_length);
-            (score > 0).then(|| RetrievalHit {
-                chunk: chunk.clone(),
-                citation: EvidenceCitation::from_source(
-                    sources.get(chunk.source_id.as_str()).copied()?,
-                    chunk,
-                ),
-                lexical_score: score,
-                semantic_score: 0,
-                score,
-            })
-        })
-        .collect::<Vec<_>>();
+    let mut ranked = Vec::new();
+    for chunk in &candidates {
+        let score = lexical_score(chunk, &terms, &document_frequency, average_length);
+        if score == 0 {
+            continue;
+        }
+        let source = sources
+            .get(chunk.source_id.as_str())
+            .copied()
+            .ok_or(RetrievalError::InvalidCatalog)?;
+        ranked.push(RetrievalHit {
+            chunk: chunk.clone(),
+            citation: EvidenceCitation::from_source(source, chunk),
+            lexical_score: score,
+            semantic_score: 0,
+            score,
+        });
+    }
 
     if let Some(provider) = semantic {
         let matches = provider
