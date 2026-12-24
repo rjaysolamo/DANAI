@@ -148,6 +148,10 @@ impl RepositoryScanner {
             );
         }
 
+        if let Some(allowed_paths) = allowed_paths {
+            return scan_explicit_paths(&canonical_root, options, allowed_paths);
+        }
+
         let mut files = BTreeMap::new();
         let mut truncated = false;
         let filter_root = canonical_root.clone();
@@ -255,6 +259,110 @@ impl RepositoryScanner {
             truncated,
         })
     }
+}
+
+fn scan_explicit_paths(
+    canonical_root: &Path,
+    options: ScanOptions,
+    allowed_paths: &BTreeSet<String>,
+) -> Result<RepositoryInventory> {
+    let started = Instant::now();
+    let mut files = BTreeMap::new();
+    let mut truncated = false;
+
+    for path_text in allowed_paths {
+        if started.elapsed() >= Duration::from_millis(options.max_elapsed_ms) {
+            truncated = true;
+            break;
+        }
+
+        let relative = Path::new(path_text);
+        if relative.is_absolute()
+            || relative.components().any(|component| !matches!(component, Component::Normal(_)))
+            || path_to_slash_string(relative).as_deref() != Some(path_text.as_str())
+            || relative.components().count() > options.max_depth
+            || is_sensitive_path(relative)
+            || is_scanner_control_file(relative)
+            || has_symlink_component(canonical_root, relative)
+        {
+            continue;
+        }
+
+        let candidate = canonical_root.join(relative);
+        let metadata = match fs::symlink_metadata(&candidate) {
+            Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => metadata,
+            Ok(_) => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error).context("failed to inspect allowlisted repository file"),
+        };
+        let canonical = fs::canonicalize(&candidate)
+            .context("failed to resolve allowlisted repository file")?;
+        if !canonical.starts_with(canonical_root) {
+            continue;
+        }
+
+        if files.len() == options.max_files {
+            truncated = true;
+            break;
+        }
+
+        let language = detect_language(relative);
+        files.insert(
+            path_text.clone(),
+            FileRecord {
+                path: path_text.clone(),
+                size_bytes: metadata.len(),
+                language,
+                is_manifest: is_manifest_name(relative.file_name().unwrap_or_default()),
+            },
+        );
+    }
+
+    let files: Vec<FileRecord> = files.into_values().collect();
+    let mut languages: Vec<Language> = files
+        .iter()
+        .map(|file| file.language)
+        .filter(|language| *language != Language::Unknown)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    languages.sort();
+
+    let manifest_files = files
+        .iter()
+        .filter(|file| file.is_manifest)
+        .map(|file| file.path.clone())
+        .collect();
+    let total_files = files.len();
+    let total_bytes = files
+        .iter()
+        .fold(0_u64, |total, file| total.saturating_add(file.size_bytes));
+
+    Ok(RepositoryInventory {
+        root: canonical_root.to_path_buf(),
+        files,
+        languages,
+        manifest_files,
+        total_files,
+        total_bytes,
+        truncated,
+    })
+}
+
+fn has_symlink_component(root: &Path, relative: &Path) -> bool {
+    let mut current = root.to_path_buf();
+    for component in relative.components() {
+        let Component::Normal(name) = component else {
+            return true;
+        };
+        current.push(name);
+        match fs::symlink_metadata(&current) {
+            Ok(metadata) if metadata.file_type().is_symlink() => return true,
+            Ok(_) => {}
+            Err(_) => return true,
+        }
+    }
+    false
 }
 
 fn is_excluded_directory(entry: &DirEntry) -> bool {
