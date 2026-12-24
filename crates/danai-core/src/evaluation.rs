@@ -641,7 +641,9 @@ mod tests {
             b"input-1"
         );
         assert!(fixtures.get("missing").is_none());
-        fixtures.validate_against(&manifest).expect("pinned fixture set");
+        fixtures
+            .validate_against(&manifest)
+            .expect("pinned fixture set");
     }
 
     #[test]
