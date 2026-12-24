@@ -130,3 +130,24 @@ trusted host, writes the existing domain deletion directive into the append-only
 memory ledger, and returns `deleted` only after persistence succeeds. Repeated
 deletion is idempotent; an absent memory record returns `not_found`. This adapter
 does not process retrieval-index, embedding, cache, evaluation, or dataset targets.
+
+## Correction propagation queue
+
+`register_correction_propagation` binds a persisted
+`MemoryCorrectionDirective` to an ordered list of explicitly typed
+`DeletionTarget` values in the durable deletion-progress ledger. The caller
+must provide target kinds from the owning adapters; opaque artifact IDs are
+never guessed or reclassified by string prefix. The registration requires a
+human actor, exact target-ID correspondence, and a non-empty scoped directive.
+Identical registration is idempotent, while each distinct directive produces
+its own request identity.
+
+The queued targets begin as pending. The existing `DeletionCoordinator` can
+then dispatch supported target kinds and record adapter-reported outcomes.
+Unsupported targets remain blocked, and a correction is not considered
+propagated until every target is confirmed deleted or not found. Queue
+persistence is not external invalidation: retrieval-index, embedding, cache,
+and dataset-export adapters still need to be implemented and registered by
+their owning systems. The append-only progress ledger records outcomes but
+does not authenticate adapter identities; the host remains responsible for
+that trust boundary.
