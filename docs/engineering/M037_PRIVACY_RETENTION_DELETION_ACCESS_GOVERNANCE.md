@@ -22,9 +22,18 @@ or missing classification must never be treated as public.
 
 `decide_data_access` is a deterministic domain-rule helper, **not** an authorization
 boundary. Its boolean fields are claims. A caller must validate them against trusted
-configuration and policy, obtain the existing `PrivateSourceAuthorization` capability
+configuration and policy, obtain the existing `PrivateSourceAuthorization` capability scoped to the exact repository URI
 for private reads, and enforce the result before any file, storage, model, or network
 operation. Do not let model output or repository content set approval fields.
+
+The policy layer now issues non-copyable, scope-bound capabilities for private
+repository reads, sensitive local processing, external model processing by
+provider ID, and training use/export by dataset ID. All corresponding policy
+switches default to disabled. A private-read grant for one repository cannot be
+reused for another repository. These capabilities are currently minted by the
+policy crate; each consumer must still require and validate the matching token
+before acting. Provider adapters and training/export consumers are not yet
+wired to these tokens.
 
 ## Secret handling
 
@@ -87,8 +96,10 @@ capability issuance, and memory-derived artifact invalidation.
 
 Before production use, the following remain necessary:
 
-- Bind classification and approvals to authenticated operator identity and exact
-  repository/source revision; booleans supplied by an untrusted caller are not proof.
+- Bind policy configuration changes and capability issuance to authenticated
+  operator identity and an auditable approval record; the current capability
+  scopes are repository URI, provider ID, or dataset ID and do not yet bind a
+  specific revision or actor.
 - Enforce policy at every ingestion, retrieval, provider, cache, memory, evaluation,
   and dataset export boundary.
 - Persist retention schedules and deletion requests/progress, then execute them
