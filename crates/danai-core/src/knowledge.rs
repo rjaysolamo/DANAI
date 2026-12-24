@@ -137,6 +137,8 @@ impl KnowledgeSource {
         }
         if (self.lifecycle == SourceLifecycle::Deleted)
             != (self.indexing_state == IndexingState::Deleted)
+            || (self.lifecycle == SourceLifecycle::Stale)
+                != (self.indexing_state == IndexingState::Stale)
         {
             return Err(KnowledgeError::InconsistentLifecycle);
         }
@@ -179,7 +181,7 @@ impl EvidenceChunk {
         let source_id = source_id.into();
         let content = content.into();
         validate_hash(&source_id)?;
-        validate_optional_text(path.as_deref(), MAX_EVIDENCE_PATH_BYTES)?;
+        validate_evidence_path(path.as_deref())?;
         validate_optional_text(symbol.as_deref(), MAX_EVIDENCE_LABEL_BYTES)?;
         validate_optional_text(section.as_deref(), MAX_EVIDENCE_LABEL_BYTES)?;
         validate_content(&content)?;
@@ -413,6 +415,23 @@ fn validate_optional_text(
     Ok(())
 }
 
+fn validate_evidence_path(value: Option<&str>) -> Result<(), KnowledgeError> {
+    let Some(path) = value else {
+        return Ok(());
+    };
+    validate_bounded_text(path, MAX_EVIDENCE_PATH_BYTES, false)?;
+    if path.starts_with('/')
+        || path.contains('\\\\')
+        || path.contains(':')
+        || path
+            .split('/')
+            .any(|component| component.is_empty() || matches!(component, "." | ".."))
+    {
+        return Err(KnowledgeError::InvalidText);
+    }
+    Ok(())
+}
+
 fn validate_content(value: &str) -> Result<(), KnowledgeError> {
     if value.len() > MAX_EVIDENCE_CONTENT_BYTES {
         return Err(KnowledgeError::TextTooLarge);
@@ -458,7 +477,15 @@ fn source_identity(
 ) -> String {
     let mut hasher = Sha256::new();
     hasher.update(b"DANAI-KNOWLEDGE-SOURCE-V1\0");
-    hasher.update(format!("{kind:?}").as_bytes());
+    let kind_name = match kind {
+        KnowledgeSourceKind::RepositoryFile => "repository_file",
+        KnowledgeSourceKind::Documentation => "documentation",
+        KnowledgeSourceKind::Issue => "issue",
+        KnowledgeSourceKind::PullRequest => "pull_request",
+        KnowledgeSourceKind::Commit => "commit",
+        KnowledgeSourceKind::CiArtifact => "ci_artifact",
+    };
+    hasher.update(kind_name.as_bytes());
     hasher.update([0]);
     hasher.update(uri.as_bytes());
     hasher.update([0]);
@@ -615,6 +642,26 @@ mod tests {
                 "invalid",
             ),
             Err(KnowledgeError::InvalidOffsets)
+        );
+    }
+
+    #[test]
+    fn rejects_noncanonical_evidence_paths() {
+        let source = make_source("repo://owner/project/a.rs", &content_hash("source"));
+        assert_eq!(
+            EvidenceChunk::new(
+                source.id,
+                0,
+                Some("../outside.rs".to_owned()),
+                None,
+                None,
+                0,
+                1,
+                None,
+                None,
+                "content",
+            ),
+            Err(KnowledgeError::InvalidText)
         );
     }
 
