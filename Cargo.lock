@@ -433,6 +433,7 @@ version = "0.1.0"
 dependencies = [
  "danai-audit",
  "danai-context",
+ "danai-core",
  "danai-model",
  "danai-planner",
  "danai-policy",

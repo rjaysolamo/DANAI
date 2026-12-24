@@ -4,6 +4,9 @@
 use crate::{MAX_PATCH_BYTES, PatchError, PatchReview, review_unified_diff};
 use danai_audit::{AuditEvent, AuditEventKind, AuditLog, AuditOutcome};
 use danai_context::{ContextOptions, build_repository_context, redact_sensitive_content};
+use danai_core::privacy::{
+    DataAccessDecision, DataAccessRequest, DataClassification, DataOperation, decide_data_access,
+};
 use danai_model::{
     FinishReason, ModelClient, ModelErrorKind, ModelMessage, ModelRequest, ModelResponse,
     ModelRole, TokenUsage,
@@ -69,6 +72,8 @@ pub struct PatchProposalRequest<'a> {
     pub model: &'a str,
     pub goal: &'a str,
     pub repository_context: &'a str,
+    /// Trusted operator classification for all repository context in this request.
+    pub source_classification: DataClassification,
     pub step: &'a PlanStep,
     pub high_risk_approved: bool,
     pub max_output_tokens: u32,
@@ -86,10 +91,26 @@ pub fn propose_patch(
         model,
         goal,
         repository_context,
+        source_classification,
         step,
         high_risk_approved,
         max_output_tokens,
     } = request;
+    let source_decision = decide_data_access(DataAccessRequest {
+        classification: source_classification,
+        operation: DataOperation::ExternalProcess,
+        private_source_authorized: false,
+        sensitive_data_approved: false,
+        training_approved: false,
+        export_approved: false,
+        external_processing_approved: true,
+    });
+    if source_decision != DataAccessDecision::Allowed {
+        return Err(PatchProposalError::InvalidInput(format!(
+            "repository source classification denies external processing: {source_decision:?}"
+        )));
+    }
+
     if model.trim().is_empty() {
         return Err(PatchProposalError::InvalidInput(
             "model identifier must be non-empty".to_owned(),
@@ -442,9 +463,31 @@ mod tests {
             model: "test-model",
             goal,
             repository_context,
+            source_classification: DataClassification::Public,
             step,
             high_risk_approved,
             max_output_tokens: 128,
+        }
+    }
+
+    #[test]
+    fn denies_unapproved_source_classifications_before_model_request() {
+        for classification in [
+            DataClassification::Unknown,
+            DataClassification::Private,
+            DataClassification::Sensitive,
+            DataClassification::Restricted,
+        ] {
+            let client = client(&patch(), FinishReason::Stop, usage(50));
+            let mut policy = PolicySession::new(Policy::default()).expect("policy");
+            let plan_step = step(RiskLevel::Low);
+            let mut request = proposal_request(&plan_step, "Add helper", "source", false);
+            request.source_classification = classification;
+
+            let error = propose_patch(&client, request, &mut policy)
+                .expect_err("non-public source must not be sent externally");
+            assert!(matches!(error, PatchProposalError::InvalidInput(_)));
+            assert!(error.to_string().contains("denies external processing"));
         }
     }
 
