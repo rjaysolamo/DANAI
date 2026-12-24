@@ -420,7 +420,12 @@ mod tests {
             .expect("repository scan succeeds");
 
         assert!(inventory.files.iter().any(|file| file.path == "AGENTS.md"));
-        assert!(inventory.files.iter().any(|file| file.path == ".cursorrules"));
+        assert!(
+            inventory
+                .files
+                .iter()
+                .any(|file| file.path == ".cursorrules")
+        );
         assert!(!marker.exists());
     }
 
