@@ -8,8 +8,8 @@
 
 mod deletion;
 mod deletion_coordinator;
-pub use deletion_coordinator::{DeletionCoordinator, DeletionExecutionReport};
 pub use deletion::{DeletionProgressSnapshot, DeletionStore, DeletionStoreVerification};
+pub use deletion_coordinator::{DeletionCoordinator, DeletionExecutionReport};
 
 use danai_core::TaskId;
 use danai_core::memory::{EngineeringMemory, MemoryError, MemoryScope};
