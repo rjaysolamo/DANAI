@@ -182,6 +182,29 @@ pub enum DeletionTargetStatus {
     Blocked,
 }
 
+/// Returns whether a deletion target may move from its current status.
+///
+/// Confirmed deleted/not-found outcomes are terminal. A blocked target can
+/// return to a confirmed result after an adapter retry.
+#[must_use]
+pub const fn deletion_status_transition_allowed(
+    current: DeletionTargetStatus,
+    next: DeletionTargetStatus,
+) -> bool {
+    matches!(
+        (current, next),
+        (
+            DeletionTargetStatus::Pending,
+            DeletionTargetStatus::Deleted
+                | DeletionTargetStatus::NotFound
+                | DeletionTargetStatus::Blocked
+        ) | (
+            DeletionTargetStatus::Blocked,
+            DeletionTargetStatus::Deleted | DeletionTargetStatus::NotFound
+        )
+    )
+}
+
 /// A bounded, auditable request to invalidate source data and derived artifacts.
 /// The storage adapter owns execution and must persist progress durably.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -255,19 +278,7 @@ impl DeletionRequest {
         let Some(current) = self.statuses.get_mut(target_index) else {
             return Err(PrivacyError::InvalidDeletionTarget);
         };
-        let allowed = matches!(
-            (*current, status),
-            (
-                DeletionTargetStatus::Pending,
-                DeletionTargetStatus::Deleted
-                    | DeletionTargetStatus::NotFound
-                    | DeletionTargetStatus::Blocked
-            ) | (
-                DeletionTargetStatus::Blocked,
-                DeletionTargetStatus::Deleted | DeletionTargetStatus::NotFound
-            )
-        );
-        if !allowed {
+        if !deletion_status_transition_allowed(*current, status) {
             return Err(PrivacyError::InvalidDeletionTransition);
         }
         *current = status;
