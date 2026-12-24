@@ -5,6 +5,7 @@
 pub mod evaluation;
 pub mod knowledge;
 pub mod memory;
+pub mod memory_store;
 pub mod privacy;
 pub mod retrieval;
 
