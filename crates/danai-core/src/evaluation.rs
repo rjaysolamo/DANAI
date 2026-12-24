@@ -612,7 +612,7 @@ mod tests {
         }
     }
 
-    fn fixtures_for(manifest: &BenchmarkManifest) -> Vec<BenchmarkFixture> {
+    fn fixtures_for() -> Vec<BenchmarkFixture> {
         vec![
             BenchmarkFixture::new(
                 "qa-1",
@@ -632,7 +632,7 @@ mod tests {
     #[test]
     fn fixture_set_is_complete_sorted_and_hash_bound_to_manifest() {
         let manifest = manifest();
-        let fixtures = BenchmarkFixtureSet::new(&manifest, fixtures_for(&manifest))
+        let fixtures = BenchmarkFixtureSet::new(&manifest, fixtures_for())
             .expect("valid fixture set");
         assert_eq!(fixtures.len(), 2);
         assert_eq!(fixtures.get("qa-1").expect("qa fixture").input(), b"input-1");
