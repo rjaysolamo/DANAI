@@ -12,7 +12,9 @@ pub use deletion::{DeletionProgressSnapshot, DeletionStore, DeletionStoreVerific
 pub use deletion_coordinator::{DeletionCoordinator, DeletionExecutionReport};
 
 use danai_core::TaskId;
-use danai_core::memory::{EngineeringMemory, MemoryError, MemoryScope};
+use danai_core::memory::{
+    EngineeringMemory, MemoryCorrectionDirective, MemoryError, MemoryScope,
+};
 use danai_core::privacy::{DeletionTarget, DeletionTargetStatus, DerivedDataKind};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
@@ -92,6 +94,11 @@ pub struct MemoryStoreVerification {
 enum MemoryLedgerEvent {
     Created(EngineeringMemory),
     Updated(EngineeringMemory),
+    Corrected {
+        superseded: EngineeringMemory,
+        replacement: EngineeringMemory,
+        directive: MemoryCorrectionDirective,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -177,6 +184,12 @@ impl MemoryStore {
             let state = load_state(file)?;
             match state.memories.get(&id) {
                 Some(previous) => {
+                    if previous.superseded_by.is_none() && memory.superseded_by.is_some() {
+                        return Err(MemoryStoreError::new(
+                            MemoryStoreErrorKind::InvalidRecord,
+                            "memory corrections must use persist_correction",
+                        ));
+                    }
                     validate_update(previous, &memory)?;
                     append_event(file, &state, MemoryLedgerEvent::Updated(memory))?;
                 }
@@ -185,6 +198,61 @@ impl MemoryStore {
                 }
             };
             Ok(())
+        })
+    }
+
+    /// Atomically supersedes a memory record and persists its replacement.
+    ///
+    /// Both snapshots and the derived-data correction directive are written as
+    /// one hash-chained ledger event. The actor must be an authenticated human
+    /// supplied by the host.
+    pub fn persist_correction(
+        &self,
+        superseded_memory_id: &str,
+        replacement: EngineeringMemory,
+        actor: danai_core::memory::MemoryActor,
+        occurred_at_unix_ms: u64,
+        derived_artifact_ids: Vec<String>,
+    ) -> Result<MemoryCorrectionDirective, MemoryStoreError> {
+        actor.validate().map_err(map_memory_error)?;
+        if actor.kind != danai_core::memory::MemoryActorKind::Human {
+            return Err(map_memory_error(MemoryError::HumanFeedbackRequired));
+        }
+
+        let superseded_id = superseded_memory_id.to_owned();
+        self.with_exclusive(|file| {
+            let state = load_state(file)?;
+            if state.memories.contains_key(&replacement.id) {
+                return Err(MemoryStoreError::new(
+                    MemoryStoreErrorKind::InvalidRecord,
+                    "replacement memory ID already exists",
+                ));
+            }
+            let mut superseded = state.memories.get(&superseded_id).cloned().ok_or_else(|| {
+                MemoryStoreError::new(
+                    MemoryStoreErrorKind::NotFound,
+                    "memory record to correct does not exist",
+                )
+            })?;
+            let directive = superseded
+                .mark_superseded(
+                    &replacement,
+                    actor,
+                    occurred_at_unix_ms,
+                    derived_artifact_ids,
+                )
+                .map_err(map_memory_error)?;
+            validate_correction_pair(&superseded, &replacement, &directive)?;
+            append_event(
+                file,
+                &state,
+                MemoryLedgerEvent::Corrected {
+                    superseded,
+                    replacement,
+                    directive: directive.clone(),
+                },
+            )?;
+            Ok(directive)
         })
     }
 
@@ -371,6 +439,33 @@ fn validate_update(
     Ok(())
 }
 
+fn validate_correction_pair(
+    superseded: &EngineeringMemory,
+    replacement: &EngineeringMemory,
+    directive: &MemoryCorrectionDirective,
+) -> Result<(), MemoryStoreError> {
+    replacement.validate().map_err(map_memory_error)?;
+    if superseded.deleted
+        || superseded.superseded_by.as_deref() != Some(replacement.id.as_str())
+        || superseded.correction_targets != directive.derived_artifact_ids
+        || replacement.supersedes.as_deref() != Some(superseded.id.as_str())
+        || replacement.scope != superseded.scope
+        || replacement.task_id != superseded.task_id
+        || directive.superseded_memory_id != superseded.id
+        || directive.replacement_memory_id != replacement.id
+        || directive.repository_uri != superseded.scope.repository_uri
+        || directive.revision != superseded.scope.revision
+        || directive.task_id != superseded.task_id
+        || directive.requested_at_unix_ms != superseded.updated_at_unix_ms
+    {
+        return Err(MemoryStoreError::new(
+            MemoryStoreErrorKind::InvalidRecord,
+            "correction snapshots and directive do not describe the same scoped replacement",
+        ));
+    }
+    Ok(())
+}
+
 fn map_memory_error(error: MemoryError) -> MemoryStoreError {
     MemoryStoreError::new(MemoryStoreErrorKind::InvalidRecord, error.to_string())
 }
@@ -521,7 +616,7 @@ fn load_state(file: &mut File) -> Result<LedgerState, MemoryStoreError> {
 }
 
 fn apply_event(state: &mut LedgerState, event: MemoryLedgerEvent) -> Result<(), MemoryStoreError> {
-    let memory = match event {
+    match event {
         MemoryLedgerEvent::Created(memory) => {
             if state.memories.contains_key(&memory.id) {
                 return Err(MemoryStoreError::new(
@@ -546,10 +641,47 @@ fn apply_event(state: &mut LedgerState, event: MemoryLedgerEvent) -> Result<(), 
             })?;
             memory
         }
-    };
-    memory.validate().map_err(map_memory_error)?;
-    state.memories.insert(memory.id.clone(), memory);
-    Ok(())
+            state.memories.insert(memory.id.clone(), memory);
+            Ok(())
+        }
+        MemoryLedgerEvent::Corrected {
+            superseded,
+            replacement,
+            directive,
+        } => {
+            if state.memories.contains_key(&replacement.id) {
+                return Err(MemoryStoreError::new(
+                    MemoryStoreErrorKind::CorruptLedger,
+                    "correction replacement was already created",
+                ));
+            }
+            let previous = state.memories.get(&superseded.id).ok_or_else(|| {
+                MemoryStoreError::new(
+                    MemoryStoreErrorKind::CorruptLedger,
+                    "superseded memory does not exist",
+                )
+            })?;
+            validate_update(previous, &superseded).map_err(|_| {
+                MemoryStoreError::new(
+                    MemoryStoreErrorKind::CorruptLedger,
+                    "superseded memory does not extend its prior history",
+                )
+            })?;
+            validate_correction_pair(&superseded, &replacement, &directive).map_err(|_| {
+                MemoryStoreError::new(
+                    MemoryStoreErrorKind::CorruptLedger,
+                    "correction event contains mismatched snapshots or directive",
+                )
+            })?;
+            state
+                .memories
+                .insert(superseded.id.clone(), superseded);
+            state
+                .memories
+                .insert(replacement.id.clone(), replacement);
+            Ok(())
+        }
+    }
 }
 
 fn append_event(
