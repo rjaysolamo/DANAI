@@ -801,7 +801,10 @@ mod tests {
         let records = contents.lines().collect::<Vec<_>>();
         let egress: serde_json::Value =
             serde_json::from_str(records[0]).expect("parse egress audit record");
-        assert_eq!(egress["event"]["kind"], "external_processing_denied_unknown");
+        assert_eq!(
+            egress["event"]["kind"],
+            "external_processing_denied_unknown"
+        );
         assert_eq!(egress["event"]["outcome"], "denied");
         assert!(!contents.contains("Do not send this goal"));
         assert!(!contents.contains("classified source text"));
