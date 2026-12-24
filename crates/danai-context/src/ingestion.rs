@@ -453,6 +453,38 @@ mod tests {
     }
 
     #[test]
+    fn ignored_existing_file_is_not_misreported_as_deleted() {
+        let root = tempfile::tempdir().expect("repository");
+        let source_path = root.path().join("src.rs");
+        fs::write(&source_path, "fn main() {}").expect("source");
+
+        let first = ingest_repository(root.path(), &options(), None).expect("first ingestion");
+        fs::write(root.path().join(".gitignore"), "src.rs\\n").expect("ignore rule");
+        let second = ingest_repository(root.path(), &options(), Some(&first.catalog))
+            .expect("refresh");
+
+        assert_eq!(second.catalog.sources[0].lifecycle, SourceLifecycle::Deleted);
+        assert_eq!(second.outcomes[0].kind, IngestionOutcomeKind::Ignored);
+    }
+
+    #[test]
+    fn binary_and_oversized_files_have_explicit_outcomes() {
+        let root = tempfile::tempdir().expect("repository");
+        fs::write(root.path().join("binary.rs"), [0xff, 0xfe]).expect("binary file");
+        fs::write(root.path().join("large.rs"), "x".repeat(32)).expect("large file");
+        let mut configured = options();
+        configured.context.max_file_bytes = 16;
+
+        let result = ingest_repository(root.path(), &configured, None).expect("ingestion");
+        assert!(result.outcomes.iter().any(|outcome| {
+            outcome.path == "binary.rs" && outcome.kind == IngestionOutcomeKind::Binary
+        }));
+        assert!(result.outcomes.iter().any(|outcome| {
+            outcome.path == "large.rs" && outcome.kind == IngestionOutcomeKind::Oversized
+        }));
+    }
+
+    #[test]
     fn private_repository_requires_explicit_authorization() {
         let root = tempfile::tempdir().expect("repository");
         let mut private_options = options();
