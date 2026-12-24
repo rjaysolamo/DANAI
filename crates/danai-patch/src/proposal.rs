@@ -3,7 +3,10 @@
 
 use crate::{MAX_PATCH_BYTES, PatchError, PatchReview, review_unified_diff};
 use danai_audit::{AuditEvent, AuditEventKind, AuditLog, AuditOutcome};
-use danai_context::{ContextOptions, build_repository_context, redact_sensitive_content};
+use danai_context::{
+    ContextOptions, RepositoryContext, build_repository_context, redact_sensitive_content,
+};
+use sha2::{Digest, Sha256};
 use danai_core::privacy::{
     DataAccessDecision, DataAccessRequest, DataClassification, DataOperation, decide_data_access,
 };
@@ -260,8 +263,12 @@ pub fn propose_patch_from_repository(
     context_options: ContextOptions,
     policy: &mut PolicySession,
 ) -> Result<PatchProposal, PatchProposalError> {
-    let serialized_context =
-        assemble_repository_context(repository_root, context_options, request.repository_context)?;
+    let serialized_context = assemble_repository_context(
+        repository_root,
+        context_options,
+        request.repository_context,
+        Some((client.provider_id(), request.source_classification, policy)),
+    )?;
     propose_patch(
         client,
         PatchProposalRequest {
@@ -291,6 +298,7 @@ pub fn propose_patch_from_repository_audited(
         repository_root,
         context_options,
         request.repository_context,
+        Some((client.provider_id(), request.source_classification, policy)),
     ) {
         Ok(context) => context,
         Err(error) => {
@@ -324,6 +332,7 @@ fn assemble_repository_context(
     repository_root: impl AsRef<Path>,
     mut context_options: ContextOptions,
     additional_context: &str,
+    authorization: Option<(&str, DataClassification, &PolicySession)>,
 ) -> Result<String, PatchProposalError> {
     if additional_context.len() > MAX_PATCH_CONTEXT_BYTES {
         return Err(PatchProposalError::InvalidInput(
@@ -338,6 +347,9 @@ fn assemble_repository_context(
 
     let mut context = build_repository_context(repository_root, context_options)
         .map_err(|error| PatchProposalError::InvalidInput(error.to_string()))?;
+    if let Some((provider_id, classification, policy)) = authorization {
+        authorize_repository_sources(&context, provider_id, classification, policy)?;
+    }
     context.root = std::path::PathBuf::from(".");
     let mut serialized_context = serde_json::to_string(&context)
         .map_err(|error| PatchProposalError::InvalidInput(error.to_string()))?;
@@ -351,6 +363,45 @@ fn assemble_repository_context(
         ));
     }
     Ok(serialized_context)
+}
+
+/// Issues and validates a capability for every repository file included in context.
+fn authorize_repository_sources(
+    context: &RepositoryContext,
+    provider_id: &str,
+    classification: DataClassification,
+    policy: &PolicySession,
+) -> Result<(), PatchProposalError> {
+    let repository_id = format!("{:x}", Sha256::digest(context.root.to_string_lossy().as_bytes()));
+
+    for file in &context.files {
+        let source_uri = format!("repo://local/{repository_id}/{}", file.path);
+        let authorization = policy
+            .authorize_external_source_processing(
+                provider_id,
+                &source_uri,
+                &file.content_hash,
+                classification,
+            )
+            .map_err(|error| {
+                PatchProposalError::InvalidInput(format!(
+                    "repository source authorization denied: {error}"
+                ))
+            })?;
+
+        if !authorization.authorizes_source(
+            provider_id,
+            &source_uri,
+            &file.content_hash,
+            classification,
+        ) {
+            return Err(PatchProposalError::InvalidInput(
+                "repository source authorization does not match the included revision".to_owned(),
+            ));
+        }
+    }
+
+    Ok(())
 }
 
 /// Proposes and reviews a patch, then records only typed metadata.
@@ -647,6 +698,7 @@ mod tests {
             "/repository-that-does-not-exist",
             ContextOptions::default(),
             &large_context,
+            None,
         )
         .expect_err("oversized caller context");
         assert!(error.to_string().contains("additional caller context"));
@@ -664,7 +716,11 @@ mod tests {
 
         let client = client(&patch(), FinishReason::Stop, usage(50));
         let plan_step = step(RiskLevel::Low);
-        let mut policy = PolicySession::new(Policy::default()).expect("policy");
+        let mut policy = PolicySession::new(Policy {
+            allow_external_model_processing: true,
+            ..Policy::default()
+        })
+        .expect("policy");
         let proposal = propose_patch_from_repository(
             &client,
             proposal_request(&plan_step, "Add a small helper", "", false),
