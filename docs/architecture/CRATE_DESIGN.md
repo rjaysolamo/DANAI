@@ -40,13 +40,13 @@ Start with the minimum vertical slice, likely danai-core, danai-config, danai-ap
 1. Core domain types do not depend on infrastructure adapters.
 2. Patch proposal orchestration may depend on provider-neutral `danai-core::privacy`
    contracts to gate repository context before model-request construction.
-2. Provider adapters implement model contracts and enforce provider-scoped egress capabilities at the outbound boundary; application logic does not import provider SDKs.
-3. Git-host adapters implement repository contracts; orchestration does not depend on GitHub-specific types.
-4. Tool execution passes through policy and capability checks.
-5. Workers communicate through bounded, validated contracts.
-6. Persistence models do not leak database-specific types into domain APIs.
-7. Observability is not a hidden dependency for business correctness.
-8. Avoid cyclic dependencies and broad shared utility crates.
+3. Provider adapters implement model contracts and enforce provider-scoped egress capabilities at the outbound boundary; application logic does not import provider SDKs.
+4. Git-host adapters implement repository contracts; orchestration does not depend on GitHub-specific types.
+5. Tool execution passes through policy and capability checks.
+6. Workers communicate through bounded, validated contracts.
+7. Persistence models do not leak database-specific types into domain APIs.
+8. Observability is not a hidden dependency for business correctness.
+9. Avoid cyclic dependencies and broad shared utility crates.
 
 ## 5. Public API discipline
 
