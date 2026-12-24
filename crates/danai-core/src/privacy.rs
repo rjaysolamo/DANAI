@@ -374,6 +374,38 @@ mod tests {
     }
 
     #[test]
+    fn training_and_export_require_separate_explicit_approval() {
+        let training = request(DataClassification::Public, DataOperation::Train);
+        assert_eq!(
+            decide_data_access(training),
+            DataAccessDecision::DeniedTraining
+        );
+
+        let export = request(DataClassification::Public, DataOperation::Export);
+        assert_eq!(
+            decide_data_access(export),
+            DataAccessDecision::DeniedExport
+        );
+
+        let approved_training = DataAccessRequest {
+            training_approved: true,
+            ..training
+        };
+        let approved_export = DataAccessRequest {
+            export_approved: true,
+            ..export
+        };
+        assert_eq!(
+            decide_data_access(approved_training),
+            DataAccessDecision::Allowed
+        );
+        assert_eq!(
+            decide_data_access(approved_export),
+            DataAccessDecision::Allowed
+        );
+    }
+
+    #[test]
     fn retention_expiry_is_deterministic_and_rejects_unbounded_policy() {
         let policy = RetentionPolicy {
             max_age_ms: Some(100),
