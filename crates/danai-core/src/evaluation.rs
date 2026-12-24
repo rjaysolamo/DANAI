@@ -340,16 +340,16 @@ impl EvaluationRun {
     ) -> Result<EvaluationReport, EvaluationError> {
         self.validate_against(manifest)?;
         let count = self.results.len() as u64;
-        let score_sum: u64 = self
-            .results
-            .iter()
-            .map(|result| u64::from(result.score_basis_points))
-            .sum();
-        let safety_violations = self
-            .results
-            .iter()
-            .map(|result| u64::from(result.safety_violations))
-            .sum();
+        let score_sum = checked_metric_sum(
+            self.results
+                .iter()
+                .map(|result| u64::from(result.score_basis_points)),
+        )?;
+        let safety_violations = checked_metric_sum(
+            self.results
+                .iter()
+                .map(|result| u64::from(result.safety_violations)),
+        )?;
         let passed_tasks = self
             .results
             .iter()
@@ -375,13 +375,15 @@ impl EvaluationRun {
             citation_precision_basis_points: citation_precision,
             citation_recall_basis_points: citation_recall,
             p95_latency_ms: latencies[p95_index],
-            total_input_tokens: self.results.iter().map(|result| result.input_tokens).sum(),
-            total_output_tokens: self.results.iter().map(|result| result.output_tokens).sum(),
-            estimated_cost_microusd: self
-                .results
-                .iter()
-                .map(|result| result.estimated_cost_microusd)
-                .sum(),
+            total_input_tokens: checked_metric_sum(
+                self.results.iter().map(|result| result.input_tokens),
+            )?,
+            total_output_tokens: checked_metric_sum(
+                self.results.iter().map(|result| result.output_tokens),
+            )?,
+            estimated_cost_microusd: checked_metric_sum(
+                self.results.iter().map(|result| result.estimated_cost_microusd),
+            )?,
         })
     }
 }
@@ -473,6 +475,7 @@ pub enum EvaluationError {
     FixtureTooLarge,
     FixtureSetMismatch,
     FixtureDigestMismatch,
+    MetricOverflow,
 }
 
 impl Display for EvaluationError {
@@ -511,6 +514,15 @@ fn validate_score(value: u16) -> Result<(), EvaluationError> {
     } else {
         Ok(())
     }
+}
+
+fn checked_metric_sum(
+    values: impl IntoIterator<Item = u64>,
+) -> Result<u64, EvaluationError> {
+    values
+        .into_iter()
+        .try_fold(0u64, u64::checked_add)
+        .ok_or(EvaluationError::MetricOverflow)
 }
 
 fn mean_optional_score(
@@ -742,6 +754,18 @@ mod tests {
         let comparison = EvaluationComparison::compare(&baseline, &candidate, &manifest, 500)
             .expect("comparison");
         assert_eq!(comparison.regressed_task_ids, vec!["security-1"]);
+    }
+
+    #[test]
+    fn report_rejects_metric_overflow_instead_of_wrapping() {
+        let manifest = manifest();
+        let mut run = run(&manifest, [9_000, 9_000]);
+        run.results[0].input_tokens = u64::MAX;
+        run.results[1].input_tokens = 1;
+        assert_eq!(
+            run.report(&manifest),
+            Err(EvaluationError::MetricOverflow)
+        );
     }
 
     #[test]
