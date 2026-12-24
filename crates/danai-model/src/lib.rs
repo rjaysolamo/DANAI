@@ -192,6 +192,11 @@ impl ModelClient {
         Self { provider }
     }
 
+    /// Returns the provider identity used for policy capability scoping.
+    pub fn provider_id(&self) -> &str {
+        self.provider.provider_id()
+    }
+
     pub fn complete(&self, request: &ModelRequest) -> Result<ModelResponse, ModelError> {
         let descriptor = self.provider.descriptor();
         request.validate(&descriptor)?;

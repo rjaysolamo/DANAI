@@ -3,7 +3,9 @@
 
 use crate::{MAX_PATCH_BYTES, PatchError, PatchReview, review_unified_diff};
 use danai_audit::{AuditEvent, AuditEventKind, AuditLog, AuditOutcome};
-use danai_context::{ContextOptions, build_repository_context, redact_sensitive_content};
+use danai_context::{
+    ContextOptions, RepositoryContext, build_repository_context, redact_sensitive_content,
+};
 use danai_core::privacy::{
     DataAccessDecision, DataAccessRequest, DataClassification, DataOperation, decide_data_access,
 };
@@ -13,6 +15,7 @@ use danai_model::{
 };
 use danai_planner::PlanStep;
 use danai_policy::PolicySession;
+use sha2::{Digest, Sha256};
 use std::error::Error;
 use std::fmt::{Display, Formatter};
 use std::path::Path;
@@ -260,8 +263,12 @@ pub fn propose_patch_from_repository(
     context_options: ContextOptions,
     policy: &mut PolicySession,
 ) -> Result<PatchProposal, PatchProposalError> {
-    let serialized_context =
-        assemble_repository_context(repository_root, context_options, request.repository_context)?;
+    let serialized_context = assemble_repository_context(
+        repository_root,
+        context_options,
+        request.repository_context,
+        Some((client.provider_id(), request.source_classification, policy)),
+    )?;
     propose_patch(
         client,
         PatchProposalRequest {
@@ -291,9 +298,41 @@ pub fn propose_patch_from_repository_audited(
         repository_root,
         context_options,
         request.repository_context,
+        Some((client.provider_id(), request.source_classification, policy)),
     ) {
         Ok(context) => context,
         Err(error) => {
+            let egress_denial = match &error {
+                PatchProposalError::InvalidInput(message)
+                    if message.contains("authorization denied") =>
+                {
+                    let decision = source_access_decision(request.source_classification);
+                    Some(if decision == DataAccessDecision::Allowed {
+                        (
+                            AuditEventKind::ExternalProcessingDeniedPublic,
+                            AuditOutcome::Denied,
+                        )
+                    } else {
+                        external_processing_audit_event(request.source_classification, decision)
+                    })
+                }
+                _ => None,
+            };
+            if let Some((kind, outcome)) = egress_denial {
+                audit
+                    .append(AuditEvent {
+                        kind,
+                        outcome,
+                        step_id: Some(step_id.clone()),
+                        resource_path: None,
+                        input_bytes: u64::try_from(input_bytes).unwrap_or(u64::MAX),
+                        output_bytes: 0,
+                        duration_ms: u64::try_from(started.elapsed().as_millis())
+                            .unwrap_or(u64::MAX),
+                    })
+                    .map_err(|audit_error| PatchProposalError::Audit(audit_error.to_string()))?;
+            }
+
             let event = AuditEvent {
                 kind: AuditEventKind::PatchProposed,
                 outcome: AuditOutcome::Failed,
@@ -324,6 +363,7 @@ fn assemble_repository_context(
     repository_root: impl AsRef<Path>,
     mut context_options: ContextOptions,
     additional_context: &str,
+    authorization: Option<(&str, DataClassification, &PolicySession)>,
 ) -> Result<String, PatchProposalError> {
     if additional_context.len() > MAX_PATCH_CONTEXT_BYTES {
         return Err(PatchProposalError::InvalidInput(
@@ -338,6 +378,9 @@ fn assemble_repository_context(
 
     let mut context = build_repository_context(repository_root, context_options)
         .map_err(|error| PatchProposalError::InvalidInput(error.to_string()))?;
+    if let Some((provider_id, classification, policy)) = authorization {
+        authorize_repository_sources(&context, provider_id, classification, policy)?;
+    }
     context.root = std::path::PathBuf::from(".");
     let mut serialized_context = serde_json::to_string(&context)
         .map_err(|error| PatchProposalError::InvalidInput(error.to_string()))?;
@@ -351,6 +394,81 @@ fn assemble_repository_context(
         ));
     }
     Ok(serialized_context)
+}
+
+/// Issues and validates a capability for every repository file included in context.
+fn authorize_repository_sources(
+    context: &RepositoryContext,
+    provider_id: &str,
+    classification: DataClassification,
+    policy: &PolicySession,
+) -> Result<(), PatchProposalError> {
+    let provider_authorization = policy
+        .authorize_external_model_processing(provider_id)
+        .map_err(|error| {
+            PatchProposalError::InvalidInput(format!(
+                "external model processing authorization denied: {error}"
+            ))
+        })?;
+    if !provider_authorization.authorizes_provider(provider_id) {
+        return Err(PatchProposalError::InvalidInput(
+            "external model processing authorization does not match the provider".to_owned(),
+        ));
+    }
+
+    let repository_id = format!(
+        "{:x}",
+        Sha256::digest(context.root.to_string_lossy().as_bytes())
+    );
+
+    for file in &context.files {
+        let source_uri = format!(
+            "repo://local/{repository_id}/{}",
+            encode_uri_path(&file.path)
+        );
+        let authorization = policy
+            .authorize_external_source_processing(
+                provider_id,
+                &source_uri,
+                &file.content_hash,
+                classification,
+            )
+            .map_err(|error| {
+                PatchProposalError::InvalidInput(format!(
+                    "repository source authorization denied: {error}"
+                ))
+            })?;
+
+        if !authorization.authorizes_source(
+            provider_id,
+            &source_uri,
+            &file.content_hash,
+            classification,
+        ) {
+            return Err(PatchProposalError::InvalidInput(
+                "repository source authorization does not match the included revision".to_owned(),
+            ));
+        }
+    }
+
+    Ok(())
+}
+
+fn encode_uri_path(path: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut encoded = String::with_capacity(path.len());
+
+    for byte in path.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~' | b'/') {
+            encoded.push(byte as char);
+        } else {
+            encoded.push('%');
+            encoded.push(HEX[(byte >> 4) as usize] as char);
+            encoded.push(HEX[(byte & 0x0f) as usize] as char);
+        }
+    }
+
+    encoded
 }
 
 /// Proposes and reviews a patch, then records only typed metadata.
@@ -647,9 +765,46 @@ mod tests {
             "/repository-that-does-not-exist",
             ContextOptions::default(),
             &large_context,
+            None,
         )
         .expect_err("oversized caller context");
         assert!(error.to_string().contains("additional caller context"));
+    }
+
+    #[test]
+    fn source_uri_path_segments_are_percent_encoded() {
+        assert_eq!(encode_uri_path("src/a b.rs"), "src/a%20b.rs");
+        assert_eq!(encode_uri_path("src/ü.rs"), "src/%C3%BC.rs");
+    }
+
+    #[test]
+    fn repository_backed_proposals_require_source_capabilities() {
+        use std::fs;
+        use uuid::Uuid;
+
+        let root = std::env::temp_dir().join(format!("danai-source-auth-{}", Uuid::new_v4()));
+        fs::create_dir_all(root.join("src")).expect("create source directory");
+        fs::write(root.join("src/lib.rs"), "pub fn source() {}\n").expect("write source");
+
+        let client = client(&patch(), FinishReason::Stop, usage(50));
+        let plan_step = step(RiskLevel::Low);
+        let mut policy = PolicySession::new(Policy::default()).expect("default policy");
+        let error = propose_patch_from_repository(
+            &client,
+            proposal_request(&plan_step, "Add a helper", "", false),
+            &root,
+            ContextOptions::default(),
+            &mut policy,
+        )
+        .expect_err("source capability must be denied by default");
+
+        assert!(matches!(error, PatchProposalError::InvalidInput(_)));
+        assert!(
+            error
+                .to_string()
+                .contains("external model processing authorization denied")
+        );
+        fs::remove_dir_all(root).expect("remove temporary repository");
     }
 
     #[test]
@@ -664,7 +819,11 @@ mod tests {
 
         let client = client(&patch(), FinishReason::Stop, usage(50));
         let plan_step = step(RiskLevel::Low);
-        let mut policy = PolicySession::new(Policy::default()).expect("policy");
+        let mut policy = PolicySession::new(Policy {
+            allow_external_model_processing: true,
+            ..Policy::default()
+        })
+        .expect("policy");
         let proposal = propose_patch_from_repository(
             &client,
             proposal_request(&plan_step, "Add a small helper", "", false),
@@ -679,6 +838,52 @@ mod tests {
             proposal.review.files[0].path,
             "crates/danai-core/src/lib.rs"
         );
+        fs::remove_dir_all(root).expect("remove temporary repository");
+    }
+
+    #[test]
+    fn audited_repository_source_denials_record_egress_decisions() {
+        use danai_audit::AuditLog;
+        use std::fs;
+        use uuid::Uuid;
+
+        let root = std::env::temp_dir().join(format!("danai-source-denial-{}", Uuid::new_v4()));
+        fs::create_dir_all(root.join("src")).expect("create source directory");
+        fs::write(root.join("src/lib.rs"), "pub fn source_marker() {}\n").expect("write source");
+        let path = std::env::temp_dir().join(format!(
+            "danai-source-denial-audit-{}.jsonl",
+            Uuid::new_v4()
+        ));
+        let audit = AuditLog::open(&path).expect("audit log");
+        let client = client(&patch(), FinishReason::Stop, usage(50));
+        let plan_step = step(RiskLevel::Low);
+        let mut policy = PolicySession::new(Policy::default()).expect("default policy");
+
+        let error = propose_patch_from_repository_audited(
+            &client,
+            proposal_request(&plan_step, "Add a helper", "", false),
+            &root,
+            ContextOptions::default(),
+            &mut policy,
+            &audit,
+        )
+        .expect_err("external source authorization is disabled");
+
+        assert!(matches!(error, PatchProposalError::InvalidInput(_)));
+        assert_eq!(
+            AuditLog::verify(&path).expect("audit chain").record_count,
+            2
+        );
+        let contents = fs::read_to_string(&path).expect("read audit log");
+        let records = contents.lines().collect::<Vec<_>>();
+        let egress: serde_json::Value =
+            serde_json::from_str(records[0]).expect("parse egress audit record");
+        assert_eq!(egress["event"]["kind"], "external_processing_denied_public");
+        assert_eq!(egress["event"]["outcome"], "denied");
+        assert!(!contents.contains("source_marker"));
+
+        drop(audit);
+        fs::remove_file(path).expect("remove audit log");
         fs::remove_dir_all(root).expect("remove temporary repository");
     }
 

@@ -385,6 +385,30 @@ impl Policy {
 }
 
 impl PolicySession {
+    /// Issues a provider-scoped external model processing capability.
+    pub fn authorize_external_model_processing(
+        &self,
+        provider_id: &str,
+    ) -> Result<ExternalModelProcessingAuthorization, PolicyError> {
+        self.policy.authorize_external_model_processing(provider_id)
+    }
+
+    /// Issues a provider- and source-revision-scoped external processing capability.
+    pub fn authorize_external_source_processing(
+        &self,
+        provider_id: &str,
+        source_uri: &str,
+        content_hash: &str,
+        classification: DataClassification,
+    ) -> Result<ExternalSourceAuthorization, PolicyError> {
+        self.policy.authorize_external_source_processing(
+            provider_id,
+            source_uri,
+            content_hash,
+            classification,
+        )
+    }
+
     pub fn new(policy: Policy) -> Result<Self, PolicyError> {
         if policy.max_patch_bytes == 0
             || policy.max_patch_bytes > HARD_MAX_PATCH_BYTES
@@ -734,6 +758,43 @@ mod tests {
                 .kind,
             PolicyErrorKind::PrivateSourceDenied
         );
+    }
+
+    #[test]
+    fn policy_session_source_authorization_is_default_denied_and_scope_bound() {
+        let denied = PolicySession::new(Policy::default()).expect("policy");
+        assert_eq!(
+            denied
+                .authorize_external_source_processing(
+                    "openai",
+                    "repo://local/project/src/lib.rs",
+                    &"a".repeat(64),
+                    DataClassification::Public,
+                )
+                .expect_err("external source authorization is disabled")
+                .kind,
+            PolicyErrorKind::ExternalProcessingDenied
+        );
+
+        let allowed = PolicySession::new(Policy {
+            allow_external_model_processing: true,
+            ..Policy::default()
+        })
+        .expect("permissive policy");
+        let authorization = allowed
+            .authorize_external_source_processing(
+                "openai",
+                "repo://local/project/src/lib.rs",
+                &"a".repeat(64),
+                DataClassification::Public,
+            )
+            .expect("source authorization");
+        assert!(authorization.authorizes_source(
+            "openai",
+            "repo://local/project/src/lib.rs",
+            &"a".repeat(64),
+            DataClassification::Public,
+        ));
     }
 
     #[test]
