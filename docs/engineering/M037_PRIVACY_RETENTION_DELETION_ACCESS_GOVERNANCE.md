@@ -85,9 +85,13 @@ audit records. The existing `danai-audit` log is hash-chained and metadata-only;
 the privacy contracts do not yet wire governance decisions into that log.
 
 DANAI's current local repository ingestion does not fetch remote sources. The OpenAI
-provider adapters can transmit request content when explicitly invoked; callers
-must not include private or sensitive source material without the applicable
-authorization and provider approval. Deployment operators are responsible for
+provider adapters reject requests without a provider-scoped policy capability. The
+CLI currently obtains that capability only after explicit
+`--allow-external-provider` consent. The capability is scoped to the provider, not
+to individual source classifications or revisions: callers must still apply
+`decide_data_access` using trusted source classification and private-source
+authorization before composing a request. Sensitive and restricted data must not
+be sent externally. Deployment operators are responsible for
 choosing data residency, reviewing provider processing and retention terms, securing
 local storage and backups, and recording approved egress destinations.
 
