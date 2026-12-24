@@ -460,8 +460,7 @@ mod tests {
         let outside_instruction = outside.path().join("AGENTS.md");
         fs::write(&outside_instruction, "untrusted external instructions")
             .expect("outside instruction file");
-        symlink(&outside_instruction, root.path().join("AGENTS.md"))
-            .expect("instruction symlink");
+        symlink(&outside_instruction, root.path().join("AGENTS.md")).expect("instruction symlink");
 
         let inventory = RepositoryScanner::scan(root.path(), ScanOptions::default())
             .expect("repository scan succeeds");
