@@ -500,7 +500,8 @@ mod tests {
     fn rejects_unknown_finish_reason() {
         let body = br#"{"model":"gpt-4.1-mini","choices":[{"message":{"content":"x"},"finish_reason":"content_filter"}],"usage":{"prompt_tokens":2,"completion_tokens":1,"total_tokens":3}}"#.to_vec();
         let provider =
-            OpenAiProvider::new("k", descriptor(), transport(200, body), authorization()).expect("provider");
+            OpenAiProvider::new("k", descriptor(), transport(200, body), authorization())
+                .expect("provider");
         assert_eq!(
             provider
                 .complete(&request())
