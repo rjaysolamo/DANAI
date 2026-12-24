@@ -1,9 +1,7 @@
 //! Persistent, hash-chained task lifecycle ledger.
 //!
-//! The task ledger stores bounded lifecycle metadata. The memory ledger stores
-//! validated, task-scoped engineering memory records and evidence hashes; it
-//! never stores prompts, raw source content, tool arguments, provider output,
-//! or credentials.
+//! The task ledger stores bounded lifecycle metadata only. It never stores
+//! prompts, repository contents, tool arguments, provider output, or credentials.
 
 #![forbid(unsafe_code)]
 
