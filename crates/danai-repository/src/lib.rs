@@ -280,7 +280,9 @@ fn scan_explicit_paths(
 
         let relative = Path::new(path_text);
         if relative.is_absolute()
-            || relative.components().any(|component| !matches!(component, Component::Normal(_)))
+            || relative
+                .components()
+                .any(|component| !matches!(component, Component::Normal(_)))
             || path_text.contains(['\\', ':'])
             || path_to_slash_string(relative).as_deref() != Some(path_text.as_str())
             || relative.components().count() > options.max_depth
@@ -296,7 +298,9 @@ fn scan_explicit_paths(
             Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => metadata,
             Ok(_) => continue,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(error).context("failed to inspect allowlisted repository file"),
+            Err(error) => {
+                return Err(error).context("failed to inspect allowlisted repository file");
+            }
         };
         let canonical = fs::canonicalize(&candidate)
             .context("failed to resolve allowlisted repository file")?;
@@ -543,12 +547,9 @@ mod tests {
         fs::write(root.path().join("other.rs"), "not tracked").expect("untracked file");
         let allowed = BTreeSet::from(["ignored.rs".to_owned()]);
 
-        let inventory = RepositoryScanner::scan_paths(
-            root.path(),
-            ScanOptions::default(),
-            &allowed,
-        )
-        .expect("explicit tracked scan");
+        let inventory =
+            RepositoryScanner::scan_paths(root.path(), ScanOptions::default(), &allowed)
+                .expect("explicit tracked scan");
 
         assert_eq!(inventory.total_files, 1);
         assert_eq!(inventory.files[0].path, "ignored.rs");
@@ -561,12 +562,12 @@ mod tests {
         fs::write(outside.path().join("outside.rs"), "outside").expect("outside source");
         fs::write(root.path().join("inside.rs"), "inside").expect("inside source");
         #[cfg(unix)]
-        symlink(outside.path().join("outside.rs"), root.path().join("linked.rs"))
-            .expect("source symlink");
-        let mut allowed = BTreeSet::from([
-            "../outside.rs".to_owned(),
-            "inside.rs".to_owned(),
-        ]);
+        symlink(
+            outside.path().join("outside.rs"),
+            root.path().join("linked.rs"),
+        )
+        .expect("source symlink");
+        let mut allowed = BTreeSet::from(["../outside.rs".to_owned(), "inside.rs".to_owned()]);
         #[cfg(unix)]
         allowed.insert("linked.rs".to_owned());
 
