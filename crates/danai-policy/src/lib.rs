@@ -187,10 +187,7 @@ pub struct TrainingDataExportAuthorization {
 }
 
 fn validate_authorization_scope(value: &str) -> Result<(), PolicyError> {
-    if value.trim().is_empty()
-        || value.len() > 1_024
-        || value.chars().any(char::is_control)
-    {
+    if value.trim().is_empty() || value.len() > 1_024 || value.chars().any(char::is_control) {
         return Err(PolicyError::new(
             PolicyErrorKind::InvalidAuthorizationScope,
             "authorization scope is empty or invalid",
