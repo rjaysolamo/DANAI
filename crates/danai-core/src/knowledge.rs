@@ -679,7 +679,7 @@ mod tests {
                 1,
                 None,
                 None,
-                "\\0",
+                "\0",
             ),
             Err(KnowledgeError::InvalidText)
         );
