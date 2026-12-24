@@ -55,3 +55,12 @@ Keep public APIs small and intentional. Prefer explicit serializable boundary ty
 ## 6. Crate extraction criteria
 
 Create a separate crate when it has a distinct trust boundary, independent testing or release needs, a stable reusable interface, dependencies that should be isolated, or multiple consumers. Otherwise, prefer a module.
+
+
+## Evaluation evidence persistence
+
+The `danai-core::evaluation` manifest and run contracts remain provider-neutral.
+The `danai-evaluation-store` crate is a separate local persistence adapter.
+It depends inward on `danai-core`, verifies pinned manifests and complete
+one-result-per-task runs, and stores immutable records in its own hash-chained
+ledger. It does not execute providers or benchmark workloads.
