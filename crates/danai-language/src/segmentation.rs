@@ -893,10 +893,12 @@ mod tests {
         assert_eq!(result.parser_status, ParserStatus::Fallback);
         assert_eq!(result.parser_name, "bounded-yaml-entry-boundaries");
         assert_eq!(result.segments.len(), 2);
-        assert!(result
-            .segments
-            .iter()
-            .all(|segment| segment.kind == SegmentKind::ConfigurationEntry));
+        assert!(
+            result
+                .segments
+                .iter()
+                .all(|segment| segment.kind == SegmentKind::ConfigurationEntry)
+        );
     }
 
     #[test]
