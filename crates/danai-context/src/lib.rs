@@ -543,7 +543,10 @@ mod tests {
         assert_eq!(context.total_bytes, 10);
         assert_eq!(context.omitted_files, 1);
         assert_eq!(context.file_outcomes[0].path, "b.rs");
-        assert_eq!(context.file_outcomes[0].reason, ContextSkipReason::BudgetExceeded);
+        assert_eq!(
+            context.file_outcomes[0].reason,
+            ContextSkipReason::BudgetExceeded
+        );
         assert!(context.truncated);
     }
 
