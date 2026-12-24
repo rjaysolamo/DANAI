@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 const GENESIS_HASH: &str = "0000000000000000000000000000000000000000000000000000000000000000";
-pub const MAX_EVALUATION_LEDGER_RECORD_BYTES: usize = 1024 * 1024;
+pub const MAX_EVALUATION_LEDGER_RECORD_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_EVALUATION_LEDGER_BYTES: u64 = 512 * 1024 * 1024;
 pub const MAX_EVALUATION_LEDGER_RECORDS: u64 = 100_000;
 
@@ -766,6 +766,7 @@ mod tests {
         drop(store);
         let reopened = EvaluationStore::open_existing(&path).expect("reopen");
         assert_eq!(reopened.get_manifest(&digest).expect("get after reopen"), manifest);
+        drop(reopened);
         let _ = fs::remove_file(path);
     }
 
@@ -790,6 +791,12 @@ mod tests {
             1
         );
         drop(store);
+        let reopened = EvaluationStore::open_existing(&path).expect("reopen run ledger");
+        assert_eq!(
+            reopened.report(&run_id).expect("report after reopen"),
+            run.report(&manifest).expect("domain report")
+        );
+        drop(reopened);
         let _ = fs::remove_file(path);
     }
 
@@ -921,6 +928,24 @@ mod tests {
         fs::write(&path, bytes).expect("tamper");
         assert_eq!(
             EvaluationStore::open(&path).expect_err("corrupt").kind,
+            EvaluationStoreErrorKind::CorruptLedger
+        );
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn rejects_truncated_evaluation_ledger_records() {
+        let path = temp_path("truncated");
+        let store = EvaluationStore::open(&path).expect("open");
+        store.register_manifest(manifest()).expect("register");
+        drop(store);
+        let mut bytes = fs::read(&path).expect("read");
+        bytes.pop();
+        fs::write(&path, bytes).expect("truncate record");
+        assert_eq!(
+            EvaluationStore::open(&path)
+                .expect_err("truncated record")
+                .kind,
             EvaluationStoreErrorKind::CorruptLedger
         );
         let _ = fs::remove_file(path);
