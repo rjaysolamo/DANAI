@@ -436,8 +436,8 @@ fn validate_content(value: &str) -> Result<(), KnowledgeError> {
     if value.len() > MAX_EVIDENCE_CONTENT_BYTES {
         return Err(KnowledgeError::TextTooLarge);
     }
-    if value.chars().any(|character| character == '\\0'
-        || (character.is_control() && !matches!(character, '\\n' | '\\r' | '\\t')))
+    if value.chars().any(|character| character == '\0'
+        || (character.is_control() && !matches!(character, '\n' | '\r' | '\t')))
     {
         return Err(KnowledgeError::InvalidText);
     }
