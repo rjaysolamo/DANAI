@@ -476,12 +476,14 @@ mod tests {
             .expect("untracked documentation");
         let allowed = BTreeSet::from(["tracked.md".to_owned()]);
 
-        let result =
-            ingest_repository_for_paths(root.path(), &options(), &allowed, None)
-                .expect("tracked ingestion");
+        let result = ingest_repository_for_paths(root.path(), &options(), &allowed, None)
+            .expect("tracked ingestion");
 
         assert_eq!(result.catalog.sources.len(), 1);
-        assert_eq!(result.catalog.sources[0].uri, "repo://owner/project/tracked.md");
+        assert_eq!(
+            result.catalog.sources[0].uri,
+            "repo://owner/project/tracked.md"
+        );
     }
 
     #[test]
@@ -492,19 +494,15 @@ mod tests {
         let mut configured = options();
         configured.repository_uri = "docs://vendor/api".to_owned();
 
-        let result =
-            ingest_configured_documentation(root.path(), &configured, &allowed, None)
-                .expect("configured documentation ingestion");
+        let result = ingest_configured_documentation(root.path(), &configured, &allowed, None)
+            .expect("configured documentation ingestion");
 
         assert_eq!(result.catalog.sources.len(), 1);
         assert_eq!(
             result.catalog.sources[0].kind,
             KnowledgeSourceKind::Documentation
         );
-        assert_eq!(
-            result.catalog.sources[0].uri,
-            "docs://vendor/api/README.md"
-        );
+        assert_eq!(result.catalog.sources[0].uri, "docs://vendor/api/README.md");
     }
 
     #[test]
@@ -513,9 +511,7 @@ mod tests {
         fs::write(root.path().join("secrets.json"), "{}").expect("file");
         let allowed = BTreeSet::from(["secrets.json".to_owned()]);
 
-        assert!(
-            ingest_configured_documentation(root.path(), &options(), &allowed, None).is_err()
-        );
+        assert!(ingest_configured_documentation(root.path(), &options(), &allowed, None).is_err());
     }
 
     #[test]
