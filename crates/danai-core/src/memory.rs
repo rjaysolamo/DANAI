@@ -711,7 +711,7 @@ mod tests {
             task_id,
             "Document the verified parser boundary",
             artifacts(task_id, &scope),
-            100,
+            110,
         )
         .expect("valid proposed memory")
     }
@@ -847,6 +847,18 @@ mod tests {
         assert_eq!(
             EngineeringMemory::proposed(scope, task_id, "lesson", evidence, 100),
             Err(MemoryError::EvidenceScopeMismatch)
+        );
+    }
+
+    #[test]
+    fn rejects_artifacts_recorded_after_the_memory_snapshot() {
+        let task_id = TaskId::new();
+        let scope = scope();
+        let mut evidence = artifacts(task_id, &scope);
+        evidence[0].recorded_at_unix_ms = 111;
+        assert_eq!(
+            EngineeringMemory::proposed(scope, task_id, "lesson", evidence, 110),
+            Err(MemoryError::StaleEvidence)
         );
     }
 
