@@ -502,6 +502,38 @@ mod tests {
     }
 
     #[test]
+    fn query_term_count_is_bounded() {
+        let catalog = KnowledgeCatalog::new(Vec::new(), Vec::new()).expect("empty catalog");
+        let text = (0..MAX_QUERY_TERMS + 1)
+            .map(|index| format!("term_{index}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert_eq!(
+            retrieve(&catalog, &RetrievalQuery::new(text), None).unwrap_err(),
+            RetrievalError::TooManyQueryTerms
+        );
+    }
+
+    #[test]
+    fn repository_language_path_and_symbol_filters_are_applied() {
+        let catalog = catalog_with_chunks(&[
+            ("repo://org/app", "rev-a", "Rust retrieval implementation"),
+        ]);
+        let mut query = RetrievalQuery::new("retrieval");
+        query.filters.repository_uri = Some("repo://org/app".to_owned());
+        query.filters.revision = Some("rev-a".to_owned());
+        query.filters.path_prefix = Some("src/".to_owned());
+        query.filters.language = Some("rust".to_owned());
+        query.filters.symbol = Some("RETRIEVE".to_owned());
+        let response = retrieve(&catalog, &query, None).expect("filtered retrieval");
+        assert_eq!(response.hits.len(), 1);
+
+        query.filters.language = Some("go".to_owned());
+        let response = retrieve(&catalog, &query, None).expect("unmatched language filter");
+        assert!(response.hits.is_empty());
+    }
+
+    #[test]
     fn empty_indexes_return_no_results() {
         let catalog = KnowledgeCatalog::new(Vec::new(), Vec::new()).expect("empty catalog");
         let response =
