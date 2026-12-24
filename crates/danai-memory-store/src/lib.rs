@@ -10,7 +10,10 @@ mod deletion;
 pub use deletion::{DeletionProgressSnapshot, DeletionStore, DeletionStoreVerification};
 
 use danai_core::TaskId;
-use danai_core::memory::{EngineeringMemory, MemoryError, MemoryScope};
+use danai_core::memory::{
+    EngineeringMemory, MemoryActor, MemoryActorKind, MemoryError, MemoryScope,
+};
+use danai_core::privacy::{DeletionTarget, DeletionTargetStatus, DerivedDataKind};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -183,6 +186,51 @@ impl MemoryStore {
             };
             Ok(())
         })
+    }
+
+    /// Applies the in-ledger deletion target for one engineering memory record.
+    ///
+    /// The actor must be an authenticated human supplied by the host. This
+    /// operation persists a tombstone; external indexes and datasets must be
+    /// processed separately through their own adapters.
+    pub fn delete_memory_target(
+        &self,
+        target: &DeletionTarget,
+        actor: MemoryActor,
+        occurred_at_unix_ms: u64,
+        derived_artifact_ids: Vec<String>,
+    ) -> Result<DeletionTargetStatus, MemoryStoreError> {
+        if target.kind != DerivedDataKind::MemoryRecord
+            || target.id.trim().is_empty()
+            || target.id.len() > 256
+            || target.id.chars().any(char::is_control)
+        {
+            return Err(MemoryStoreError::new(
+                MemoryStoreErrorKind::InvalidRecord,
+                "target must identify one valid memory record",
+            ));
+        }
+        actor.validate().map_err(map_memory_error)?;
+        if actor.kind != MemoryActorKind::Human {
+            return Err(map_memory_error(MemoryError::HumanFeedbackRequired));
+        }
+
+        let mut memory = match self.get(&target.id) {
+            Ok(memory) => memory,
+            Err(error) if error.kind == MemoryStoreErrorKind::NotFound => {
+                return Ok(DeletionTargetStatus::NotFound);
+            }
+            Err(error) => return Err(error),
+        };
+        if memory.deleted {
+            return Ok(DeletionTargetStatus::Deleted);
+        }
+
+        memory
+            .deletion_directive(actor, occurred_at_unix_ms, derived_artifact_ids)
+            .map_err(map_memory_error)?;
+        self.put(memory)?;
+        Ok(DeletionTargetStatus::Deleted)
     }
 
     pub fn get(&self, memory_id: &str) -> Result<EngineeringMemory, MemoryStoreError> {
@@ -632,6 +680,119 @@ mod tests {
 
     fn human() -> MemoryActor {
         MemoryActor::new(MemoryActorKind::Human, "reviewer").expect("human")
+    }
+
+    #[test]
+    fn memory_deletion_target_persists_human_audited_tombstone() {
+        let path = temp_path("memory-delete");
+        let store = MemoryStore::open(&path).expect("open");
+        let memory = proposed();
+        store.insert(memory.clone()).expect("insert");
+        let target = DeletionTarget {
+            kind: DerivedDataKind::MemoryRecord,
+            id: memory.id.clone(),
+        };
+        let status = store
+            .delete_memory_target(
+                &target,
+                MemoryActor::new(MemoryActorKind::Human, "reviewer").expect("human"),
+                120,
+                vec!["index:memory-1".to_owned()],
+            )
+            .expect("delete memory target");
+        assert_eq!(status, DeletionTargetStatus::Deleted);
+        let deleted = store.get(&memory.id).expect("get tombstone");
+        assert!(deleted.deleted);
+        assert_eq!(deleted.deletion_targets, vec!["index:memory-1"]);
+        assert!(store.list_scoped(&memory.scope, memory.task_id).expect("retrieve").is_empty());
+        assert_eq!(store.verify().expect("verify").record_count, 2);
+        drop(store);
+
+        let reopened = MemoryStore::open_existing(&path).expect("reopen");
+        assert!(reopened.get(&memory.id).expect("persisted tombstone").deleted);
+        drop(reopened);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn memory_deletion_target_is_idempotent_and_reports_missing_records() {
+        let path = temp_path("memory-delete-idempotent");
+        let store = MemoryStore::open(&path).expect("open");
+        let memory = proposed();
+        store.insert(memory.clone()).expect("insert");
+        let target = DeletionTarget {
+            kind: DerivedDataKind::MemoryRecord,
+            id: memory.id.clone(),
+        };
+        let actor = MemoryActor::new(MemoryActorKind::Human, "reviewer").expect("human");
+        assert_eq!(
+            store
+                .delete_memory_target(&target, actor.clone(), 120, Vec::new())
+                .expect("first delete"),
+            DeletionTargetStatus::Deleted
+        );
+        assert_eq!(
+            store
+                .delete_memory_target(&target, actor.clone(), 130, Vec::new())
+                .expect("repeat delete"),
+            DeletionTargetStatus::Deleted
+        );
+        let missing = DeletionTarget {
+            kind: DerivedDataKind::MemoryRecord,
+            id: "missing-memory-id".to_owned(),
+        };
+        assert_eq!(
+            store
+                .delete_memory_target(&missing, actor, 140, Vec::new())
+                .expect("missing target"),
+            DeletionTargetStatus::NotFound
+        );
+        assert_eq!(store.verify().expect("verify").record_count, 2);
+        drop(store);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn memory_deletion_target_rejects_other_target_kinds_and_non_human_actors() {
+        let path = temp_path("memory-delete-reject");
+        let store = MemoryStore::open(&path).expect("open");
+        let memory = proposed();
+        store.insert(memory.clone()).expect("insert");
+        let index_target = DeletionTarget {
+            kind: DerivedDataKind::RetrievalIndex,
+            id: "index-1".to_owned(),
+        };
+        assert_eq!(
+            store
+                .delete_memory_target(
+                    &index_target,
+                    MemoryActor::new(MemoryActorKind::Human, "reviewer").expect("human"),
+                    120,
+                    Vec::new(),
+                )
+                .expect_err("reject index target")
+                .kind,
+            MemoryStoreErrorKind::InvalidRecord
+        );
+        let memory_target = DeletionTarget {
+            kind: DerivedDataKind::MemoryRecord,
+            id: memory.id,
+        };
+        assert_eq!(
+            store
+                .delete_memory_target(
+                    &memory_target,
+                    MemoryActor::new(MemoryActorKind::Agent, "agent").expect("agent"),
+                    120,
+                    Vec::new(),
+                )
+                .expect_err("reject agent actor")
+                .kind,
+            MemoryStoreErrorKind::InvalidRecord
+        );
+        assert_eq!(store.verify().expect("verify").record_count, 1);
+        drop(store);
+        let _ = fs::remove_file(path);
     }
 
     #[test]
