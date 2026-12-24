@@ -512,8 +512,13 @@ mod tests {
 
     #[test]
     fn rejects_newline_in_key() {
-        let error = OpenAiProvider::new("bad\nkey", descriptor(), transport(200, response()), authorization())
-            .expect_err("invalid key");
+        let error = OpenAiProvider::new(
+            "bad\nkey",
+            descriptor(),
+            transport(200, response()),
+            authorization(),
+        )
+        .expect_err("invalid key");
         assert_eq!(error.kind, ModelErrorKind::Authentication);
     }
 }
