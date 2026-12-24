@@ -19,6 +19,7 @@ pub const MAX_DELETION_TARGETS: usize = 10_000;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DataClassification {
+    Unknown,
     Public,
     Private,
     Sensitive,
@@ -57,6 +58,7 @@ pub struct DataAccessRequest {
 #[serde(rename_all = "snake_case")]
 pub enum DataAccessDecision {
     Allowed,
+    DeniedUnclassifiedData,
     DeniedPrivateSource,
     DeniedSensitiveData,
     DeniedRestrictedData,
@@ -70,6 +72,10 @@ pub enum DataAccessDecision {
 /// authorization facts and issue its own capability before performing I/O.
 #[must_use]
 pub fn decide_data_access(request: DataAccessRequest) -> DataAccessDecision {
+    if request.classification == DataClassification::Unknown {
+        return DataAccessDecision::DeniedUnclassifiedData;
+    }
+
     if request.classification == DataClassification::Restricted {
         return DataAccessDecision::DeniedRestrictedData;
     }
@@ -303,6 +309,33 @@ mod tests {
             training_approved: false,
             export_approved: false,
             external_processing_approved: false,
+        }
+    }
+
+    #[test]
+    fn unknown_classification_is_denied_for_every_operation_even_with_approvals() {
+        for operation in [
+            DataOperation::Ingest,
+            DataOperation::Retrieve,
+            DataOperation::Memory,
+            DataOperation::Evaluate,
+            DataOperation::Train,
+            DataOperation::ExternalProcess,
+            DataOperation::Export,
+        ] {
+            let request = DataAccessRequest {
+                classification: DataClassification::Unknown,
+                operation,
+                private_source_authorized: true,
+                sensitive_data_approved: true,
+                training_approved: true,
+                export_approved: true,
+                external_processing_approved: true,
+            };
+            assert_eq!(
+                decide_data_access(request),
+                DataAccessDecision::DeniedUnclassifiedData
+            );
         }
     }
 

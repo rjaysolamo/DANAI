@@ -12,10 +12,14 @@ lifecycle enforcement points still require integration.
 ## Classification and access rules
 
 Classifications are assigned by a trusted operator or source adapter. Unknown
-or missing classification must never be treated as public.
+or missing classification must never be treated as public. The domain model now
+represents this state explicitly as `DataClassification::Unknown`, and
+`decide_data_access` returns `DeniedUnclassifiedData` for every operation,
+even when approval claims are set.
 
 | Classification | Default behavior |
 |---|---|
+| Unknown | Denied for every operation until a trusted operator or source adapter assigns a classification. |
 | Public | May be used locally; training, export, and external processing each require their own explicit approval. |
 | Private | Requires the existing policy-issued private repository read capability. Training, export, and external processing remain separately gated. |
 | Sensitive | Requires explicit approval for local use; external processing is denied. |
