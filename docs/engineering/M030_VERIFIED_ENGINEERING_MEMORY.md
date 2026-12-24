@@ -97,3 +97,10 @@ copy of a source, invoke external adapters, stop re-ingestion, or prove backup a
 third-party deletion. A trusted host must authenticate the actor/adapter before
 calling the status update API and only record deleted/not-found after the owning
 system confirms that outcome.
+
+The memory ledger now also implements the `MemoryRecord` deletion target.
+`MemoryStore::delete_memory_target` requires a human actor supplied by the
+trusted host, writes the existing domain deletion directive into the append-only
+memory ledger, and returns `deleted` only after persistence succeeds. Repeated
+deletion is idempotent; an absent memory record returns `not_found`. This adapter
+does not process retrieval-index, embedding, cache, evaluation, or dataset targets.
