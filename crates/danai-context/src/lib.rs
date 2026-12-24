@@ -52,10 +52,26 @@ pub struct ContextFile {
     pub redacted: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContextSkipReason {
+    Oversized,
+    Unreadable,
+    Binary,
+    BudgetExceeded,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextFileOutcome {
+    pub path: String,
+    pub reason: ContextSkipReason,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RepositoryContext {
     pub root: PathBuf,
     pub files: Vec<ContextFile>,
+    pub file_outcomes: Vec<ContextFileOutcome>,
     pub total_bytes: usize,
     pub omitted_files: usize,
     pub truncated: bool,
@@ -78,6 +94,7 @@ pub fn build_repository_context(
         },
     )?;
     let mut files = Vec::new();
+    let mut file_outcomes = Vec::new();
     let mut total_bytes = 0_usize;
     let mut omitted_files = 0_usize;
     let mut truncated = inventory.truncated;
@@ -86,16 +103,28 @@ pub fn build_repository_context(
         if record.size_bytes > options.max_file_bytes as u64 {
             omitted_files = omitted_files.saturating_add(1);
             truncated = true;
+            file_outcomes.push(ContextFileOutcome {
+                path: record.path.clone(),
+                reason: ContextSkipReason::Oversized,
+            });
             continue;
         }
 
         let Some(source) = read_inventoried_file(&inventory.root, record, options.max_file_bytes)?
         else {
             omitted_files = omitted_files.saturating_add(1);
+            file_outcomes.push(ContextFileOutcome {
+                path: record.path.clone(),
+                reason: ContextSkipReason::Unreadable,
+            });
             continue;
         };
         let Ok(source_text) = String::from_utf8(source.clone()) else {
             omitted_files = omitted_files.saturating_add(1);
+            file_outcomes.push(ContextFileOutcome {
+                path: record.path.clone(),
+                reason: ContextSkipReason::Binary,
+            });
             continue;
         };
 
@@ -104,6 +133,10 @@ pub fn build_repository_context(
         if total_bytes.saturating_add(content_bytes) > options.max_total_bytes {
             omitted_files = omitted_files.saturating_add(1);
             truncated = true;
+            file_outcomes.push(ContextFileOutcome {
+                path: record.path.clone(),
+                reason: ContextSkipReason::BudgetExceeded,
+            });
             continue;
         }
 
@@ -122,6 +155,7 @@ pub fn build_repository_context(
     Ok(RepositoryContext {
         root: inventory.root,
         files,
+        file_outcomes,
         total_bytes,
         omitted_files,
         truncated,
