@@ -753,6 +753,43 @@ mod tests {
     }
 
     #[test]
+    fn policy_session_source_authorization_is_default_denied_and_scope_bound() {
+        let denied = PolicySession::new(Policy::default()).expect("policy");
+        assert_eq!(
+            denied
+                .authorize_external_source_processing(
+                    "openai",
+                    "repo://local/project/src/lib.rs",
+                    &"a".repeat(64),
+                    DataClassification::Public,
+                )
+                .expect_err("external source authorization is disabled")
+                .kind,
+            PolicyErrorKind::ExternalProcessingDenied
+        );
+
+        let allowed = PolicySession::new(Policy {
+            allow_external_model_processing: true,
+            ..Policy::default()
+        })
+        .expect("permissive policy");
+        let authorization = allowed
+            .authorize_external_source_processing(
+                "openai",
+                "repo://local/project/src/lib.rs",
+                &"a".repeat(64),
+                DataClassification::Public,
+            )
+            .expect("source authorization");
+        assert!(authorization.authorizes_source(
+            "openai",
+            "repo://local/project/src/lib.rs",
+            &"a".repeat(64),
+            DataClassification::Public,
+        ));
+    }
+
+    #[test]
     fn privacy_capabilities_are_default_denied_and_scope_bound() {
         let defaults = Policy::default();
         assert_eq!(
