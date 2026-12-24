@@ -20,12 +20,16 @@ pub const MAX_DENIED_PATHS: usize = 256;
 pub const MAX_REPOSITORY_PATH_BYTES: usize = 4096;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct Policy {
     pub allow_repository_reads: bool,
     /// Whether private repository content may be read after explicit caller authorization.
     #[serde(default)]
     pub allow_private_repository_reads: bool,
+    pub allow_sensitive_local_processing: bool,
+    pub allow_external_model_processing: bool,
+    pub allow_training_data_use: bool,
+    pub allow_training_data_export: bool,
     pub allow_patch_proposals: bool,
     pub allow_patch_application: bool,
     pub allow_verification: bool,
@@ -41,6 +45,10 @@ impl Default for Policy {
         Self {
             allow_repository_reads: true,
             allow_private_repository_reads: false,
+            allow_sensitive_local_processing: false,
+            allow_external_model_processing: false,
+            allow_training_data_use: false,
+            allow_training_data_export: false,
             allow_patch_proposals: true,
             allow_patch_application: false,
             allow_verification: true,
@@ -110,6 +118,11 @@ pub enum PolicyErrorKind {
     VerificationNotDeclared,
     InvalidRequest,
     PrivateSourceDenied,
+    SensitiveDataDenied,
+    ExternalProcessingDenied,
+    TrainingDataUseDenied,
+    TrainingDataExportDenied,
+    InvalidAuthorizationScope,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -146,7 +159,84 @@ pub struct PolicySession {
 /// Unforgeable capability returned only by an explicitly permissive policy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PrivateSourceAuthorization {
-    _private: (),
+    repository_uri: String,
+}
+
+/// Capability scoped to one repository for local sensitive-data processing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SensitiveLocalProcessingAuthorization {
+    repository_uri: String,
+}
+
+/// Capability scoped to one named provider for external model processing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExternalModelProcessingAuthorization {
+    provider_id: String,
+}
+
+/// Capability scoped to one dataset for training use.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrainingDataUseAuthorization {
+    dataset_id: String,
+}
+
+/// Capability scoped to one dataset for export.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrainingDataExportAuthorization {
+    dataset_id: String,
+}
+
+fn validate_authorization_scope(value: &str) -> Result<(), PolicyError> {
+    if value.trim().is_empty()
+        || value.len() > 1_024
+        || value.chars().any(char::is_control)
+    {
+        return Err(PolicyError::new(
+            PolicyErrorKind::InvalidAuthorizationScope,
+            "authorization scope is empty or invalid",
+        ));
+    }
+    Ok(())
+}
+
+impl PrivateSourceAuthorization {
+    #[must_use]
+    pub fn authorizes_repository(&self, repository_uri: &str) -> bool {
+        self.repository_uri == repository_uri
+    }
+
+    #[must_use]
+    pub fn repository_uri(&self) -> &str {
+        &self.repository_uri
+    }
+}
+
+impl SensitiveLocalProcessingAuthorization {
+    #[must_use]
+    pub fn authorizes_repository(&self, repository_uri: &str) -> bool {
+        self.repository_uri == repository_uri
+    }
+}
+
+impl ExternalModelProcessingAuthorization {
+    #[must_use]
+    pub fn authorizes_provider(&self, provider_id: &str) -> bool {
+        self.provider_id == provider_id
+    }
+}
+
+impl TrainingDataUseAuthorization {
+    #[must_use]
+    pub fn authorizes_dataset(&self, dataset_id: &str) -> bool {
+        self.dataset_id == dataset_id
+    }
+}
+
+impl TrainingDataExportAuthorization {
+    #[must_use]
+    pub fn authorizes_dataset(&self, dataset_id: &str) -> bool {
+        self.dataset_id == dataset_id
+    }
 }
 
 impl Policy {
@@ -156,7 +246,9 @@ impl Policy {
     /// and the dedicated private-source policy flag to be enabled.
     pub fn authorize_private_repository_read(
         &self,
+        repository_uri: &str,
     ) -> Result<PrivateSourceAuthorization, PolicyError> {
+        validate_authorization_scope(repository_uri)?;
         if !self.allow_repository_reads || !self.allow_private_repository_reads {
             return Err(PolicyError::new(
                 PolicyErrorKind::PrivateSourceDenied,
@@ -164,7 +256,73 @@ impl Policy {
             ));
         }
 
-        Ok(PrivateSourceAuthorization { _private: () })
+        Ok(PrivateSourceAuthorization {
+            repository_uri: repository_uri.to_owned(),
+        })
+    }
+
+    pub fn authorize_sensitive_local_processing(
+        &self,
+        repository_uri: &str,
+    ) -> Result<SensitiveLocalProcessingAuthorization, PolicyError> {
+        validate_authorization_scope(repository_uri)?;
+        if !self.allow_sensitive_local_processing {
+            return Err(PolicyError::new(
+                PolicyErrorKind::SensitiveDataDenied,
+                "sensitive local processing is disabled by policy",
+            ));
+        }
+        Ok(SensitiveLocalProcessingAuthorization {
+            repository_uri: repository_uri.to_owned(),
+        })
+    }
+
+    pub fn authorize_external_model_processing(
+        &self,
+        provider_id: &str,
+    ) -> Result<ExternalModelProcessingAuthorization, PolicyError> {
+        validate_authorization_scope(provider_id)?;
+        if !self.allow_external_model_processing {
+            return Err(PolicyError::new(
+                PolicyErrorKind::ExternalProcessingDenied,
+                "external model processing is disabled by policy",
+            ));
+        }
+        Ok(ExternalModelProcessingAuthorization {
+            provider_id: provider_id.to_owned(),
+        })
+    }
+
+    pub fn authorize_training_data_use(
+        &self,
+        dataset_id: &str,
+    ) -> Result<TrainingDataUseAuthorization, PolicyError> {
+        validate_authorization_scope(dataset_id)?;
+        if !self.allow_training_data_use {
+            return Err(PolicyError::new(
+                PolicyErrorKind::TrainingDataUseDenied,
+                "training data use is disabled by policy",
+            ));
+        }
+        Ok(TrainingDataUseAuthorization {
+            dataset_id: dataset_id.to_owned(),
+        })
+    }
+
+    pub fn authorize_training_data_export(
+        &self,
+        dataset_id: &str,
+    ) -> Result<TrainingDataExportAuthorization, PolicyError> {
+        validate_authorization_scope(dataset_id)?;
+        if !self.allow_training_data_export {
+            return Err(PolicyError::new(
+                PolicyErrorKind::TrainingDataExportDenied,
+                "training data export is disabled by policy",
+            ));
+        }
+        Ok(TrainingDataExportAuthorization {
+            dataset_id: dataset_id.to_owned(),
+        })
     }
 }
 
@@ -490,7 +648,7 @@ mod tests {
     fn private_repository_authorization_is_disabled_by_default() {
         assert_eq!(
             Policy::default()
-                .authorize_private_repository_read()
+                .authorize_private_repository_read("repo://owner/project")
                 .expect_err("private reads are disabled")
                 .kind,
             PolicyErrorKind::PrivateSourceDenied
@@ -500,7 +658,11 @@ mod tests {
             allow_private_repository_reads: true,
             ..Policy::default()
         };
-        assert!(policy.authorize_private_repository_read().is_ok());
+        let authorization = policy
+            .authorize_private_repository_read("repo://owner/project")
+            .expect("private read is authorized");
+        assert!(authorization.authorizes_repository("repo://owner/project"));
+        assert!(!authorization.authorizes_repository("repo://other/project"));
 
         let reads_disabled = Policy {
             allow_repository_reads: false,
@@ -509,7 +671,7 @@ mod tests {
         };
         assert_eq!(
             reads_disabled
-                .authorize_private_repository_read()
+                .authorize_private_repository_read("repo://owner/project")
                 .expect_err("repository reads are disabled")
                 .kind,
             PolicyErrorKind::PrivateSourceDenied
