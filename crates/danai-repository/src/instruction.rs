@@ -100,6 +100,7 @@ pub enum InstructionError {
     ContentTooLarge,
     DigestMismatch,
     DuplicatePath,
+    NonCanonicalOrder,
     InstructionSetTooLarge,
 }
 
@@ -235,8 +236,13 @@ impl RepositoryInstructionSet {
 
         for record in &self.records {
             record.validate()?;
-            if previous_path.is_some_and(|path| path >= record.path()) {
-                return Err(InstructionError::DuplicatePath);
+            if let Some(path) = previous_path {
+                if path == record.path() {
+                    return Err(InstructionError::DuplicatePath);
+                }
+                if path > record.path() {
+                    return Err(InstructionError::NonCanonicalOrder);
+                }
             }
             previous_path = Some(record.path());
             total_bytes = total_bytes
@@ -298,6 +304,6 @@ impl RepositoryInstructionSet {
             records: vec![readme, agents],
         };
 
-        assert_eq!(set.validate(), Err(InstructionError::DuplicatePath));
+        assert_eq!(set.validate(), Err(InstructionError::NonCanonicalOrder));
     }
 
