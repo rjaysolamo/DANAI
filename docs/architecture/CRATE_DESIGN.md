@@ -38,6 +38,8 @@ Start with the minimum vertical slice, likely danai-core, danai-config, danai-ap
 ## 4. Dependency rules
 
 1. Core domain types do not depend on infrastructure adapters.
+2. Patch proposal orchestration may depend on provider-neutral `danai-core::privacy`
+   contracts to gate repository context before model-request construction.
 2. Provider adapters implement model contracts and enforce provider-scoped egress capabilities at the outbound boundary; application logic does not import provider SDKs.
 3. Git-host adapters implement repository contracts; orchestration does not depend on GitHub-specific types.
 4. Tool execution passes through policy and capability checks.
