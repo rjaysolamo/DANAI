@@ -29,9 +29,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-fn authorize_openai_external_processing() -> Result<ExternalModelProcessingAuthorization> {
+fn authorize_openai_external_processing(
+    allow_external_provider: bool,
+) -> Result<ExternalModelProcessingAuthorization> {
     Policy {
-        allow_external_model_processing: true,
+        allow_external_model_processing: allow_external_provider,
         ..Policy::default()
     }
     .authorize_external_model_processing("openai")
@@ -979,7 +981,7 @@ fn main() -> Result<()> {
                     },
                 };
                 let transport = Arc::new(OpenAiHttpTransport::new()?);
-                let authorization = authorize_openai_external_processing()?;
+                let authorization = authorize_openai_external_processing(allow_external_provider)?;
                 let provider = OpenAiResponsesProvider::from_env(
                     descriptor.clone(),
                     transport,
@@ -1151,7 +1153,7 @@ fn main() -> Result<()> {
                     },
                 };
                 let transport = Arc::new(OpenAiHttpTransport::new()?);
-                let authorization = authorize_openai_external_processing()?;
+                let authorization = authorize_openai_external_processing(allow_external_provider)?;
                 let provider = OpenAiResponsesProvider::from_env(
                     descriptor.clone(),
                     transport,
