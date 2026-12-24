@@ -14,7 +14,10 @@ use danai_repository::Language;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
-use crate::{ContextOptions, ContextSkipReason, RepositoryContext, build_repository_context};
+use crate::{
+    ContextOptions, ContextSkipReason, RepositoryContext, build_repository_context,
+    build_repository_context_for_paths,
+};
 
 const MAX_REPOSITORY_URI_BYTES: usize = 1_024;
 const MAX_REVISION_BYTES: usize = 180;
@@ -86,6 +89,53 @@ pub fn ingest_repository(
 
     let context = build_repository_context(root, options.context)?;
     build_catalog(&context, options, previous)
+}
+
+/// Ingests only repository-relative paths supplied by a trusted source-control adapter.
+///
+/// This is the preferred entry point for Git-tracked source files. The caller
+/// obtains the allowlist from trusted VCS metadata; the scanner independently
+/// validates each path and preserves symlink and traversal protections.
+pub fn ingest_repository_for_paths(
+    root: impl AsRef<Path>,
+    options: &IngestionOptions,
+    allowed_paths: &BTreeSet<String>,
+    previous: Option<&KnowledgeCatalog>,
+) -> Result<RepositoryIngestion> {
+    validate_options(options)?;
+    let context = build_repository_context_for_paths(root, options.context, allowed_paths)?;
+    build_catalog(&context, options, previous)
+}
+
+/// Ingests an explicitly configured local documentation source.
+///
+/// Every allowlisted path must be a Markdown or README document. The caller
+/// supplies a stable source URI and revision, so external documentation roots
+/// can be represented without fetching remote content or executing files.
+pub fn ingest_configured_documentation(
+    root: impl AsRef<Path>,
+    options: &IngestionOptions,
+    allowed_paths: &BTreeSet<String>,
+    previous: Option<&KnowledgeCatalog>,
+) -> Result<RepositoryIngestion> {
+    if allowed_paths.is_empty()
+        || allowed_paths
+            .iter()
+            .any(|path| !is_configured_documentation_path(path))
+    {
+        bail!("configured documentation paths must contain Markdown or README files");
+    }
+
+    ingest_repository_for_paths(root, options, allowed_paths, previous)
+}
+
+fn is_configured_documentation_path(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    lower.ends_with(".md")
+        || lower.ends_with(".mdx")
+        || Path::new(path)
+            .file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case("readme"))
 }
 
 fn validate_options(options: &IngestionOptions) -> Result<()> {
@@ -394,6 +444,60 @@ mod tests {
         assert!(!chunk.content.contains("sensitive-value"));
         assert_eq!(chunk.source_id, source.id);
         assert_eq!(result.outcomes[0].kind, IngestionOutcomeKind::Indexed);
+        let persisted = result.catalog.to_json().expect("catalog serialization");
+        assert!(persisted.contains("[REDACTED]"));
+        assert!(!persisted.contains("sensitive-value"));
+    }
+
+    #[test]
+    fn ingests_only_explicitly_tracked_files_even_when_gitignored() {
+        let root = tempfile::tempdir().expect("repository");
+        fs::write(root.path().join(".gitignore"), "tracked.md\\n").expect("ignore rule");
+        fs::write(root.path().join("tracked.md"), "# Tracked").expect("tracked documentation");
+        fs::write(root.path().join("untracked.md"), "# Untracked")
+            .expect("untracked documentation");
+        let allowed = BTreeSet::from(["tracked.md".to_owned()]);
+
+        let result =
+            ingest_repository_for_paths(root.path(), &options(), &allowed, None)
+                .expect("tracked ingestion");
+
+        assert_eq!(result.catalog.sources.len(), 1);
+        assert_eq!(result.catalog.sources[0].uri, "repo://owner/project/tracked.md");
+    }
+
+    #[test]
+    fn ingests_an_explicitly_configured_documentation_root() {
+        let root = tempfile::tempdir().expect("documentation root");
+        fs::write(root.path().join("README.md"), "# API reference").expect("documentation");
+        let allowed = BTreeSet::from(["README.md".to_owned()]);
+        let mut configured = options();
+        configured.repository_uri = "docs://vendor/api".to_owned();
+
+        let result =
+            ingest_configured_documentation(root.path(), &configured, &allowed, None)
+                .expect("configured documentation ingestion");
+
+        assert_eq!(result.catalog.sources.len(), 1);
+        assert_eq!(
+            result.catalog.sources[0].kind,
+            KnowledgeSourceKind::Documentation
+        );
+        assert_eq!(
+            result.catalog.sources[0].uri,
+            "docs://vendor/api/README.md"
+        );
+    }
+
+    #[test]
+    fn configured_documentation_rejects_non_document_paths() {
+        let root = tempfile::tempdir().expect("documentation root");
+        fs::write(root.path().join("secrets.json"), "{}").expect("file");
+        let allowed = BTreeSet::from(["secrets.json".to_owned()]);
+
+        assert!(
+            ingest_configured_documentation(root.path(), &options(), &allowed, None).is_err()
+        );
     }
 
     #[test]
