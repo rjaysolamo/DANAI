@@ -273,8 +273,12 @@ fn validate_update(
         || next.audit[..previous.audit.len()] != previous.audit
         || next.feedback.len() < previous.feedback.len()
         || next.feedback[..previous.feedback.len()] != previous.feedback
-        || (previous.deleted && !next.deleted)
-        || (previous.superseded_by.is_some() && next.superseded_by != previous.superseded_by)
+        || next.supersedes != previous.supersedes
+        || (previous.deleted
+            && (!next.deleted || next.deletion_targets != previous.deletion_targets))
+        || (previous.superseded_by.is_some()
+            && (next.superseded_by != previous.superseded_by
+                || next.correction_targets != previous.correction_targets))
     {
         return Err(MemoryStoreError::new(
             MemoryStoreErrorKind::InvalidRecord,
@@ -618,6 +622,22 @@ mod tests {
         fs::write(&path, bytes).expect("tamper");
         assert_eq!(
             MemoryStore::open(&path).expect_err("tamper").kind,
+            MemoryStoreErrorKind::CorruptLedger
+        );
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn rejects_incomplete_trailing_records() {
+        let path = temp_path("truncated");
+        let store = MemoryStore::open(&path).expect("open");
+        store.insert(proposed()).expect("insert");
+        drop(store);
+        let mut bytes = fs::read(&path).expect("read");
+        bytes.pop();
+        fs::write(&path, bytes).expect("truncate record terminator");
+        assert_eq!(
+            MemoryStore::open(&path).expect_err("incomplete record").kind,
             MemoryStoreErrorKind::CorruptLedger
         );
         let _ = fs::remove_file(path);
