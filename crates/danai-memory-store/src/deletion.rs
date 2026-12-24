@@ -3,7 +3,10 @@
 //! This store records adapter-reported outcomes. It does not execute deletion
 //! in external systems and never treats a pending or blocked target as complete.
 
-use super::{MemoryStoreError, MemoryStoreErrorKind, MAX_MEMORY_LEDGER_BYTES, MAX_MEMORY_LEDGER_RECORD_BYTES, MAX_MEMORY_LEDGER_RECORDS};
+use super::{
+    MAX_MEMORY_LEDGER_BYTES, MAX_MEMORY_LEDGER_RECORD_BYTES, MAX_MEMORY_LEDGER_RECORDS,
+    MemoryStoreError, MemoryStoreErrorKind,
+};
 use danai_core::privacy::{DeletionRequest, DeletionTargetStatus};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
@@ -195,10 +198,7 @@ impl DeletionStore {
         })
     }
 
-    pub fn get(
-        &self,
-        request_id: &str,
-    ) -> Result<DeletionProgressSnapshot, MemoryStoreError> {
+    pub fn get(&self, request_id: &str) -> Result<DeletionProgressSnapshot, MemoryStoreError> {
         self.with_shared(|file| {
             let state = load_state(file)?;
             state.requests.get(request_id).cloned().ok_or_else(|| {
@@ -210,9 +210,7 @@ impl DeletionStore {
         })
     }
 
-    pub fn list_incomplete(
-        &self,
-    ) -> Result<Vec<DeletionProgressSnapshot>, MemoryStoreError> {
+    pub fn list_incomplete(&self) -> Result<Vec<DeletionProgressSnapshot>, MemoryStoreError> {
         self.with_shared(|file| {
             let state = load_state(file)?;
             Ok(state
@@ -250,10 +248,7 @@ impl DeletionStore {
         operation: impl FnOnce(&mut File) -> Result<T, MemoryStoreError>,
     ) -> Result<T, MemoryStoreError> {
         let mut file = self.file.lock().map_err(|_| {
-            MemoryStoreError::new(
-                MemoryStoreErrorKind::Lock,
-                "deletion store mutex poisoned",
-            )
+            MemoryStoreError::new(MemoryStoreErrorKind::Lock, "deletion store mutex poisoned")
         })?;
         FileExt::lock_exclusive(&*file).map_err(|error| {
             MemoryStoreError::new(MemoryStoreErrorKind::Lock, error.to_string())
@@ -273,10 +268,7 @@ impl DeletionStore {
         operation: impl FnOnce(&mut File) -> Result<T, MemoryStoreError>,
     ) -> Result<T, MemoryStoreError> {
         let mut file = self.file.lock().map_err(|_| {
-            MemoryStoreError::new(
-                MemoryStoreErrorKind::Lock,
-                "deletion store mutex poisoned",
-            )
+            MemoryStoreError::new(MemoryStoreErrorKind::Lock, "deletion store mutex poisoned")
         })?;
         FileExt::lock_shared(&*file).map_err(|error| {
             MemoryStoreError::new(MemoryStoreErrorKind::Lock, error.to_string())
@@ -300,10 +292,7 @@ pub struct DeletionStoreVerification {
     pub head_hash: String,
 }
 
-fn status_transition_allowed(
-    current: DeletionTargetStatus,
-    next: DeletionTargetStatus,
-) -> bool {
+fn status_transition_allowed(current: DeletionTargetStatus, next: DeletionTargetStatus) -> bool {
     matches!(
         (current, next),
         (
@@ -454,11 +443,7 @@ fn load_state(file: &mut File) -> Result<DeletionLedgerState, MemoryStoreError> 
                 "deletion ledger hash does not match its contents",
             ));
         }
-        apply_event(
-            &mut state,
-            record.event,
-            record.occurred_at_unix_ms,
-        )?;
+        apply_event(&mut state, record.event, record.occurred_at_unix_ms)?;
         state.record_count = record.sequence;
         state.head_hash = record.hash;
     }
@@ -767,7 +752,10 @@ mod tests {
         let mut request = request();
         request.statuses[0] = DeletionTargetStatus::Deleted;
         assert_eq!(
-            store.insert(request).expect_err("pre-completed request").kind,
+            store
+                .insert(request)
+                .expect_err("pre-completed request")
+                .kind,
             MemoryStoreErrorKind::InvalidRecord
         );
         assert_eq!(store.verify().expect("verify").request_count, 0);
@@ -840,9 +828,7 @@ mod tests {
         bytes[position] = b'X';
         fs::write(&path, bytes).expect("tamper");
         assert_eq!(
-            DeletionStore::open(&path)
-                .expect_err("corrupt ledger")
-                .kind,
+            DeletionStore::open(&path).expect_err("corrupt ledger").kind,
             MemoryStoreErrorKind::CorruptLedger
         );
         let _ = fs::remove_file(path);
