@@ -42,9 +42,10 @@ documentation fetching and Git-host API integration are separate adapters.
   present in persisted JSON.
 - Evidence trust is always `untrusted`; a scan or successful ingestion does
   not authorize execution or promote evidence to trusted status.
-- Private repositories are rejected unless the caller explicitly marks the
-  source private and supplies the authorization flag. The caller is responsible
-  for obtaining that authorization from the applicable policy boundary.
+- Private repositories are rejected unless the caller supplies a
+  `PrivateSourceAuthorization` capability issued by `danai-policy`. Private
+  reads are disabled by default and require both repository reads and the
+  dedicated private-source policy setting.
 - No content is uploaded to a model provider or remote service by this module.
 
 ## Refresh and deletion behavior
@@ -77,6 +78,5 @@ or infer private/public visibility. The explicit path adapter can ingest
 tracked files only when the caller supplies a complete, trusted VCS inventory.
 Discovery mode cannot distinguish an untracked file from a tracked file by
 itself. Newly ignored paths that were never present in a previous catalog are
-not emitted as per-file ignored outcomes. Private-source authorization is a
-caller-supplied gate today and still needs integration with DANAI's central
-policy/authorization boundary before production use.
+not emitted as per-file ignored outcomes. Private-source authorization is enforced through a policy-issued capability;
+callers must obtain that capability from the configured policy boundary.
