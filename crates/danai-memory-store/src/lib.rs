@@ -822,6 +822,159 @@ mod tests {
     }
 
     #[test]
+    fn persist_correction_atomically_supersedes_and_reopens_replacement() {
+        let path = temp_path("memory-correction");
+        let store = MemoryStore::open(&path).expect("open");
+        let mut original = proposed();
+        approve(&mut original);
+        store.insert(original.clone()).expect("insert original");
+
+        let replacement = original
+            .corrected(
+                "Corrected engineering lesson",
+                original.artifacts.clone(),
+                human(),
+                150,
+                "clarified the root cause",
+            )
+            .expect("replacement");
+        let directive = store
+            .persist_correction(
+                &original.id,
+                replacement.clone(),
+                human(),
+                160,
+                vec![
+                    "vector-index:old-memory".to_owned(),
+                    "dataset:old-memory".to_owned(),
+                ],
+            )
+            .expect("persist correction");
+
+        assert_eq!(directive.superseded_memory_id, original.id);
+        assert_eq!(directive.replacement_memory_id, replacement.id);
+        assert_eq!(
+            directive.derived_artifact_ids,
+            vec![
+                "vector-index:old-memory".to_owned(),
+                "dataset:old-memory".to_owned(),
+            ]
+        );
+        let superseded = store.get(&original.id).expect("superseded record");
+        assert_eq!(
+            superseded.superseded_by.as_deref(),
+            Some(replacement.id.as_str())
+        );
+        assert_eq!(
+            superseded.correction_targets,
+            directive.derived_artifact_ids
+        );
+        assert_eq!(
+            store.get(&replacement.id).expect("replacement record"),
+            replacement
+        );
+        let scoped = store
+            .list_scoped(&original.scope, original.task_id)
+            .expect("scoped memories");
+        assert_eq!(scoped.len(), 1);
+        assert_eq!(scoped[0].id, replacement.id);
+        // One create event plus one atomic correction event.
+        assert_eq!(store.verify().expect("verify").record_count, 2);
+
+        drop(store);
+        let reopened = MemoryStore::open_existing(&path).expect("reopen");
+        assert_eq!(reopened.verify().expect("verify reopened").record_count, 2);
+        assert_eq!(
+            reopened
+                .get(&original.id)
+                .expect("reopened superseded record")
+                .superseded_by
+                .as_deref(),
+            Some(replacement.id.as_str())
+        );
+        assert_eq!(
+            reopened.get(&replacement.id).expect("reopened replacement"),
+            replacement
+        );
+        assert_eq!(
+            reopened
+                .list_scoped(&original.scope, original.task_id)
+                .expect("reopened scoped memories")
+                .len(),
+            1
+        );
+        drop(reopened);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn persist_correction_rejects_non_human_actor_without_partial_write() {
+        let path = temp_path("memory-correction-actor");
+        let store = MemoryStore::open(&path).expect("open");
+        let mut original = proposed();
+        approve(&mut original);
+        store.insert(original.clone()).expect("insert original");
+        let replacement = original
+            .corrected(
+                "Corrected lesson",
+                original.artifacts.clone(),
+                human(),
+                150,
+                "correction requested",
+            )
+            .expect("replacement");
+        let agent = MemoryActor::new(MemoryActorKind::Agent, "agent").expect("agent");
+
+        assert_eq!(
+            store
+                .persist_correction(&original.id, replacement.clone(), agent, 160, Vec::new())
+                .expect_err("agent cannot persist correction")
+                .kind,
+            MemoryStoreErrorKind::InvalidRecord
+        );
+        assert!(store.get(&original.id).expect("original unchanged").superseded_by.is_none());
+        assert_eq!(
+            store.get(&replacement.id).expect_err("replacement not written").kind,
+            MemoryStoreErrorKind::NotFound
+        );
+        assert_eq!(store.verify().expect("verify").record_count, 1);
+        drop(store);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn persist_correction_rejects_cross_task_replacement_without_partial_write() {
+        let path = temp_path("memory-correction-scope");
+        let store = MemoryStore::open(&path).expect("open");
+        let original = proposed();
+        store.insert(original.clone()).expect("insert original");
+        let mut replacement = proposed();
+        replacement.supersedes = Some(original.id.clone());
+
+        assert_eq!(
+            store
+                .persist_correction(
+                    &original.id,
+                    replacement.clone(),
+                    human(),
+                    160,
+                    vec!["vector-index:old-memory".to_owned()],
+                )
+                .expect_err("cross-task replacement must be rejected")
+                .kind,
+            MemoryStoreErrorKind::InvalidRecord
+        );
+        assert!(store.get(&original.id).expect("original unchanged").superseded_by.is_none());
+        assert_eq!(
+            store.get(&replacement.id).expect_err("replacement not written").kind,
+            MemoryStoreErrorKind::NotFound
+        );
+        assert_eq!(store.verify().expect("verify").record_count, 1);
+        drop(store);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
     fn memory_deletion_target_persists_human_audited_tombstone() {
         let path = temp_path("memory-delete");
         let store = MemoryStore::open(&path).expect("open");
