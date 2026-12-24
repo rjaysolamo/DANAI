@@ -164,6 +164,7 @@ pub struct SemanticMatch {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RetrievalError {
     InvalidQuery,
+    TooManyQueryTerms,
     InvalidFilter,
     InvalidBudget,
     InvalidCatalog,
