@@ -14,7 +14,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use danai_repository::Language;
 
-use crate::{ContextOptions, RepositoryContext, build_repository_context};
+use crate::{ContextOptions, ContextSkipReason, RepositoryContext, build_repository_context};
+use std::path::{Component, PathBuf};
 
 const MAX_REPOSITORY_URI_BYTES: usize = 1_024;
 const MAX_REVISION_BYTES: usize = 180;
@@ -61,6 +62,11 @@ pub enum IngestionOutcomeKind {
     Unchanged,
     Changed,
     Removed,
+    Ignored,
+    Binary,
+    Oversized,
+    Unreadable,
+    BudgetExceeded,
 }
 
 /// One deterministic outcome for a repository-relative path.
@@ -216,20 +222,48 @@ fn build_catalog(
         });
     }
 
-    // Preserve previous evidence and turn sources absent from this complete
-    // inventory into tombstones. The scanner's ignore and sensitive-path rules
-    // are applied before this comparison.
+    // Preserve previous evidence and classify paths that are no longer indexed.
+    // A path that still exists but is excluded by scanner policy is not confused
+    // with a physical deletion.
+    let mut reported_skips = BTreeSet::new();
     for source in sources.values_mut().filter(|source| {
         source.uri.starts_with(&prefix) && !current_uris.contains(&source.uri)
     }) {
-        if source.lifecycle != SourceLifecycle::Deleted {
-            source.lifecycle = SourceLifecycle::Deleted;
-            source.indexing_state = IndexingState::Deleted;
-            let path = source.uri.strip_prefix(&prefix).unwrap_or_default().to_owned();
+        if source.lifecycle == SourceLifecycle::Deleted {
+            continue;
+        }
+        let path = source.uri.strip_prefix(&prefix).unwrap_or_default().to_owned();
+        let skip_reason = context
+            .file_outcomes
+            .iter()
+            .find(|outcome| outcome.path == path)
+            .map(|outcome| outcome.reason);
+        let (kind, lifecycle, indexing_state) = match skip_reason {
+            Some(reason) => {
+                reported_skips.insert(path.clone());
+                let kind = outcome_for_skip(reason);
+                (kind, SourceLifecycle::Stale, IndexingState::Stale)
+            }
+            None if path_exists(&context.root, &path) => {
+                (IngestionOutcomeKind::Ignored, SourceLifecycle::Deleted, IndexingState::Deleted)
+            }
+            None => (IngestionOutcomeKind::Removed, SourceLifecycle::Deleted, IndexingState::Deleted),
+        };
+        source.lifecycle = lifecycle;
+        source.indexing_state = indexing_state;
+        outcomes.push(IngestionOutcome {
+            path,
+            kind,
+            source_id: Some(source.id.clone()),
+        });
+    }
+
+    for skipped in &context.file_outcomes {
+        if !reported_skips.contains(&skipped.path) {
             outcomes.push(IngestionOutcome {
-                path,
-                kind: IngestionOutcomeKind::Removed,
-                source_id: Some(source.id.clone()),
+                path: skipped.path.clone(),
+                kind: outcome_for_skip(skipped.reason),
+                source_id: None,
             });
         }
     }
@@ -253,6 +287,25 @@ fn build_catalog(
         omitted_files: context.omitted_files,
         truncated: context.truncated,
     })
+}
+
+fn outcome_for_skip(reason: ContextSkipReason) -> IngestionOutcomeKind {
+    match reason {
+        ContextSkipReason::Oversized => IngestionOutcomeKind::Oversized,
+        ContextSkipReason::Unreadable => IngestionOutcomeKind::Unreadable,
+        ContextSkipReason::Binary => IngestionOutcomeKind::Binary,
+        ContextSkipReason::BudgetExceeded => IngestionOutcomeKind::BudgetExceeded,
+    }
+}
+
+fn path_exists(root: &std::path::Path, path: &str) -> bool {
+    let relative = PathBuf::from(path);
+    if relative.is_absolute()
+        || relative.components().any(|component| !matches!(component, Component::Normal(_)))
+    {
+        return false;
+    }
+    std::fs::symlink_metadata(root.join(relative)).is_ok()
 }
 
 fn is_documentation_path(path: &str, language: Language) -> bool {
