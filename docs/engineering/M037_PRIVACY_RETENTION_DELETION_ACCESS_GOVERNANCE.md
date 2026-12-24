@@ -119,9 +119,15 @@ The first concrete target adapter is `MemoryStore::delete_memory_target`
 for `DerivedDataKind::MemoryRecord`. It requires a human actor from the trusted
 host, persists an auditable tombstone in the memory ledger, is idempotent, and
 returns `not_found` for an absent record. The host can then persist that reported
-result in `DeletionStore`. No retrieval-index, embedding, cache, evaluation, or
-dataset-export deletion adapter exists yet; these targets must remain pending or
-blocked until their owning stores provide one.
+result in `DeletionStore`. The `EvaluationStore::delete_evaluation_target`
+adapter now handles `DerivedDataKind::EvaluationExample` using the evaluation-run
+digest as its target ID. It persists a reporter/timestamp tombstone and excludes
+the run from reads, reports, and manifest-scoped listings, including after
+reopen; deleted run IDs cannot be re-ingested. This is logical invalidation, not
+physical erasure: historical run bytes remain in the append-only ledger. Physical
+purging/compaction and dataset-export deletion are not implemented. Retrieval-index,
+embedding, and cache targets must remain pending or blocked until their owning
+stores provide adapters.
 
 The target list should include all known copies: raw files, chunks, embeddings,
 retrieval indexes, caches, memory records, evaluation examples, and dataset exports.

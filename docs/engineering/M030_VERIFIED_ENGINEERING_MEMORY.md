@@ -98,6 +98,16 @@ third-party deletion. A trusted host must authenticate the actor/adapter before
 calling the status update API and only record deleted/not-found after the owning
 system confirms that outcome.
 
+The `danai-evaluation-store` adapter now accepts `EvaluationExample` deletion
+targets identified by the deterministic evaluation-run digest. It appends an
+audited tombstone and excludes that run from direct reads, reports, and
+manifest-scoped run lists; replay restores the exclusion, and the same run cannot
+be re-ingested. This is logical invalidation only: the append-only ledger retains
+historical bytes. It does not erase raw benchmark fixtures (which are not stored
+in this ledger), manifests, external dataset exports, or backups. Physical
+purging/compaction and dataset-export adapters remain separate work, and the
+host must authenticate the reporter before invoking the adapter.
+
 The memory ledger now also implements the `MemoryRecord` deletion target.
 `MemoryStore::delete_memory_target` requires a human actor supplied by the
 trusted host, writes the existing domain deletion directive into the append-only

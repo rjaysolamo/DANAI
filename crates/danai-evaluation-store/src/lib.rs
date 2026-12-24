@@ -7,10 +7,11 @@
 #![forbid(unsafe_code)]
 
 use danai_core::evaluation::{BenchmarkManifest, EvaluationError, EvaluationReport, EvaluationRun};
+use danai_core::privacy::{DeletionTarget, DeletionTargetStatus, DerivedDataKind};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt::{Display, Formatter};
 use std::fs::{self, File, OpenOptions};
@@ -91,6 +92,11 @@ pub struct EvaluationStoreVerification {
 enum EvaluationLedgerEvent {
     ManifestRegistered(BenchmarkManifest),
     RunRecorded(EvaluationRun),
+    RunDeleted {
+        run_id: String,
+        reported_by: String,
+        occurred_at_unix_ms: u64,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -114,6 +120,7 @@ struct LedgerState {
     manifests: BTreeMap<String, BenchmarkManifest>,
     manifest_versions: BTreeMap<(String, String), String>,
     runs: BTreeMap<String, EvaluationRun>,
+    deleted_runs: BTreeSet<String>,
     record_count: u64,
     head_hash: String,
 }
@@ -211,6 +218,13 @@ impl EvaluationStore {
                 .map_err(map_evaluation_error)?;
             let run_id = run_digest(&run)?;
 
+            if state.deleted_runs.contains(&run_id) {
+                return Err(EvaluationStoreError::new(
+                    EvaluationStoreErrorKind::InvalidRecord,
+                    "a deleted evaluation run cannot be recorded again",
+                ));
+            }
+
             if let Some(existing) = state.runs.get(&run_id) {
                 if existing == &run {
                     return Ok(run_id);
@@ -223,6 +237,53 @@ impl EvaluationStore {
 
             append_event(file, &state, EvaluationLedgerEvent::RunRecorded(run))?;
             Ok(run_id)
+        })
+    }
+
+    /// Logically invalidates one stored evaluation example identified by its run digest.
+    ///
+    /// The host must authenticate the reporter before calling this method. The
+    /// append-only ledger retains its historical bytes; this tombstone excludes
+    /// the run from every read/report path but is not physical erasure.
+    pub fn delete_evaluation_target(
+        &self,
+        target: &DeletionTarget,
+        reported_by: &str,
+        occurred_at_unix_ms: u64,
+    ) -> Result<DeletionTargetStatus, EvaluationStoreError> {
+        if target.kind != DerivedDataKind::EvaluationExample {
+            return Err(EvaluationStoreError::new(
+                EvaluationStoreErrorKind::InvalidRecord,
+                "target must identify an evaluation example",
+            ));
+        }
+        validate_digest(&target.id)?;
+        validate_reporter(reported_by)?;
+        if occurred_at_unix_ms == 0 {
+            return Err(EvaluationStoreError::new(
+                EvaluationStoreErrorKind::InvalidRecord,
+                "deletion timestamp must be non-zero",
+            ));
+        }
+
+        self.with_exclusive(|file| {
+            let state = load_state(file)?;
+            if state.deleted_runs.contains(&target.id) {
+                return Ok(DeletionTargetStatus::Deleted);
+            }
+            if !state.runs.contains_key(&target.id) {
+                return Ok(DeletionTargetStatus::NotFound);
+            }
+            append_event(
+                file,
+                &state,
+                EvaluationLedgerEvent::RunDeleted {
+                    run_id: target.id.clone(),
+                    reported_by: reported_by.to_owned(),
+                    occurred_at_unix_ms,
+                },
+            )?;
+            Ok(DeletionTargetStatus::Deleted)
         })
     }
 
@@ -250,6 +311,12 @@ impl EvaluationStore {
         validate_digest(run_id)?;
         self.with_shared(|file| {
             let state = load_state(file)?;
+            if state.deleted_runs.contains(run_id) {
+                return Err(EvaluationStoreError::new(
+                    EvaluationStoreErrorKind::NotFound,
+                    "evaluation run does not exist",
+                ));
+            }
             state.runs.get(run_id).cloned().ok_or_else(|| {
                 EvaluationStoreError::new(
                     EvaluationStoreErrorKind::NotFound,
@@ -275,8 +342,11 @@ impl EvaluationStore {
             }
             Ok(state
                 .runs
-                .values()
-                .filter(|run| run.manifest_sha256 == manifest_sha256)
+                .iter()
+                .filter(|(run_id, run)| {
+                    run.manifest_sha256 == manifest_sha256 && !state.deleted_runs.contains(*run_id)
+                })
+                .map(|(_, run)| run)
                 .cloned()
                 .collect())
         })
@@ -287,6 +357,12 @@ impl EvaluationStore {
         validate_digest(run_id)?;
         self.with_shared(|file| {
             let state = load_state(file)?;
+            if state.deleted_runs.contains(run_id) {
+                return Err(EvaluationStoreError::new(
+                    EvaluationStoreErrorKind::NotFound,
+                    "evaluation run does not exist",
+                ));
+            }
             let run = state.runs.get(run_id).ok_or_else(|| {
                 EvaluationStoreError::new(
                     EvaluationStoreErrorKind::NotFound,
@@ -309,7 +385,7 @@ impl EvaluationStore {
             Ok(EvaluationStoreVerification {
                 record_count: state.record_count,
                 manifest_count: state.manifests.len(),
-                run_count: state.runs.len(),
+                run_count: state.runs.len().saturating_sub(state.deleted_runs.len()),
                 head_hash: state.head_hash,
             })
         })
@@ -367,6 +443,19 @@ impl EvaluationStore {
             (Ok(_), Err(error)) => Err(error),
         }
     }
+}
+
+fn validate_reporter(reported_by: &str) -> Result<(), EvaluationStoreError> {
+    if reported_by.trim().is_empty()
+        || reported_by.len() > 256
+        || reported_by.chars().any(char::is_control)
+    {
+        return Err(EvaluationStoreError::new(
+            EvaluationStoreErrorKind::InvalidRecord,
+            "evaluation deletion reporter ID is invalid",
+        ));
+    }
+    Ok(())
 }
 
 fn map_evaluation_error(error: EvaluationError) -> EvaluationStoreError {
@@ -590,6 +679,33 @@ fn apply_event(
                 ));
             }
             state.runs.insert(digest, run);
+        }
+        EvaluationLedgerEvent::RunDeleted {
+            run_id,
+            reported_by,
+            occurred_at_unix_ms,
+        } => {
+            validate_digest(&run_id).map_err(|_| {
+                EvaluationStoreError::new(
+                    EvaluationStoreErrorKind::CorruptLedger,
+                    "deleted evaluation run ID is invalid",
+                )
+            })?;
+            validate_reporter(&reported_by).map_err(|_| {
+                EvaluationStoreError::new(
+                    EvaluationStoreErrorKind::CorruptLedger,
+                    "evaluation deletion reporter is invalid",
+                )
+            })?;
+            if occurred_at_unix_ms == 0
+                || !state.runs.contains_key(&run_id)
+                || !state.deleted_runs.insert(run_id)
+            {
+                return Err(EvaluationStoreError::new(
+                    EvaluationStoreErrorKind::CorruptLedger,
+                    "evaluation deletion event is invalid or duplicated",
+                ));
+            }
         }
     }
     Ok(())
@@ -910,6 +1026,111 @@ mod tests {
                 .len(),
             1
         );
+        drop(store);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn evaluation_deletion_target_hides_run_and_persists_tombstone() {
+        let path = temp_path("delete-run");
+        let store = EvaluationStore::open(&path).expect("open");
+        let manifest = manifest();
+        let manifest_digest = store.register_manifest(manifest.clone()).expect("register");
+        let run = run(&manifest, [9_000, 8_000]);
+        let run_id = store.record_run(run.clone()).expect("record");
+        let target = DeletionTarget {
+            kind: DerivedDataKind::EvaluationExample,
+            id: run_id.clone(),
+        };
+
+        assert_eq!(
+            store
+                .delete_evaluation_target(&target, "privacy-operator", 300)
+                .expect("delete target"),
+            DeletionTargetStatus::Deleted
+        );
+        assert_eq!(
+            store
+                .delete_evaluation_target(&target, "privacy-operator", 301)
+                .expect("idempotent delete"),
+            DeletionTargetStatus::Deleted
+        );
+        assert_eq!(
+            store
+                .get_run(&run_id)
+                .expect_err("deleted run is hidden")
+                .kind,
+            EvaluationStoreErrorKind::NotFound
+        );
+        assert_eq!(
+            store
+                .report(&run_id)
+                .expect_err("deleted report is hidden")
+                .kind,
+            EvaluationStoreErrorKind::NotFound
+        );
+        assert!(
+            store
+                .list_runs_for_manifest(&manifest_digest)
+                .expect("list")
+                .is_empty()
+        );
+        assert_eq!(store.verify().expect("verify").run_count, 0);
+        assert_eq!(store.verify().expect("verify").record_count, 3);
+        drop(store);
+
+        let reopened = EvaluationStore::open_existing(&path).expect("reopen");
+        assert_eq!(
+            reopened
+                .get_run(&run_id)
+                .expect_err("tombstone replays")
+                .kind,
+            EvaluationStoreErrorKind::NotFound
+        );
+        assert_eq!(
+            reopened
+                .record_run(run)
+                .expect_err("deleted run cannot be re-ingested")
+                .kind,
+            EvaluationStoreErrorKind::InvalidRecord
+        );
+        drop(reopened);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn evaluation_deletion_rejects_wrong_kind_and_invalid_reporter() {
+        let path = temp_path("delete-invalid");
+        let store = EvaluationStore::open(&path).expect("open");
+        let wrong_kind = DeletionTarget {
+            kind: DerivedDataKind::DatasetExport,
+            id: digest("run"),
+        };
+        assert_eq!(
+            store
+                .delete_evaluation_target(&wrong_kind, "operator", 300)
+                .expect_err("wrong target kind")
+                .kind,
+            EvaluationStoreErrorKind::InvalidRecord
+        );
+        let invalid_reporter = DeletionTarget {
+            kind: DerivedDataKind::EvaluationExample,
+            id: digest("run"),
+        };
+        assert_eq!(
+            store
+                .delete_evaluation_target(&invalid_reporter, "bad\nreporter", 300)
+                .expect_err("invalid reporter")
+                .kind,
+            EvaluationStoreErrorKind::InvalidRecord
+        );
+        assert_eq!(
+            store
+                .delete_evaluation_target(&invalid_reporter, "operator", 300)
+                .expect("missing run"),
+            DeletionTargetStatus::NotFound
+        );
+        assert_eq!(store.verify().expect("verify").record_count, 0);
         drop(store);
         let _ = fs::remove_file(path);
     }
