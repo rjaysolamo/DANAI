@@ -10,9 +10,7 @@ mod deletion;
 pub use deletion::{DeletionProgressSnapshot, DeletionStore, DeletionStoreVerification};
 
 use danai_core::TaskId;
-use danai_core::memory::{
-    EngineeringMemory, MemoryActor, MemoryActorKind, MemoryError, MemoryScope,
-};
+use danai_core::memory::{EngineeringMemory, MemoryError, MemoryScope};
 use danai_core::privacy::{DeletionTarget, DeletionTargetStatus, DerivedDataKind};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
@@ -196,7 +194,7 @@ impl MemoryStore {
     pub fn delete_memory_target(
         &self,
         target: &DeletionTarget,
-        actor: MemoryActor,
+        actor: danai_core::memory::MemoryActor,
         occurred_at_unix_ms: u64,
         derived_artifact_ids: Vec<String>,
     ) -> Result<DeletionTargetStatus, MemoryStoreError> {
@@ -211,7 +209,7 @@ impl MemoryStore {
             ));
         }
         actor.validate().map_err(map_memory_error)?;
-        if actor.kind != MemoryActorKind::Human {
+        if actor.kind != danai_core::memory::MemoryActorKind::Human {
             return Err(map_memory_error(MemoryError::HumanFeedbackRequired));
         }
 
