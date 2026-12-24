@@ -1,8 +1,7 @@
 //! Coordinates registered deletion adapters and records their outcomes.
 
 use crate::{
-    DeletionProgressSnapshot, DeletionStore, MemoryStore, MemoryStoreError,
-    MemoryStoreErrorKind,
+    DeletionProgressSnapshot, DeletionStore, MemoryStore, MemoryStoreError, MemoryStoreErrorKind,
 };
 use danai_core::memory::{MemoryActor, MemoryActorKind, MemoryError};
 use danai_core::privacy::{DeletionTargetStatus, DerivedDataKind};
@@ -130,9 +129,9 @@ fn map_memory_error(error: MemoryError) -> MemoryStoreError {
 mod tests {
     use super::*;
     use crate::{DeletionStore, MemoryStore};
+    use danai_core::TaskId;
     use danai_core::memory::{MemoryActor, MemoryActorKind, MemoryScope};
     use danai_core::privacy::{DeletionRequest, DeletionTarget};
-    use danai_core::TaskId;
     use std::fs;
     use std::path::PathBuf;
 
@@ -194,7 +193,9 @@ mod tests {
 
         let coordinator = DeletionCoordinator::new(&progress, &memory, &evaluation, human())
             .expect("coordinator");
-        let report = coordinator.execute("coordinator-request", 210).expect("execute");
+        let report = coordinator
+            .execute("coordinator-request", 210)
+            .expect("execute");
         assert_eq!(report.processed_targets, 2);
         assert_eq!(report.blocked_targets, 1);
         assert_eq!(
@@ -204,11 +205,19 @@ mod tests {
         assert!(!report.snapshot.request.is_complete());
         assert!(memory.get(&record.id).expect("tombstone").deleted);
 
-        let retry = coordinator.execute("coordinator-request", 220).expect("retry");
+        let retry = coordinator
+            .execute("coordinator-request", 220)
+            .expect("retry");
         assert_eq!(retry.processed_targets, 1);
         assert_eq!(retry.blocked_targets, 1);
-        assert_eq!(retry.snapshot.request.statuses[0], DeletionTargetStatus::Deleted);
-        assert_eq!(retry.snapshot.request.statuses[1], DeletionTargetStatus::Blocked);
+        assert_eq!(
+            retry.snapshot.request.statuses[0],
+            DeletionTargetStatus::Deleted
+        );
+        assert_eq!(
+            retry.snapshot.request.statuses[1],
+            DeletionTargetStatus::Blocked
+        );
 
         drop(coordinator);
         drop(progress);
@@ -252,11 +261,18 @@ mod tests {
         let coordinator = DeletionCoordinator::new(&progress, &memory, &evaluation, human())
             .expect("coordinator");
         assert_eq!(
-            coordinator.execute("stale-request", 199).expect_err("stale").kind,
+            coordinator
+                .execute("stale-request", 199)
+                .expect_err("stale")
+                .kind,
             MemoryStoreErrorKind::InvalidRecord
         );
         assert_eq!(
-            progress.get("stale-request").expect("request").request.statuses,
+            progress
+                .get("stale-request")
+                .expect("request")
+                .request
+                .statuses,
             vec![DeletionTargetStatus::Pending]
         );
 
