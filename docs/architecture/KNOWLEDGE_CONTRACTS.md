@@ -64,3 +64,14 @@ not authenticate the human actor: that identity must be established by the host
 application before it supplies a human actor record. Deletion/correction
 directives remain requests until every registered derived store acknowledges
 invalidation.
+
+
+## Durable deletion progress
+
+`danai-core::privacy::DeletionRequest` remains the provider-neutral request
+contract. `danai-memory-store::DeletionStore` persists request snapshots and
+per-target outcomes separately from the verified-memory ledger. The adapter
+enforces one-target-at-a-time monotonic status transitions and verifies a
+hash-chained history on reopen. It records reported outcomes only; the host must
+authenticate reporters and execute each target deletion through its owning
+storage/index/dataset adapter before reporting completion.
