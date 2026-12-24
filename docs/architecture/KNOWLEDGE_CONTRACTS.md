@@ -9,7 +9,7 @@ must depend inward on these contracts rather than defining parallel schemas.
 
 ## Source identity and provenance
 
-A `KnowledgeSource` records the source kind, canonical source URI, optional
+A `KnowledgeSource` records the source kind, source URI supplied by the source adapter, optional
 revision, source content SHA-256, timestamps, media type, language, trust
 classification, indexing state, and lifecycle state. Its stable identifier is
 derived from source kind, URI, and revision. A content change at the same
