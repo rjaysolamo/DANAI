@@ -171,7 +171,9 @@ impl RepositoryScanner {
             }
 
             let metadata = entry.metadata().context("failed to read file metadata")?;
-            let path_text = path_to_slash_string(relative);
+            let Some(path_text) = path_to_slash_string(relative) else {
+                continue;
+            };
             let language = detect_language(relative);
             let is_manifest = is_manifest_name(relative.file_name().unwrap_or_default());
             let record = FileRecord {
@@ -368,14 +370,16 @@ fn detect_language(path: &Path) -> Language {
     }
 }
 
-fn path_to_slash_string(path: &Path) -> String {
-    path.components()
-        .filter_map(|component| match component {
-            Component::Normal(value) => Some(value.to_string_lossy().into_owned()),
+fn path_to_slash_string(path: &Path) -> Option<String> {
+    let components = path
+        .components()
+        .map(|component| match component {
+            Component::Normal(value) => value.to_str(),
             _ => None,
         })
-        .collect::<Vec<_>>()
-        .join("/")
+        .collect::<Option<Vec<_>>>()?;
+
+    Some(components.join("/"))
 }
 
 #[cfg(test)]
@@ -450,6 +454,28 @@ mod tests {
 
         assert_eq!(inventory.total_files, 1);
         assert_eq!(inventory.files[0].path, "main.rs");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn skips_non_utf8_paths_in_inventory() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let root = tempfile::tempdir().expect("temporary directory");
+        let invalid_name = std::ffi::OsStr::from_bytes(b"invalid-\xFF.rs");
+        assert_eq!(path_to_slash_string(Path::new(invalid_name)), None);
+        assert_eq!(
+            path_to_slash_string(Path::new("valid.rs")),
+            Some("valid.rs".to_owned())
+        );
+        fs::write(root.path().join(invalid_name), "invalid path").expect("non-UTF-8 file");
+        fs::write(root.path().join("valid.rs"), "valid path").expect("valid file");
+
+        let inventory = RepositoryScanner::scan(root.path(), ScanOptions::default())
+            .expect("repository scan succeeds");
+
+        assert_eq!(inventory.total_files, 1);
+        assert_eq!(inventory.files[0].path, "valid.rs");
     }
 
     #[cfg(unix)]
