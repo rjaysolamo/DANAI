@@ -523,14 +523,19 @@ mod tests {
     #[test]
     fn ranking_ties_use_stable_chunk_identity() {
         let catalog = catalog_with_chunks(&[
-            ("repo://org/a", "rev-a", "same retrieval words"),
-            ("repo://org/b", "rev-b", "same retrieval words"),
+            ("repo://org/a", "rev-a", "retrieval alpha"),
+            ("repo://org/b", "rev-b", "retrieval bravo"),
         ]);
-        let mut query = RetrievalQuery::new("retrieval");
-        query.filters.repository_uri = Some("repo://org/a".to_owned());
+        let query = RetrievalQuery::new("retrieval");
         let first = retrieve(&catalog, &query, None).expect("first search");
-        assert_eq!(first.hits.len(), 1);
-        assert!(first.hits[0].score > 0);
+        let second = retrieve(&catalog, &query, None).expect("second search");
+        assert_eq!(first.hits.len(), 2);
+        assert_eq!(
+            first.hits.iter().map(|hit| hit.chunk.id.as_str()).collect::<Vec<_>>(),
+            second.hits.iter().map(|hit| hit.chunk.id.as_str()).collect::<Vec<_>>()
+        );
+        assert_eq!(first.hits[0].score, first.hits[1].score);
+        assert!(first.hits[0].chunk.id < first.hits[1].chunk.id);
     }
 
     #[test]
