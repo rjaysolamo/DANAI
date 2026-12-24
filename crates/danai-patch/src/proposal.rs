@@ -459,7 +459,7 @@ fn authorize_repository_sources(
     }
 
     if !additional_context.is_empty() {
-        let source_uri = format!("repo://local/{repository_id}/__danai/caller-context");
+        let source_uri = format!("repo://local/{repository_id}/.danai/caller-context");
         let content_hash = format!("{:x}", Sha256::digest(additional_context.as_bytes()));
         let authorization = policy
             .authorize_external_source_processing(
