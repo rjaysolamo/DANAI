@@ -522,9 +522,8 @@ mod tests {
 
     #[test]
     fn repository_language_path_and_symbol_filters_are_applied() {
-        let catalog = catalog_with_chunks(&[
-            ("repo://org/app", "rev-a", "Rust retrieval implementation"),
-        ]);
+        let catalog =
+            catalog_with_chunks(&[("repo://org/app", "rev-a", "Rust retrieval implementation")]);
         let mut query = RetrievalQuery::new("retrieval");
         query.filters.repository_uri = Some("repo://org/app".to_owned());
         query.filters.revision = Some("rev-a".to_owned());
