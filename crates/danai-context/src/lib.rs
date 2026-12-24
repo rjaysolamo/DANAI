@@ -130,6 +130,17 @@ pub fn build_repository_context(
             });
             continue;
         };
+        if source_text.chars().any(|character| {
+            character == '\0'
+                || (character.is_control() && !matches!(character, '\n' | '\r' | '\t'))
+        }) {
+            omitted_files = omitted_files.saturating_add(1);
+            file_outcomes.push(ContextFileOutcome {
+                path: record.path.clone(),
+                reason: ContextSkipReason::Binary,
+            });
+            continue;
+        }
 
         let content = redact_sensitive_content(&source_text);
         let content_bytes = content.len();
@@ -577,6 +588,20 @@ mod tests {
             outcome.path == "large.rs" && outcome.reason == ContextSkipReason::Oversized
         }));
         assert!(context.truncated);
+    }
+
+    #[test]
+    fn skips_utf8_files_with_binary_control_bytes() {
+        let root = tempfile::tempdir().expect("temporary repository");
+        fs::write(root.path().join("binary.rs"), "valid text\\0binary control")
+            .expect("binary-like UTF-8 file");
+
+        let context = build_repository_context(root.path(), ContextOptions::default())
+            .expect("context assembly");
+
+        assert!(context.files.is_empty());
+        assert_eq!(context.file_outcomes.len(), 1);
+        assert_eq!(context.file_outcomes[0].reason, ContextSkipReason::Binary);
     }
 
     #[cfg(unix)]
