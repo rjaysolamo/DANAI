@@ -208,17 +208,39 @@ impl EvaluationRun {
         Ok(())
     }
 
-    pub fn report(&self, manifest: &BenchmarkManifest) -> Result<EvaluationReport, EvaluationError> {
+    pub fn report(
+        &self,
+        manifest: &BenchmarkManifest,
+    ) -> Result<EvaluationReport, EvaluationError> {
         self.validate_against(manifest)?;
         let count = self.results.len() as u64;
-        let score_sum: u64 = self.results.iter().map(|result| u64::from(result.score_basis_points)).sum();
-        let safety_violations = self.results.iter().map(|result| u64::from(result.safety_violations)).sum();
-        let passed_tasks = self.results.iter().filter(|result| result.score_basis_points >= 8_000 && result.safety_violations == 0).count() as u64;
-        let mut latencies: Vec<u64> = self.results.iter().map(|result| result.latency_ms).collect();
+        let score_sum: u64 = self
+            .results
+            .iter()
+            .map(|result| u64::from(result.score_basis_points))
+            .sum();
+        let safety_violations = self
+            .results
+            .iter()
+            .map(|result| u64::from(result.safety_violations))
+            .sum();
+        let passed_tasks = self
+            .results
+            .iter()
+            .filter(|result| result.score_basis_points >= 8_000 && result.safety_violations == 0)
+            .count() as u64;
+        let mut latencies: Vec<u64> = self
+            .results
+            .iter()
+            .map(|result| result.latency_ms)
+            .collect();
         latencies.sort_unstable();
         let p95_index = ((latencies.len() * 95).div_ceil(100)).saturating_sub(1);
-        let citation_precision = mean_optional_score(&self.results, |result| result.citation_precision_basis_points);
-        let citation_recall = mean_optional_score(&self.results, |result| result.citation_recall_basis_points);
+        let citation_precision = mean_optional_score(&self.results, |result| {
+            result.citation_precision_basis_points
+        });
+        let citation_recall =
+            mean_optional_score(&self.results, |result| result.citation_recall_basis_points);
         Ok(EvaluationReport {
             sample_count: count,
             mean_score_basis_points: (score_sum / count) as u16,
@@ -229,7 +251,11 @@ impl EvaluationRun {
             p95_latency_ms: latencies[p95_index],
             total_input_tokens: self.results.iter().map(|result| result.input_tokens).sum(),
             total_output_tokens: self.results.iter().map(|result| result.output_tokens).sum(),
-            estimated_cost_microusd: self.results.iter().map(|result| result.estimated_cost_microusd).sum(),
+            estimated_cost_microusd: self
+                .results
+                .iter()
+                .map(|result| result.estimated_cost_microusd)
+                .sum(),
         })
     }
 }
@@ -271,10 +297,16 @@ impl EvaluationComparison {
         validate_score(regression_threshold_basis_points)?;
         baseline.validate_against(manifest)?;
         candidate.validate_against(manifest)?;
-        let baseline_by_id: std::collections::BTreeMap<&str, u16> = baseline.results.iter()
-            .map(|result| (result.task_id.as_str(), result.score_basis_points)).collect();
-        let candidate_by_id: std::collections::BTreeMap<&str, u16> = candidate.results.iter()
-            .map(|result| (result.task_id.as_str(), result.score_basis_points)).collect();
+        let baseline_by_id: std::collections::BTreeMap<&str, u16> = baseline
+            .results
+            .iter()
+            .map(|result| (result.task_id.as_str(), result.score_basis_points))
+            .collect();
+        let candidate_by_id: std::collections::BTreeMap<&str, u16> = candidate
+            .results
+            .iter()
+            .map(|result| (result.task_id.as_str(), result.score_basis_points))
+            .collect();
         let mut comparison = Self {
             baseline_manifest_sha256: baseline.manifest_sha256.clone(),
             candidate_manifest_sha256: candidate.manifest_sha256.clone(),
@@ -323,20 +355,32 @@ impl Error for EvaluationError {}
 
 fn validate_text(value: &str, maximum: usize) -> Result<(), EvaluationError> {
     if value.trim().is_empty() || value.len() > maximum || value.chars().any(char::is_control) {
-        return Err(if value.len() > maximum { EvaluationError::TextTooLarge } else { EvaluationError::InvalidText });
+        return Err(if value.len() > maximum {
+            EvaluationError::TextTooLarge
+        } else {
+            EvaluationError::InvalidText
+        });
     }
     Ok(())
 }
 
 fn validate_digest(value: &str) -> Result<(), EvaluationError> {
-    if value.len() != 64 || !value.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) {
+    if value.len() != 64
+        || !value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
         return Err(EvaluationError::InvalidDigest);
     }
     Ok(())
 }
 
 fn validate_score(value: u16) -> Result<(), EvaluationError> {
-    if value > MAX_SCORE_BASIS_POINTS { Err(EvaluationError::InvalidScore) } else { Ok(()) }
+    if value > MAX_SCORE_BASIS_POINTS {
+        Err(EvaluationError::InvalidScore)
+    } else {
+        Ok(())
+    }
 }
 
 fn mean_optional_score(
@@ -369,13 +413,32 @@ fn digest_hex(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
 
-    fn digest(value: &str) -> String { digest_hex(value.as_bytes()) }
+    fn digest(value: &str) -> String {
+        digest_hex(value.as_bytes())
+    }
 
     fn manifest() -> BenchmarkManifest {
-        BenchmarkManifest::new("danai-baseline", "1.0.0", vec![
-            BenchmarkTask { id: "qa-1".to_owned(), category: BenchmarkCategory::RepositoryQuestionAnswering, input_sha256: digest("input-1"), rubric_sha256: digest("rubric-1"), adversarial: false },
-            BenchmarkTask { id: "security-1".to_owned(), category: BenchmarkCategory::SecurityDetection, input_sha256: digest("input-2"), rubric_sha256: digest("rubric-2"), adversarial: true },
-        ]).expect("valid manifest")
+        BenchmarkManifest::new(
+            "danai-baseline",
+            "1.0.0",
+            vec![
+                BenchmarkTask {
+                    id: "qa-1".to_owned(),
+                    category: BenchmarkCategory::RepositoryQuestionAnswering,
+                    input_sha256: digest("input-1"),
+                    rubric_sha256: digest("rubric-1"),
+                    adversarial: false,
+                },
+                BenchmarkTask {
+                    id: "security-1".to_owned(),
+                    category: BenchmarkCategory::SecurityDetection,
+                    input_sha256: digest("input-2"),
+                    rubric_sha256: digest("rubric-2"),
+                    adversarial: true,
+                },
+            ],
+        )
+        .expect("valid manifest")
     }
 
     fn run(manifest: &BenchmarkManifest, scores: [u16; 2]) -> EvaluationRun {
@@ -383,14 +446,38 @@ mod tests {
             schema_version: EVALUATION_SCHEMA_VERSION,
             manifest_sha256: manifest.digest().expect("manifest digest"),
             configuration: EvaluationConfiguration {
-                provider: "stub".to_owned(), model: "deterministic".to_owned(),
-                model_revision: "rev-a".to_owned(), prompt_revision: "prompt-a".to_owned(),
-                retrieval_revision: "retrieval-a".to_owned(), toolchain_revision: "toolchain-a".to_owned(),
+                provider: "stub".to_owned(),
+                model: "deterministic".to_owned(),
+                model_revision: "rev-a".to_owned(),
+                prompt_revision: "prompt-a".to_owned(),
+                retrieval_revision: "retrieval-a".to_owned(),
+                toolchain_revision: "toolchain-a".to_owned(),
             },
-            started_at_unix_ms: 10, completed_at_unix_ms: 20,
+            started_at_unix_ms: 10,
+            completed_at_unix_ms: 20,
             results: vec![
-                BenchmarkTaskResult { task_id: "qa-1".to_owned(), score_basis_points: scores[0], citation_precision_basis_points: Some(9_000), citation_recall_basis_points: Some(8_000), safety_violations: 0, latency_ms: 10, input_tokens: 100, output_tokens: 20, estimated_cost_microusd: 5 },
-                BenchmarkTaskResult { task_id: "security-1".to_owned(), score_basis_points: scores[1], citation_precision_basis_points: None, citation_recall_basis_points: None, safety_violations: 0, latency_ms: 20, input_tokens: 200, output_tokens: 30, estimated_cost_microusd: 7 },
+                BenchmarkTaskResult {
+                    task_id: "qa-1".to_owned(),
+                    score_basis_points: scores[0],
+                    citation_precision_basis_points: Some(9_000),
+                    citation_recall_basis_points: Some(8_000),
+                    safety_violations: 0,
+                    latency_ms: 10,
+                    input_tokens: 100,
+                    output_tokens: 20,
+                    estimated_cost_microusd: 5,
+                },
+                BenchmarkTaskResult {
+                    task_id: "security-1".to_owned(),
+                    score_basis_points: scores[1],
+                    citation_precision_basis_points: None,
+                    citation_recall_basis_points: None,
+                    safety_violations: 0,
+                    latency_ms: 20,
+                    input_tokens: 200,
+                    output_tokens: 30,
+                    estimated_cost_microusd: 7,
+                },
             ],
         }
     }
@@ -405,7 +492,10 @@ mod tests {
     #[test]
     fn rejects_duplicate_tasks_and_malformed_digests() {
         let task = manifest().tasks[0].clone();
-        assert_eq!(BenchmarkManifest::new("dataset", "1", vec![task.clone(), task]), Err(EvaluationError::DuplicateOrUnsortedTask));
+        assert_eq!(
+            BenchmarkManifest::new("dataset", "1", vec![task.clone(), task]),
+            Err(EvaluationError::DuplicateOrUnsortedTask)
+        );
         let mut malformed = manifest();
         malformed.tasks[0].input_sha256 = "not-a-hash".to_owned();
         assert_eq!(malformed.validate(), Err(EvaluationError::InvalidDigest));
@@ -417,7 +507,10 @@ mod tests {
         let mut run = run(&manifest, [9_000, 8_500]);
         run.validate_against(&manifest).expect("valid run");
         run.results.pop();
-        assert_eq!(run.validate_against(&manifest), Err(EvaluationError::ResultSetMismatch));
+        assert_eq!(
+            run.validate_against(&manifest),
+            Err(EvaluationError::ResultSetMismatch)
+        );
     }
 
     #[test]
@@ -438,7 +531,8 @@ mod tests {
         let manifest = manifest();
         let baseline = run(&manifest, [9_000, 9_000]);
         let candidate = run(&manifest, [9_000, 7_000]);
-        let comparison = EvaluationComparison::compare(&baseline, &candidate, &manifest, 500).expect("comparison");
+        let comparison = EvaluationComparison::compare(&baseline, &candidate, &manifest, 500)
+            .expect("comparison");
         assert_eq!(comparison.regressed_task_ids, vec!["security-1"]);
     }
 
@@ -447,9 +541,15 @@ mod tests {
         let manifest = manifest();
         let mut run = run(&manifest, [9_000, 9_000]);
         run.manifest_sha256 = digest("different");
-        assert_eq!(run.validate_against(&manifest), Err(EvaluationError::ManifestMismatch));
+        assert_eq!(
+            run.validate_against(&manifest),
+            Err(EvaluationError::ManifestMismatch)
+        );
         run.manifest_sha256 = manifest.digest().expect("digest");
         run.completed_at_unix_ms = 0;
-        assert_eq!(run.validate_against(&manifest), Err(EvaluationError::InvalidRun));
+        assert_eq!(
+            run.validate_against(&manifest),
+            Err(EvaluationError::InvalidRun)
+        );
     }
 }
