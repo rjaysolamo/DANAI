@@ -6,11 +6,11 @@
 
 #![forbid(unsafe_code)]
 
-use danai_policy::ExternalModelProcessingAuthorization;
 use danai_model::{
     FinishReason, ModelDescriptor, ModelError, ModelErrorKind, ModelProvider, ModelRequest,
     ModelResponse, ModelRole, TokenUsage,
 };
+use danai_policy::ExternalModelProcessingAuthorization;
 use serde_json::{Value, json};
 use std::fmt::{Debug, Formatter};
 use std::io::Read;
@@ -410,8 +410,13 @@ mod tests {
     #[test]
     fn maps_completion_through_model_client() {
         let transport = transport(200, response());
-        let provider =
-            OpenAiProvider::new("test-secret", descriptor(), transport.clone(), authorization()).expect("provider");
+        let provider = OpenAiProvider::new(
+            "test-secret",
+            descriptor(),
+            transport.clone(),
+            authorization(),
+        )
+        .expect("provider");
         let result = ModelClient::new(Arc::new(provider))
             .complete(&request())
             .expect("completion");
@@ -430,9 +435,13 @@ mod tests {
 
     #[test]
     fn debug_redacts_api_key() {
-        let provider =
-            OpenAiProvider::new("do-not-print", descriptor(), transport(200, response()), authorization())
-                .expect("provider");
+        let provider = OpenAiProvider::new(
+            "do-not-print",
+            descriptor(),
+            transport(200, response()),
+            authorization(),
+        )
+        .expect("provider");
         let debug = format!("{provider:?}");
         assert!(!debug.contains("do-not-print"));
         assert!(debug.contains("[REDACTED]"));
@@ -447,7 +456,9 @@ mod tests {
             let provider = OpenAiProvider::new(
                 "test-secret",
                 descriptor(),
-                transport(status, b"secret response body".to_vec()), authorization())
+                transport(status, b"secret response body".to_vec()),
+                authorization(),
+            )
             .expect("provider");
             let error = provider.complete(&request()).expect_err("status error");
             assert_eq!(error.kind, kind);
@@ -460,14 +471,16 @@ mod tests {
     fn rejects_bad_usage_and_model_mismatch() {
         let invalid = br#"{"model":"gpt-4.1-mini","choices":[{"message":{"content":"x"},"finish_reason":"stop"}],"usage":{"prompt_tokens":2,"completion_tokens":3,"total_tokens":99}}"#.to_vec();
         let provider =
-            OpenAiProvider::new("k", descriptor(), transport(200, invalid), authorization()).expect("provider");
+            OpenAiProvider::new("k", descriptor(), transport(200, invalid), authorization())
+                .expect("provider");
         assert_eq!(
             provider.complete(&request()).expect_err("usage").kind,
             ModelErrorKind::MalformedResponse
         );
         let mismatch = br#"{"model":"other","choices":[{"message":{"content":"x"},"finish_reason":"stop"}],"usage":{"prompt_tokens":2,"completion_tokens":3,"total_tokens":5}}"#.to_vec();
         let provider =
-            OpenAiProvider::new("k", descriptor(), transport(200, mismatch), authorization()).expect("provider");
+            OpenAiProvider::new("k", descriptor(), transport(200, mismatch), authorization())
+                .expect("provider");
         assert_eq!(
             provider.complete(&request()).expect_err("model").kind,
             ModelErrorKind::MalformedResponse
@@ -479,7 +492,9 @@ mod tests {
         let provider = OpenAiProvider::new(
             "k",
             descriptor(),
-            transport(200, vec![b'x'; MAX_RESPONSE_BYTES + 1]), authorization())
+            transport(200, vec![b'x'; MAX_RESPONSE_BYTES + 1]),
+            authorization(),
+        )
         .expect("provider");
         assert_eq!(
             provider.complete(&request()).expect_err("size").kind,
@@ -491,8 +506,9 @@ mod tests {
     fn rejects_unsupported_descriptor_capabilities() {
         let mut descriptor = descriptor();
         descriptor.capabilities.streaming = true;
-        let error = OpenAiProvider::new("k", descriptor, transport(200, response()), authorization())
-            .expect_err("unsupported capability");
+        let error =
+            OpenAiProvider::new("k", descriptor, transport(200, response()), authorization())
+                .expect_err("unsupported capability");
         assert_eq!(error.kind, ModelErrorKind::InvalidRequest);
     }
 
