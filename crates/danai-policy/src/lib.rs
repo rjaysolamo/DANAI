@@ -331,17 +331,13 @@ impl Policy {
     ) -> Result<ExternalSourceAuthorization, PolicyError> {
         validate_authorization_scope(provider_id)?;
         validate_authorization_scope(source_uri)?;
-        if content_hash.len() != 64
-            || !content_hash.bytes().all(|byte| byte.is_ascii_hexdigit())
-        {
+        if content_hash.len() != 64 || !content_hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err(PolicyError::new(
                 PolicyErrorKind::InvalidSourceRevision,
                 "source revision must be a 64-character SHA-256 digest",
             ));
         }
-        if !self.allow_external_model_processing
-            || classification != DataClassification::Public
-        {
+        if !self.allow_external_model_processing || classification != DataClassification::Public {
             return Err(PolicyError::new(
                 PolicyErrorKind::ExternalProcessingDenied,
                 "source revision is not approved for external processing",
