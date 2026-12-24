@@ -7,7 +7,8 @@
 #![forbid(unsafe_code)]
 
 mod deletion;
-pub use deletion::{DeletionCoordinator, DeletionExecutionReport};
+mod deletion_coordinator;
+pub use deletion_coordinator::{DeletionCoordinator, DeletionExecutionReport};
 pub use deletion::{DeletionProgressSnapshot, DeletionStore, DeletionStoreVerification};
 
 use danai_core::TaskId;
@@ -124,116 +125,6 @@ struct LedgerState {
 pub struct MemoryStore {
     file: Mutex<File>,
     path: PathBuf,
-}
-
-/// One deletion dispatch result, including targets that remain blocked.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DeletionExecutionReport {
-    pub snapshot: DeletionProgressSnapshot,
-    pub processed_targets: usize,
-    pub blocked_targets: usize,
-}
-
-/// Coordinates the registered local deletion adapters and records their outcomes.
-///
-/// The host must authenticate the actor before construction. Unsupported target
-/// kinds remain blocked, and adapter errors leave the target retryable.
-#[derive(Debug)]
-pub struct DeletionCoordinator<'a> {
-    progress: &'a DeletionStore,
-    memory: &'a MemoryStore,
-    evaluation: &'a danai_evaluation_store::EvaluationStore,
-    actor: danai_core::memory::MemoryActor,
-    reporter_id: String,
-}
-
-impl<'a> DeletionCoordinator<'a> {
-    pub fn new(
-        progress: &'a DeletionStore,
-        memory: &'a MemoryStore,
-        evaluation: &'a danai_evaluation_store::EvaluationStore,
-        actor: danai_core::memory::MemoryActor,
-    ) -> Result<Self, MemoryStoreError> {
-        actor.validate().map_err(map_memory_error)?;
-        if actor.kind != danai_core::memory::MemoryActorKind::Human {
-            return Err(map_memory_error(MemoryError::HumanFeedbackRequired));
-        }
-        let reporter_id = actor.id.clone();
-        Ok(Self {
-            progress,
-            memory,
-            evaluation,
-            actor,
-            reporter_id,
-        })
-    }
-
-    /// Executes pending or blocked targets once, persisting each adapter result.
-    ///
-    /// Callers supply the current timestamp. Terminal targets are skipped on
-    /// retry. Unsupported kinds remain blocked instead of claiming completion.
-    pub fn execute(
-        &self,
-        request_id: &str,
-        occurred_at_unix_ms: u64,
-    ) -> Result<DeletionExecutionReport, MemoryStoreError> {
-        let mut snapshot = self.progress.get(request_id)?;
-        if occurred_at_unix_ms < snapshot.updated_at_unix_ms {
-            return Err(MemoryStoreError::new(
-                MemoryStoreErrorKind::InvalidRecord,
-                "deletion execution timestamp is stale",
-            ));
-        }
-
-        let mut processed_targets = 0;
-        let mut blocked_targets = 0;
-        for (index, target) in snapshot.request.targets.iter().enumerate() {
-            let current = snapshot.request.statuses[index];
-            if matches!(
-                current,
-                DeletionTargetStatus::Deleted | DeletionTargetStatus::NotFound
-            ) {
-                continue;
-            }
-
-            let status = match target.kind {
-                DerivedDataKind::MemoryRecord => self.memory.delete_memory_target(
-                    target,
-                    self.actor.clone(),
-                    occurred_at_unix_ms,
-                    Vec::new(),
-                )?,
-                DerivedDataKind::EvaluationExample => self
-                    .evaluation
-                    .delete_evaluation_target(target, &self.reporter_id, occurred_at_unix_ms)
-                    .map_err(|error| {
-                        MemoryStoreError::new(
-                            MemoryStoreErrorKind::InvalidRecord,
-                            error.to_string(),
-                        )
-                    })?,
-                _ => DeletionTargetStatus::Blocked,
-            };
-
-            snapshot = self.progress.record_status(
-                request_id,
-                index,
-                status,
-                &self.reporter_id,
-                occurred_at_unix_ms,
-            )?;
-            processed_targets += 1;
-            if status == DeletionTargetStatus::Blocked {
-                blocked_targets += 1;
-            }
-        }
-
-        Ok(DeletionExecutionReport {
-            snapshot,
-            processed_targets,
-            blocked_targets,
-        })
-    }
 }
 
 impl MemoryStore {
