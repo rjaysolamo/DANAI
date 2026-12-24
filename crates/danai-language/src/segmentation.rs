@@ -781,8 +781,53 @@ mod tests {
         let second = segment("src/main.ts", "export function run() {}\n");
         assert_eq!(first.segments, second.segments);
         for part in first.segments {
-            assert_eq!(\n                &"export function run() {}\n"[part.byte_start..part.byte_end],\n                part.content.as_str()\n            );
+            assert_eq!(
+                &"export function run() {}\n"[part.byte_start..part.byte_end],
+                part.content.as_str()
+            );
         }
+    }
+
+
+    #[test]
+    fn malformed_rust_returns_partial_status_and_bounded_raw_evidence() {
+        let result = segment("src/broken.rs", "pub fn broken(\n");
+        assert_eq!(result.parser_status, ParserStatus::Partial);
+        assert_eq!(result.parser_name, "syn");
+        assert!(!result.segments.is_empty());
+        assert!(result.diagnostics[0].contains("parser failed"));
+        assert_eq!(result.segments[0].content, "pub fn broken(\n");
+    }
+
+    #[test]
+    fn rust_analysis_exposes_imports_symbols_and_doc_comments() {
+        let result = segment(
+            "src/lib.rs",
+            "/// Public API docs\nuse std::fmt;\npub struct Item;\n",
+        );
+        assert!(result.imports.contains(&"std::fmt".to_owned()));
+        assert!(result.symbols.iter().any(|symbol| symbol.name == "Item"));
+        assert_eq!(result.doc_comments, vec!["/// Public API docs"]);
+    }
+
+    #[test]
+    fn unicode_source_spans_remain_valid_utf8_boundaries() {
+        let source = "/// café docs\npub fn résumé() {}\n";
+        let result = segment("src/unicode.rs", source);
+        for part in result.segments {
+            assert_eq!(
+                source.get(part.byte_start..part.byte_end),
+                Some(part.content.as_str())
+            );
+        }
+    }
+
+    #[test]
+    fn oversized_segments_are_reported_as_truncated() {
+        let source = "pub fn first() { let value = 1; let other = 2; }\n";
+        let result = segment_source("src/large.rs", source, 1024, 8, 8)
+            .expect("source is within the source limit");
+        assert!(result.truncated);
     }
 
     #[test]
