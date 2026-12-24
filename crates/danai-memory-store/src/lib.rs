@@ -7,8 +7,8 @@
 #![forbid(unsafe_code)]
 
 mod deletion;
-pub use deletion::{DeletionProgressSnapshot, DeletionStore, DeletionStoreVerification};
 pub use deletion::{DeletionCoordinator, DeletionExecutionReport};
+pub use deletion::{DeletionProgressSnapshot, DeletionStore, DeletionStoreVerification};
 
 use danai_core::TaskId;
 use danai_core::memory::{EngineeringMemory, MemoryError, MemoryScope};
@@ -190,7 +190,10 @@ impl<'a> DeletionCoordinator<'a> {
         let mut blocked_targets = 0;
         for (index, target) in snapshot.request.targets.iter().enumerate() {
             let current = snapshot.request.statuses[index];
-            if matches!(current, DeletionTargetStatus::Deleted | DeletionTargetStatus::NotFound) {
+            if matches!(
+                current,
+                DeletionTargetStatus::Deleted | DeletionTargetStatus::NotFound
+            ) {
                 continue;
             }
 
@@ -201,14 +204,15 @@ impl<'a> DeletionCoordinator<'a> {
                     occurred_at_unix_ms,
                     Vec::new(),
                 )?,
-                DerivedDataKind::EvaluationExample => self.evaluation.delete_evaluation_target(
-                    target,
-                    &self.reporter_id,
-                    occurred_at_unix_ms,
-                ).map_err(|error| MemoryStoreError::new(
-                    MemoryStoreErrorKind::InvalidRecord,
-                    error.to_string(),
-                ))?,
+                DerivedDataKind::EvaluationExample => self
+                    .evaluation
+                    .delete_evaluation_target(target, &self.reporter_id, occurred_at_unix_ms)
+                    .map_err(|error| {
+                        MemoryStoreError::new(
+                            MemoryStoreErrorKind::InvalidRecord,
+                            error.to_string(),
+                        )
+                    })?,
                 _ => DeletionTargetStatus::Blocked,
             };
 
