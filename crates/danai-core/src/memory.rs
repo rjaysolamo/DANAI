@@ -110,8 +110,12 @@ pub struct MemoryActor {
 impl MemoryActor {
     pub fn new(kind: MemoryActorKind, id: impl Into<String>) -> Result<Self, MemoryError> {
         let actor = Self { kind, id: id.into() };
-        validate_text(&actor.id, MAX_MEMORY_ACTOR_BYTES)?;
+        actor.validate()?;
         Ok(actor)
+    }
+
+    pub fn validate(&self) -> Result<(), MemoryError> {
+        validate_text(&self.id, MAX_MEMORY_ACTOR_BYTES)
     }
 }
 
@@ -225,6 +229,7 @@ impl EngineeringMemory {
     ) -> Result<(), MemoryError> {
         let rationale = rationale.into();
         validate_text(&rationale, MAX_MEMORY_RATIONALE_BYTES)?;
+        actor.validate()?;
         self.ensure_mutable(occurred_at_unix_ms)?;
         if target == MemoryOutcome::ReviewApproved {
             return Err(MemoryError::HumanApprovalRequired);
@@ -259,6 +264,8 @@ impl EngineeringMemory {
         rationale: impl Into<String>,
         occurred_at_unix_ms: u64,
     ) -> Result<(), MemoryError> {
+        actor.validate()?;
+        actor.validate()?;
         if actor.kind != MemoryActorKind::Human {
             return Err(MemoryError::HumanFeedbackRequired);
         }
@@ -344,6 +351,7 @@ impl EngineeringMemory {
         occurred_at_unix_ms: u64,
         derived_artifact_ids: Vec<String>,
     ) -> Result<MemoryDeletionDirective, MemoryError> {
+        actor.validate()?;
         if actor.kind != MemoryActorKind::Human {
             return Err(MemoryError::HumanFeedbackRequired);
         }
@@ -467,7 +475,7 @@ impl EngineeringMemory {
         }
         self.scope.validate()?;
         validate_text(&self.summary, MAX_MEMORY_SUMMARY_BYTES)?;
-        validate_artifacts(&self.scope, self.task_id, &self.artifacts)?;
+        validate_artifacts(&self.scope, self.task_id, &self.artifacts, self.created_at_unix_ms)?;
         if self.id != memory_identity(&self.scope, self.task_id, &self.summary, self.created_at_unix_ms) {
             return Err(MemoryError::IdentityMismatch);
         }
@@ -480,6 +488,8 @@ impl EngineeringMemory {
         }
         let mut previous_hash = "0".repeat(64);
         for (index, event) in self.audit.iter().enumerate() {
+            event.actor.validate()?;
+            validate_hash(&event.rationale_hash)?;
             if event.sequence != index as u32
                 || event.previous_hash != previous_hash
                 || event.event_hash
@@ -496,6 +506,16 @@ impl EngineeringMemory {
                 return Err(MemoryError::AuditChainInvalid);
             }
             previous_hash.clone_from(&event.event_hash);
+        }
+        for feedback in &self.feedback {
+            feedback.actor.validate()?;
+            validate_text(&feedback.rationale, MAX_MEMORY_RATIONALE_BYTES)?;
+            if feedback.actor.kind != MemoryActorKind::Human {
+                return Err(MemoryError::HumanFeedbackRequired);
+            }
+        }
+        if self.audit.last().is_some_and(|event| event.to != self.outcome) {
+            return Err(MemoryError::AuditChainInvalid);
         }
         if self.outcome == MemoryOutcome::ReviewApproved && !self.is_promoted() {
             return Err(MemoryError::HumanApprovalRequired);
@@ -568,6 +588,7 @@ fn validate_artifacts(
     scope: &MemoryScope,
     task_id: TaskId,
     artifacts: &[EvidenceArtifact],
+    recorded_before_unix_ms: u64,
 ) -> Result<(), MemoryError> {
     if artifacts.len() > MAX_MEMORY_ARTIFACTS {
         return Err(MemoryError::TooManyArtifacts);
@@ -575,6 +596,9 @@ fn validate_artifacts(
     let mut kinds = BTreeSet::new();
     for artifact in artifacts {
         artifact.validate_for(scope, task_id)?;
+        if artifact.recorded_at_unix_ms > recorded_before_unix_ms {
+            return Err(MemoryError::StaleEvidence);
+        }
         if !kinds.insert(artifact.kind) {
             return Err(MemoryError::DuplicateArtifact);
         }
