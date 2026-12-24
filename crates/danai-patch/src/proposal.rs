@@ -474,12 +474,8 @@ fn authorize_repository_sources(
                 ))
             })?;
 
-        if !authorization.authorizes_source(
-            provider_id,
-            &source_uri,
-            &content_hash,
-            classification,
-        ) {
+        if !authorization.authorizes_source(provider_id, &source_uri, &content_hash, classification)
+        {
             return Err(PatchProposalError::InvalidInput(
                 "caller context source authorization does not match the included revision"
                     .to_owned(),
@@ -812,10 +808,8 @@ mod tests {
         use std::fs;
         use uuid::Uuid;
 
-        let root = std::env::temp_dir().join(format!(
-            "danai-caller-context-auth-{}",
-            Uuid::new_v4()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("danai-caller-context-auth-{}", Uuid::new_v4()));
         fs::create_dir_all(&root).expect("create empty repository");
         let denied_policy = PolicySession::new(Policy {
             allow_external_model_processing: true,
