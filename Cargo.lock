@@ -410,6 +410,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "danai-evaluation-store"
+version = "0.1.0"
+dependencies = [
+ "danai-core",
+ "fs2",
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "danai-memory-store"
 version = "0.1.0"
 dependencies = [
