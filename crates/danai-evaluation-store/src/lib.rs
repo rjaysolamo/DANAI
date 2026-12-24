@@ -6,9 +6,7 @@
 
 #![forbid(unsafe_code)]
 
-use danai_core::evaluation::{
-    BenchmarkManifest, EvaluationError, EvaluationReport, EvaluationRun,
-};
+use danai_core::evaluation::{BenchmarkManifest, EvaluationError, EvaluationReport, EvaluationRun};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -71,10 +69,7 @@ impl From<std::io::Error> for EvaluationStoreError {
 
 impl From<serde_json::Error> for EvaluationStoreError {
     fn from(error: serde_json::Error) -> Self {
-        Self::new(
-            EvaluationStoreErrorKind::Serialization,
-            error.to_string(),
-        )
+        Self::new(EvaluationStoreErrorKind::Serialization, error.to_string())
     }
 }
 
@@ -212,7 +207,8 @@ impl EvaluationStore {
                     "run references an unregistered benchmark manifest",
                 )
             })?;
-            run.validate_against(manifest).map_err(map_evaluation_error)?;
+            run.validate_against(manifest)
+                .map_err(map_evaluation_error)?;
             let run_id = run_digest(&run)?;
 
             if let Some(existing) = state.runs.get(&run_id) {
@@ -225,11 +221,7 @@ impl EvaluationStore {
                 ));
             }
 
-            append_event(
-                file,
-                &state,
-                EvaluationLedgerEvent::RunRecorded(run),
-            )?;
+            append_event(file, &state, EvaluationLedgerEvent::RunRecorded(run))?;
             Ok(run_id)
         })
     }
@@ -241,19 +233,20 @@ impl EvaluationStore {
         validate_digest(manifest_sha256)?;
         self.with_shared(|file| {
             let state = load_state(file)?;
-            state.manifests.get(manifest_sha256).cloned().ok_or_else(|| {
-                EvaluationStoreError::new(
-                    EvaluationStoreErrorKind::NotFound,
-                    "benchmark manifest does not exist",
-                )
-            })
+            state
+                .manifests
+                .get(manifest_sha256)
+                .cloned()
+                .ok_or_else(|| {
+                    EvaluationStoreError::new(
+                        EvaluationStoreErrorKind::NotFound,
+                        "benchmark manifest does not exist",
+                    )
+                })
         })
     }
 
-    pub fn get_run(
-        &self,
-        run_id: &str,
-    ) -> Result<EvaluationRun, EvaluationStoreError> {
+    pub fn get_run(&self, run_id: &str) -> Result<EvaluationRun, EvaluationStoreError> {
         validate_digest(run_id)?;
         self.with_shared(|file| {
             let state = load_state(file)?;
@@ -290,10 +283,7 @@ impl EvaluationStore {
     }
 
     /// Recomputes an aggregate report from the stored run and its pinned manifest.
-    pub fn report(
-        &self,
-        run_id: &str,
-    ) -> Result<EvaluationReport, EvaluationStoreError> {
+    pub fn report(&self, run_id: &str) -> Result<EvaluationReport, EvaluationStoreError> {
         validate_digest(run_id)?;
         self.with_shared(|file| {
             let state = load_state(file)?;
@@ -406,10 +396,7 @@ fn validate_digest(value: &str) -> Result<(), EvaluationStoreError> {
     Ok(())
 }
 
-fn open_ledger(
-    path: &Path,
-    create: bool,
-) -> Result<(PathBuf, File), EvaluationStoreError> {
+fn open_ledger(path: &Path, create: bool) -> Result<(PathBuf, File), EvaluationStoreError> {
     let file_name = path.file_name().ok_or_else(|| {
         EvaluationStoreError::new(
             EvaluationStoreErrorKind::InvalidPath,
@@ -765,7 +752,10 @@ mod tests {
         assert_eq!(store.verify().expect("verify").manifest_count, 1);
         drop(store);
         let reopened = EvaluationStore::open_existing(&path).expect("reopen");
-        assert_eq!(reopened.get_manifest(&digest).expect("get after reopen"), manifest);
+        assert_eq!(
+            reopened.get_manifest(&digest).expect("get after reopen"),
+            manifest
+        );
         drop(reopened);
         let _ = fs::remove_file(path);
     }
@@ -824,7 +814,9 @@ mod tests {
         let manifest = manifest();
         let manifest_digest = store.register_manifest(manifest.clone()).expect("register");
         assert_eq!(
-            store.register_manifest(manifest.clone()).expect("idempotent"),
+            store
+                .register_manifest(manifest.clone())
+                .expect("idempotent"),
             manifest_digest
         );
         let conflicting = BenchmarkManifest::new(
@@ -840,7 +832,10 @@ mod tests {
         )
         .expect("conflicting manifest");
         assert_eq!(
-            store.register_manifest(conflicting).expect_err("conflict").kind,
+            store
+                .register_manifest(conflicting)
+                .expect_err("conflict")
+                .kind,
             EvaluationStoreErrorKind::ConflictingManifest
         );
         assert_eq!(store.verify().expect("verify").record_count, 1);
@@ -867,8 +862,12 @@ mod tests {
         let path = temp_path("scope");
         let store = EvaluationStore::open(&path).expect("open");
         let first = manifest();
-        let first_digest = store.register_manifest(first.clone()).expect("register first");
-        store.record_run(run(&first, [9_000, 8_000])).expect("run first");
+        let first_digest = store
+            .register_manifest(first.clone())
+            .expect("register first");
+        store
+            .record_run(run(&first, [9_000, 8_000]))
+            .expect("run first");
         let second = BenchmarkManifest::new(
             "another-baseline",
             "1.0.0",
@@ -881,7 +880,9 @@ mod tests {
             }],
         )
         .expect("second manifest");
-        store.register_manifest(second.clone()).expect("register second");
+        store
+            .register_manifest(second.clone())
+            .expect("register second");
         store
             .record_run(EvaluationRun {
                 schema_version: danai_core::evaluation::EVALUATION_SCHEMA_VERSION,
