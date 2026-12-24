@@ -674,10 +674,19 @@ mod tests {
 
     #[test]
     fn store_and_domain_enforce_the_same_terminal_status_rules() {
-        for status in [DeletionTargetStatus::Deleted, DeletionTargetStatus::NotFound] {
+        for status in [
+            DeletionTargetStatus::Deleted,
+            DeletionTargetStatus::NotFound,
+        ] {
             assert!(!status_transition_allowed(status, status));
-            assert!(!status_transition_allowed(status, DeletionTargetStatus::Blocked));
-            assert!(!status_transition_allowed(status, DeletionTargetStatus::Pending));
+            assert!(!status_transition_allowed(
+                status,
+                DeletionTargetStatus::Blocked
+            ));
+            assert!(!status_transition_allowed(
+                status,
+                DeletionTargetStatus::Pending
+            ));
         }
         assert!(status_transition_allowed(
             DeletionTargetStatus::Blocked,
