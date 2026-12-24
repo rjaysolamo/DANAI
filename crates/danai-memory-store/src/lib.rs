@@ -266,9 +266,13 @@ fn validate_update(
         || next.scope != previous.scope
         || next.task_id != previous.task_id
         || next.summary != previous.summary
-        || next.updated_at_unix_ms < previous.updated_at_unix_ms
-        || next.audit.len() < previous.audit.len()
+        || next.updated_at_unix_ms <= previous.updated_at_unix_ms
+        || next.audit.len() <= previous.audit.len()
         || next.audit[..previous.audit.len()] != previous.audit
+        || next.feedback.len() < previous.feedback.len()
+        || next.feedback[..previous.feedback.len()] != previous.feedback
+        || (previous.deleted && !next.deleted)
+        || (previous.superseded_by.is_some() && next.superseded_by != previous.superseded_by)
     {
         return Err(MemoryStoreError::new(
             MemoryStoreErrorKind::InvalidRecord,
