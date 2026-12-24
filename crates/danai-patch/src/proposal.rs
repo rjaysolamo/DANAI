@@ -368,8 +368,7 @@ pub fn propose_patch_audited(
         .len()
         .saturating_add(request.repository_context.len());
     let decision = source_access_decision(request.source_classification);
-    let (kind, outcome) =
-        external_processing_audit_event(request.source_classification, decision);
+    let (kind, outcome) = external_processing_audit_event(request.source_classification, decision);
     audit
         .append(AuditEvent {
             kind,
