@@ -432,8 +432,24 @@ mod tests {
             ],
         );
         assert_eq!(
-            duplicate.expect_err("duplicate target").kind(),
+            duplicate.expect_err("duplicate target"),
             PrivacyError::DuplicateDeletionTarget
+        );
+
+        let mut deletion = DeletionRequest::new(
+            "request-2",
+            "source-2",
+            "operator",
+            1_000,
+            vec![DeletionTarget {
+                kind: DerivedDataKind::RawSource,
+                id: "source-2".to_owned(),
+            }],
+        )
+        .expect("valid deletion request");
+        assert_eq!(
+            deletion.record_status(1, DeletionTargetStatus::Deleted),
+            Err(PrivacyError::InvalidDeletionTarget)
         );
     }
 }
