@@ -16,6 +16,7 @@ use std::collections::BTreeSet;
 use std::fs::{self, OpenOptions};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, Instant};
 
 pub const DEFAULT_MAX_CONTEXT_FILES: usize = 64;
 pub const DEFAULT_MAX_FILE_BYTES: usize = 16 * 1024;
@@ -107,6 +108,7 @@ fn build_repository_context_inner(
     allowed_paths: Option<&BTreeSet<String>>,
 ) -> Result<RepositoryContext> {
     validate_options(options)?;
+    let started = Instant::now();
     let scan_options = ScanOptions {
         max_files: options.max_files,
         max_depth: options.max_depth,
@@ -122,7 +124,19 @@ fn build_repository_context_inner(
     let mut omitted_files = 0_usize;
     let mut truncated = inventory.truncated;
 
-    for record in &inventory.files {
+    for (index, record) in inventory.files.iter().enumerate() {
+        if started.elapsed() >= Duration::from_millis(options.max_elapsed_ms) {
+            truncated = true;
+            for pending in &inventory.files[index..] {
+                omitted_files = omitted_files.saturating_add(1);
+                file_outcomes.push(ContextFileOutcome {
+                    path: pending.path.clone(),
+                    reason: ContextSkipReason::BudgetExceeded,
+                });
+            }
+            break;
+        }
+
         if record.size_bytes > options.max_file_bytes as u64 {
             omitted_files = omitted_files.saturating_add(1);
             truncated = true;
@@ -194,6 +208,31 @@ fn build_repository_context_inner(
         omitted_files,
         truncated,
     })
+}
+
+#[cfg(test)]
+mod explicit_path_tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn context_reads_only_paths_from_the_trusted_allowlist() {
+        let root = tempfile::tempdir().expect("temporary repository");
+        fs::write(root.path().join("tracked.rs"), "fn tracked() {}").expect("tracked source");
+        fs::write(root.path().join("untracked.rs"), "fn untracked() {}")
+            .expect("untracked source");
+        let allowed = BTreeSet::from(["tracked.rs".to_owned()]);
+
+        let context = build_repository_context_for_paths(
+            root.path(),
+            ContextOptions::default(),
+            &allowed,
+        )
+        .expect("allowlisted context");
+
+        assert_eq!(context.files.len(), 1);
+        assert_eq!(context.files[0].path, "tracked.rs");
+    }
 }
 
 fn validate_options(options: ContextOptions) -> Result<()> {
