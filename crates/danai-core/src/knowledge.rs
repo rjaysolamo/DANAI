@@ -477,7 +477,7 @@ fn source_identity(kind: KnowledgeSourceKind, uri: &str, revision: Option<&str>)
     if let Some(revision) = revision {
         hasher.update(revision.as_bytes());
     }
-    digest_hex(&hasher.finalize())
+    digest_hex(hasher.finalize())
 }
 
 fn chunk_identity(
@@ -494,7 +494,7 @@ fn chunk_identity(
     hasher.update(byte_start.to_be_bytes());
     hasher.update(byte_end.to_be_bytes());
     hasher.update(content_hash.as_bytes());
-    digest_hex(&hasher.finalize())
+    digest_hex(hasher.finalize())
 }
 
 fn digest_hex(bytes: impl AsRef<[u8]>) -> String {
