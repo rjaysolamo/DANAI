@@ -51,3 +51,16 @@ labels. Model-generated output cannot self-promote evidence to reviewed or
 verified status. Authorization, redaction, retention, deletion propagation,
 and access governance remain explicit responsibilities of their respective
 policy and adapter layers.
+
+
+## Verified engineering memory persistence
+
+The `EngineeringMemory` domain contract remains in `danai-core::memory`.
+The local durable adapter lives in the separate `danai-memory-store` crate and
+depends inward on `danai-core`; domain code does not depend on the adapter.
+The store persists immutable identity, evidence hashes, outcome snapshots,
+feedback, and the domain audit chain in a bounded hash-chained ledger. It does
+not authenticate the human actor: that identity must be established by the host
+application before it supplies a human actor record. Deletion/correction
+directives remain requests until every registered derived store acknowledges
+invalidation.

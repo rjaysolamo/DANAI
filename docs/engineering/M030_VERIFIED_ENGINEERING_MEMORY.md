@@ -2,10 +2,11 @@
 
 ## Purpose and trust model
 
-M030 introduces provider-neutral domain contracts for retaining engineering
-lessons without treating generated output as verified truth. The module is
-data-only: it does not persist records, train or update model weights, or
-authorize repository/tool actions.
+M030 defines provider-neutral contracts and a local durable adapter for retaining
+engineering lessons without treating generated output as verified truth. The
+core module remains data-only; `danai-memory-store` persists validated snapshots
+in a private, append-only, hash-chained JSONL ledger. It does not train or update
+model weights or authorize repository/tool actions.
 
 Each record is scoped to one exact repository URI, revision, and task ID.
 Every evidence artifact repeats that scope and carries a SHA-256 content hash.
@@ -56,7 +57,27 @@ deletion complete.
 
 ## Boundaries
 
-This issue does not implement durable storage, authenticated identity, a
-vector database, online learning, or model-weight updates. Unreviewed output
-remains evidence with an explicit status and must never be silently promoted
-into trusted memory.
+This persistence slice does not authenticate human reviewer identities, execute
+external index/dataset deletion, provide multi-host database replication, add a
+vector database, enable online learning, or update model weights. Reviewer actor
+identity is still supplied by the trusted host boundary. Deletion directives are
+persisted tombstones and adapter requests; they do not prove derived data has been
+removed. Unreviewed output remains evidence with an explicit status and must never
+be silently promoted into trusted memory.
+
+
+## Durable memory ledger
+
+The `danai-memory-store` crate provides a local JSONL persistence adapter. It
+uses an OS file lock for each read/write operation, private file permissions,
+symlink and hard-link rejection, bounded record/file sizes, canonical JSON,
+and a SHA-256 hash chain. Opening the ledger replays and validates every record.
+Updates append complete snapshots and must preserve the record's immutable
+identity fields while extending its existing domain audit history.
+
+Scoped reads require the exact repository URI, revision, and task ID. Promoted
+reads return only records that satisfy the domain promotion predicate. Deleted
+or superseded records remain as auditable tombstones and are excluded from
+retrieval. The adapter does not claim to remove external indexes or datasets;
+those systems must process the persisted deletion/correction directives and
+report their own completion status.
