@@ -101,6 +101,12 @@ impl<'a> DeletionCoordinator<'a> {
                 _ => DeletionTargetStatus::Blocked,
             };
 
+            processed_targets += 1;
+            if current == DeletionTargetStatus::Blocked && status == DeletionTargetStatus::Blocked {
+                blocked_targets += 1;
+                continue;
+            }
+
             snapshot = self.progress.record_status(
                 request_id,
                 index,
@@ -108,7 +114,6 @@ impl<'a> DeletionCoordinator<'a> {
                 &self.reporter_id,
                 event_timestamp,
             )?;
-            processed_targets += 1;
             event_timestamp = event_timestamp.checked_add(1).ok_or_else(|| {
                 MemoryStoreError::new(
                     MemoryStoreErrorKind::InvalidRecord,
