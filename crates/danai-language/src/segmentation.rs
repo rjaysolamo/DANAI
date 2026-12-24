@@ -864,7 +864,6 @@ mod tests {
         }
     }
 
-
     #[test]
     fn malformed_rust_returns_partial_status_and_bounded_raw_evidence() {
         let result = segment("src/broken.rs", "pub fn broken(\n");
