@@ -281,7 +281,7 @@ fn scan_explicit_paths(
         let relative = Path::new(path_text);
         if relative.is_absolute()
             || relative.components().any(|component| !matches!(component, Component::Normal(_)))
-            || path_text.contains(['\\\\', ':'])
+            || path_text.contains(['\\', ':'])
             || path_to_slash_string(relative).as_deref() != Some(path_text.as_str())
             || relative.components().count() > options.max_depth
             || is_sensitive_path(relative)
