@@ -187,13 +187,7 @@ impl EvidenceChunk {
         validate_content(&content)?;
         validate_offsets(byte_start, byte_end, line_start, line_end)?;
         let content_hash = digest_hex(content.as_bytes());
-        let id = chunk_identity(
-            &source_id,
-            ordinal,
-            byte_start,
-            byte_end,
-            &content_hash,
-        );
+        let id = chunk_identity(&source_id, ordinal, byte_start, byte_end, &content_hash);
 
         Ok(Self {
             id,
@@ -275,9 +269,7 @@ impl KnowledgeCatalog {
         if self.schema_version != KNOWLEDGE_SCHEMA_VERSION {
             return Err(KnowledgeError::UnsupportedSchemaVersion);
         }
-        if self.sources.len() > MAX_KNOWLEDGE_SOURCES
-            || self.chunks.len() > MAX_EVIDENCE_CHUNKS
-        {
+        if self.sources.len() > MAX_KNOWLEDGE_SOURCES || self.chunks.len() > MAX_EVIDENCE_CHUNKS {
             return Err(KnowledgeError::CatalogTooLarge);
         }
 
@@ -294,7 +286,9 @@ impl KnowledgeCatalog {
             previous_source = Some(&source.id);
             payload_bytes = payload_bytes
                 .checked_add(source.uri.len())
-                .and_then(|total| total.checked_add(source.revision.as_ref().map_or(0, String::len)))
+                .and_then(|total| {
+                    total.checked_add(source.revision.as_ref().map_or(0, String::len))
+                })
                 .and_then(|total| total.checked_add(source.content_hash.len()))
                 .ok_or(KnowledgeError::CatalogTooLarge)?;
         }
@@ -302,11 +296,7 @@ impl KnowledgeCatalog {
         let mut previous_chunk: Option<(&str, u32, &str)> = None;
         for chunk in &self.chunks {
             chunk.validate()?;
-            let key = (
-                chunk.source_id.as_str(),
-                chunk.ordinal,
-                chunk.id.as_str(),
-            );
+            let key = (chunk.source_id.as_str(), chunk.ordinal, chunk.id.as_str());
             if previous_chunk == Some(key) {
                 return Err(KnowledgeError::DuplicateChunkId);
             }
@@ -405,10 +395,7 @@ fn validate_bounded_text(
     Ok(())
 }
 
-fn validate_optional_text(
-    value: Option<&str>,
-    maximum: usize,
-) -> Result<(), KnowledgeError> {
+fn validate_optional_text(value: Option<&str>, maximum: usize) -> Result<(), KnowledgeError> {
     if let Some(value) = value {
         validate_bounded_text(value, maximum, false)?;
     }
@@ -436,9 +423,9 @@ fn validate_content(value: &str) -> Result<(), KnowledgeError> {
     if value.len() > MAX_EVIDENCE_CONTENT_BYTES {
         return Err(KnowledgeError::TextTooLarge);
     }
-    if value.chars().any(|character| character == '\0'
-        || (character.is_control() && !matches!(character, '\n' | '\r' | '\t')))
-    {
+    if value.chars().any(|character| {
+        character == '\0' || (character.is_control() && !matches!(character, '\n' | '\r' | '\t'))
+    }) {
         return Err(KnowledgeError::InvalidText);
     }
     Ok(())
@@ -463,18 +450,16 @@ fn validate_offsets(
 ) -> Result<(), KnowledgeError> {
     if byte_start >= byte_end
         || line_start.is_some() != line_end.is_some()
-        || line_start.zip(line_end).is_some_and(|(start, end)| start == 0 || start > end)
+        || line_start
+            .zip(line_end)
+            .is_some_and(|(start, end)| start == 0 || start > end)
     {
         return Err(KnowledgeError::InvalidOffsets);
     }
     Ok(())
 }
 
-fn source_identity(
-    kind: KnowledgeSourceKind,
-    uri: &str,
-    revision: Option<&str>,
-) -> String {
+fn source_identity(kind: KnowledgeSourceKind, uri: &str, revision: Option<&str>) -> String {
     let mut hasher = Sha256::new();
     hasher.update(b"DANAI-KNOWLEDGE-SOURCE-V1\0");
     let kind_name = match kind {
@@ -629,18 +614,7 @@ mod tests {
         assert_eq!(evidence.source_id, source.id);
         assert_eq!(evidence.path.as_deref(), Some("src/lib.rs"));
         assert_eq!(
-            EvidenceChunk::new(
-                source.id,
-                1,
-                None,
-                None,
-                None,
-                5,
-                5,
-                None,
-                None,
-                "invalid",
-            ),
+            EvidenceChunk::new(source.id, 1, None, None, None, 5, 5, None, None, "invalid",),
             Err(KnowledgeError::InvalidOffsets)
         );
     }
@@ -669,18 +643,7 @@ mod tests {
     fn rejects_nul_bytes_in_evidence_content() {
         let source = make_source("repo://owner/project/a.rs", &content_hash("source"));
         assert_eq!(
-            EvidenceChunk::new(
-                source.id,
-                0,
-                None,
-                None,
-                None,
-                0,
-                1,
-                None,
-                None,
-                "\0",
-            ),
+            EvidenceChunk::new(source.id, 0, None, None, None, 0, 1, None, None, "\0",),
             Err(KnowledgeError::InvalidText)
         );
     }
@@ -700,10 +663,7 @@ mod tests {
         let source = make_source("repo://owner/project/a.rs", &content_hash("source"));
         let evidence = chunk(&source, 0, "fn a() {}");
         assert_eq!(
-            KnowledgeCatalog::new(
-                vec![source.clone()],
-                vec![evidence.clone(), evidence]
-            ),
+            KnowledgeCatalog::new(vec![source.clone()], vec![evidence.clone(), evidence]),
             Err(KnowledgeError::DuplicateChunkId)
         );
         let orphan = chunk(
