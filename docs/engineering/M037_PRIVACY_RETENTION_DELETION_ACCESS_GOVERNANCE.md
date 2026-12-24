@@ -40,7 +40,12 @@ any file, storage, model, or network operation. Do not let model output or repos
 
 The policy layer now issues non-`Copy`, scope-bound capabilities for private
 repository reads, sensitive local processing, external model processing by
-provider ID, and training use/export by dataset ID. All corresponding policy
+provider ID, and training use/export by dataset ID. It also defines an
+`ExternalSourceAuthorization` capability bound to provider ID, source URI,
+SHA-256 content hash, and `public` classification. The capability rejects changed
+content, changed paths, other providers, and non-public classifications. This is
+the policy contract; repository-backed patch proposal integration and enforcement
+at every provider boundary remain follow-up work. All corresponding policy
 switches default to disabled. A private-read grant for one repository cannot be
 reused for another repository. These capabilities are currently minted by the
 policy crate; each consumer must still require and validate the matching token
@@ -141,8 +146,9 @@ Before production use, the following remain necessary:
   specific revision or actor.
 - Replace the coarse repository-wide patch classification assertion with trusted
   per-source classification and revision-bound approval metadata on outbound model
-  requests; enforce it at every provider boundary. The current patch gate does not
-  identify individual included source revisions.
+  requests. The policy crate now has a provider/source/hash/classification-scoped
+  capability contract, but the repository-backed patch path does not yet issue and
+  consume it for every included file or enforce it at every provider boundary.
 - Enforce policy at every ingestion, retrieval, cache, memory, evaluation, and
   dataset export boundary, and require equivalent capabilities from future providers.
 - Persist retention schedules and deletion requests/progress, then execute them
