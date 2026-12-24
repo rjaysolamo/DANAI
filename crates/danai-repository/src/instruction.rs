@@ -278,7 +278,10 @@ mod tests {
 
         let record = RepositoryInstruction::new("AGENTS.md", "reviewed").expect("record");
         let set = RepositoryInstructionSet::new(vec![record]).expect("set");
-        let json = set.to_json().expect("serialized set").replace("reviewed", "tampered");
+        let json = set
+            .to_json()
+            .expect("serialized set")
+            .replace("reviewed", "tampered");
         assert_eq!(
             RepositoryInstructionSet::from_json(&json),
             Err(InstructionError::DigestMismatch)
@@ -354,8 +357,8 @@ impl RepositoryInstructionSet {
     /// Serializes a validated collection within the persisted-data size bound.
     pub fn to_json(&self) -> Result<String, InstructionError> {
         self.validate()?;
-        let json = serde_json::to_string(self)
-            .map_err(|_| InstructionError::InvalidSerializedData)?;
+        let json =
+            serde_json::to_string(self).map_err(|_| InstructionError::InvalidSerializedData)?;
         if json.len() > MAX_REPOSITORY_INSTRUCTION_SET_JSON_BYTES {
             return Err(InstructionError::SerializedDataTooLarge);
         }
@@ -367,8 +370,8 @@ impl RepositoryInstructionSet {
         if json.len() > MAX_REPOSITORY_INSTRUCTION_SET_JSON_BYTES {
             return Err(InstructionError::SerializedDataTooLarge);
         }
-        let set: Self = serde_json::from_str(json)
-            .map_err(|_| InstructionError::InvalidSerializedData)?;
+        let set: Self =
+            serde_json::from_str(json).map_err(|_| InstructionError::InvalidSerializedData)?;
         set.validate()?;
         Ok(set)
     }
