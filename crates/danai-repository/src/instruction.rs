@@ -213,7 +213,7 @@ mod tests {
 
         assert_eq!(set.records()[0].path(), "AGENTS.md");
         assert_eq!(set.records()[1].path(), "README.md");
-        assert_eq!(set.total_bytes(), 8);
+        assert_eq!(set.total_bytes(), 9);
         set.validate().expect("set remains valid");
 
         assert_eq!(
@@ -225,11 +225,15 @@ mod tests {
     #[test]
     fn instruction_set_rejects_aggregate_content_over_limit() {
         let content = "x".repeat(MAX_REPOSITORY_INSTRUCTION_BYTES);
-        let first = RepositoryInstruction::new("AGENTS.md", content.clone()).expect("agents");
-        let second = RepositoryInstruction::new("README.md", content).expect("readme");
+        let records = (0..5)
+            .map(|index| {
+                RepositoryInstruction::new(format!("dir{index}/AGENTS.md"), content.clone())
+                    .expect("instruction record")
+            })
+            .collect();
 
         assert_eq!(
-            RepositoryInstructionSet::new(vec![first, second]),
+            RepositoryInstructionSet::new(records),
             Err(InstructionError::InstructionSetTooLarge)
         );
     }
