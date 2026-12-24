@@ -167,8 +167,15 @@ fn validate_options(options: &IngestionOptions) -> Result<()> {
     {
         bail!("repository identity or revision is invalid");
     }
-    if options.visibility == SourceVisibility::Private && options.private_authorization.is_none() {
-        bail!("private repository ingestion requires a policy authorization capability");
+    if options.visibility == SourceVisibility::Private
+        && !options
+            .private_authorization
+            .as_ref()
+            .is_some_and(|authorization| {
+                authorization.authorizes_repository(&options.repository_uri)
+            })
+    {
+        bail!("private repository ingestion requires a matching policy authorization capability");
     }
     Ok(())
 }
@@ -651,7 +658,7 @@ mod tests {
         };
         private_options.private_authorization = Some(
             policy
-                .authorize_private_repository_read()
+                .authorize_private_repository_read(&private_options.repository_uri)
                 .expect("explicit private-source policy"),
         );
         assert!(ingest_repository(root.path(), &private_options, None).is_ok());
