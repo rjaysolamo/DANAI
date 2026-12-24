@@ -155,7 +155,9 @@ impl MemoryStore {
                     validate_update(previous, &memory)?;
                     append_event(file, &state, MemoryLedgerEvent::Updated(memory))?;
                 }
-                None => append_event(file, &state, MemoryLedgerEvent::Created(memory))?,
+                None => {
+                    append_event(file, &state, MemoryLedgerEvent::Created(memory))?;
+                }
             };
             Ok(())
         })
