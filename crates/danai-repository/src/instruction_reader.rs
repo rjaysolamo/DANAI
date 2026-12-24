@@ -17,6 +17,9 @@ pub fn read_instruction<R: Read>(
     path: impl Into<String>,
     reader: R,
 ) -> Result<RepositoryInstruction, InstructionReadError> {
+    let path = path.into();
+    RepositoryInstruction::new(path.clone(), "").map_err(InstructionReadError::Instruction)?;
+
     let mut bytes = Vec::new();
     reader
         .take((MAX_REPOSITORY_INSTRUCTION_BYTES + 1) as u64)
@@ -116,6 +119,23 @@ mod tests {
             Err(InstructionReadError::ContentTooLarge)
         ));
         assert_eq!(bytes_read.get(), MAX_REPOSITORY_INSTRUCTION_BYTES + 1);
+    }
+
+    #[test]
+    fn rejects_unsupported_paths_before_reading_content() {
+        let bytes_read = Rc::new(Cell::new(0));
+        let reader = CountingReader {
+            remaining: 16,
+            bytes_read: Rc::clone(&bytes_read),
+        };
+
+        assert!(matches!(
+            read_instruction("install.sh", reader),
+            Err(InstructionReadError::Instruction(
+                InstructionError::UnsupportedPath
+            ))
+        ));
+        assert_eq!(bytes_read.get(), 0);
     }
 
     #[test]
