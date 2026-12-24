@@ -458,21 +458,25 @@ impl EngineeringMemory {
         }
     }
 
+    fn has_human_approval(&self) -> bool {
+        self.feedback.iter().any(|feedback| {
+            feedback.decision == FeedbackDecision::Approve
+                && feedback.actor.kind == MemoryActorKind::Human
+                && self.audit.iter().any(|event| {
+                    event.to == MemoryOutcome::ReviewApproved
+                        && event.actor == feedback.actor
+                        && event.occurred_at_unix_ms == feedback.occurred_at_unix_ms
+                })
+        })
+    }
+
     /// Promotion is a queryable fact, not a side effect or training operation.
     #[must_use]
     pub fn is_promoted(&self) -> bool {
         !self.deleted
             && self.superseded_by.is_none()
             && self.outcome == MemoryOutcome::ReviewApproved
-            && self.feedback.iter().any(|feedback| {
-                feedback.decision == FeedbackDecision::Approve
-                    && feedback.actor.kind == MemoryActorKind::Human
-                    && self.audit.iter().any(|event| {
-                        event.to == MemoryOutcome::ReviewApproved
-                            && event.actor == feedback.actor
-                            && event.occurred_at_unix_ms == feedback.occurred_at_unix_ms
-                    })
-            })
+            && self.has_human_approval()
             && self.require_promotion_evidence().is_ok()
     }
 
@@ -644,7 +648,9 @@ impl EngineeringMemory {
         if self.audit.last().is_some_and(|event| event.to != self.outcome) {
             return Err(MemoryError::AuditChainInvalid);
         }
-        if self.outcome == MemoryOutcome::ReviewApproved && !self.is_promoted() {
+        if self.outcome == MemoryOutcome::ReviewApproved
+            && (!self.has_human_approval() || self.require_promotion_evidence().is_err())
+        {
             return Err(MemoryError::HumanApprovalRequired);
         }
         Ok(())
@@ -1120,17 +1126,32 @@ mod tests {
     #[test]
     fn correction_marks_old_memory_and_returns_derived_invalidation_targets() {
         let mut original = proposed();
+        original.transition(
+            MemoryOutcome::Applied,
+            MemoryActor::new(MemoryActorKind::Agent, "agent").expect("actor"),
+            120,
+            "patch applied",
+        ).expect("applied");
+        original.transition(
+            MemoryOutcome::TestPassed,
+            MemoryActor::new(MemoryActorKind::System, "ci").expect("actor"),
+            130,
+            "tests passed",
+        ).expect("tests passed");
+        original.record_human_feedback(human(), FeedbackDecision::Approve, "approved", 140)
+            .expect("approval");
+        assert!(original.is_promoted());
         let replacement = original.corrected(
             "Updated engineering lesson",
             original.artifacts.clone(),
             human(),
-            120,
+            150,
             "corrected the lesson",
         ).expect("replacement");
         let directive = original.mark_superseded(
             replacement.id.clone(),
             human(),
-            130,
+            160,
             vec!["vector-index:old-entry".to_owned(), "dataset:old-row".to_owned()],
         ).expect("correction directive");
         assert_eq!(directive.superseded_memory_id, original.id);
