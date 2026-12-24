@@ -6,8 +6,8 @@
 
 #![forbid(unsafe_code)]
 
-use danai_core::memory::{EngineeringMemory, MemoryError, MemoryScope};
 use danai_core::TaskId;
+use danai_core::memory::{EngineeringMemory, MemoryError, MemoryScope};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -26,8 +26,15 @@ pub const MAX_MEMORY_LEDGER_RECORDS: u64 = 100_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MemoryStoreErrorKind {
-    Io, InvalidPath, InvalidRecord, NotFound, CorruptLedger,
-    RecordTooLarge, LedgerFull, Serialization, Lock,
+    Io,
+    InvalidPath,
+    InvalidRecord,
+    NotFound,
+    CorruptLedger,
+    RecordTooLarge,
+    LedgerFull,
+    Serialization,
+    Lock,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,7 +45,10 @@ pub struct MemoryStoreError {
 
 impl MemoryStoreError {
     fn new(kind: MemoryStoreErrorKind, message: impl Into<String>) -> Self {
-        Self { kind, message: message.into() }
+        Self {
+            kind,
+            message: message.into(),
+        }
     }
 }
 
@@ -67,7 +77,12 @@ pub struct MemoryStoreVerification {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "kind", content = "memory", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(
+    tag = "kind",
+    content = "memory",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
 enum MemoryLedgerEvent {
     Created(EngineeringMemory),
     Updated(EngineeringMemory),
@@ -117,15 +132,19 @@ impl MemoryStore {
 
     fn open_with_mode(path: &Path, create: bool) -> Result<Self, MemoryStoreError> {
         let (path, file) = open_ledger(path, create)?;
-        FileExt::lock_exclusive(&file)
-            .map_err(|error| MemoryStoreError::new(MemoryStoreErrorKind::Lock, error.to_string()))?;
+        FileExt::lock_exclusive(&file).map_err(|error| {
+            MemoryStoreError::new(MemoryStoreErrorKind::Lock, error.to_string())
+        })?;
         let mut file = file;
         let verification = load_state(&mut file);
         let unlock = FileExt::unlock(&file)
             .map_err(|error| MemoryStoreError::new(MemoryStoreErrorKind::Lock, error.to_string()));
         verification?;
         unlock?;
-        Ok(Self { file: Mutex::new(file), path })
+        Ok(Self {
+            file: Mutex::new(file),
+            path,
+        })
     }
 
     pub fn insert(&self, memory: EngineeringMemory) -> Result<(), MemoryStoreError> {
@@ -167,7 +186,10 @@ impl MemoryStore {
         self.with_shared(|file| {
             let state = load_state(file)?;
             state.memories.get(memory_id).cloned().ok_or_else(|| {
-                MemoryStoreError::new(MemoryStoreErrorKind::NotFound, "memory record does not exist")
+                MemoryStoreError::new(
+                    MemoryStoreErrorKind::NotFound,
+                    "memory record does not exist",
+                )
             })
         })
     }
@@ -180,11 +202,15 @@ impl MemoryStore {
         scope.validate().map_err(map_memory_error)?;
         self.with_shared(|file| {
             let state = load_state(file)?;
-            Ok(state.memories.values()
-                .filter(|memory| memory.scope == *scope
-                    && memory.task_id == task_id
-                    && !memory.deleted
-                    && memory.superseded_by.is_none())
+            Ok(state
+                .memories
+                .values()
+                .filter(|memory| {
+                    memory.scope == *scope
+                        && memory.task_id == task_id
+                        && !memory.deleted
+                        && memory.superseded_by.is_none()
+                })
                 .cloned()
                 .collect())
         })
@@ -198,10 +224,12 @@ impl MemoryStore {
         scope.validate().map_err(map_memory_error)?;
         self.with_shared(|file| {
             let state = load_state(file)?;
-            Ok(state.memories.values()
-                .filter(|memory| memory.scope == *scope
-                    && memory.task_id == task_id
-                    && memory.is_promoted())
+            Ok(state
+                .memories
+                .values()
+                .filter(|memory| {
+                    memory.scope == *scope && memory.task_id == task_id && memory.is_promoted()
+                })
                 .cloned()
                 .collect())
         })
@@ -219,7 +247,9 @@ impl MemoryStore {
     }
 
     #[must_use]
-    pub fn path(&self) -> &Path { &self.path }
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
 
     fn with_exclusive<T>(
         &self,
@@ -228,8 +258,9 @@ impl MemoryStore {
         let mut file = self.file.lock().map_err(|_| {
             MemoryStoreError::new(MemoryStoreErrorKind::Lock, "memory store mutex poisoned")
         })?;
-        FileExt::lock_exclusive(&*file)
-            .map_err(|error| MemoryStoreError::new(MemoryStoreErrorKind::Lock, error.to_string()))?;
+        FileExt::lock_exclusive(&*file).map_err(|error| {
+            MemoryStoreError::new(MemoryStoreErrorKind::Lock, error.to_string())
+        })?;
         let result = operation(&mut file);
         let unlock = FileExt::unlock(&*file)
             .map_err(|error| MemoryStoreError::new(MemoryStoreErrorKind::Lock, error.to_string()));
@@ -247,8 +278,9 @@ impl MemoryStore {
         let mut file = self.file.lock().map_err(|_| {
             MemoryStoreError::new(MemoryStoreErrorKind::Lock, "memory store mutex poisoned")
         })?;
-        FileExt::lock_shared(&*file)
-            .map_err(|error| MemoryStoreError::new(MemoryStoreErrorKind::Lock, error.to_string()))?;
+        FileExt::lock_shared(&*file).map_err(|error| {
+            MemoryStoreError::new(MemoryStoreErrorKind::Lock, error.to_string())
+        })?;
         let result = operation(&mut file);
         let unlock = FileExt::unlock(&*file)
             .map_err(|error| MemoryStoreError::new(MemoryStoreErrorKind::Lock, error.to_string()));
@@ -293,27 +325,37 @@ fn map_memory_error(error: MemoryError) -> MemoryStoreError {
 }
 
 fn open_ledger(path: &Path, create: bool) -> Result<(PathBuf, File), MemoryStoreError> {
-    let file_name = path.file_name().ok_or_else(|| MemoryStoreError::new(
-        MemoryStoreErrorKind::InvalidPath, "ledger path has no file name"
-    ))?;
-    let parent = path.parent()
+    let file_name = path.file_name().ok_or_else(|| {
+        MemoryStoreError::new(
+            MemoryStoreErrorKind::InvalidPath,
+            "ledger path has no file name",
+        )
+    })?;
+    let parent = path
+        .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or(Path::new("."))
         .canonicalize()
-        .map_err(|error| MemoryStoreError::new(MemoryStoreErrorKind::InvalidPath, error.to_string()))?;
+        .map_err(|error| {
+            MemoryStoreError::new(MemoryStoreErrorKind::InvalidPath, error.to_string())
+        })?;
     let path = parent.join(file_name);
 
     if let Ok(metadata) = fs::symlink_metadata(&path) {
         if metadata.file_type().is_symlink() || !metadata.is_file() {
-            return Err(MemoryStoreError::new(MemoryStoreErrorKind::InvalidPath,
-                "ledger must be a regular non-symlink file"));
+            return Err(MemoryStoreError::new(
+                MemoryStoreErrorKind::InvalidPath,
+                "ledger must be a regular non-symlink file",
+            ));
         }
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
             if metadata.nlink() > 1 || metadata.mode() & 0o077 != 0 {
-                return Err(MemoryStoreError::new(MemoryStoreErrorKind::InvalidPath,
-                    "ledger must be private and must not have hard links"));
+                return Err(MemoryStoreError::new(
+                    MemoryStoreErrorKind::InvalidPath,
+                    "ledger must be private and must not have hard links",
+                ));
             }
         }
     }
@@ -325,19 +367,24 @@ fn open_ledger(path: &Path, create: bool) -> Result<(PathBuf, File), MemoryStore
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
     }
-    let file = options.open(&path)
-        .map_err(|error| MemoryStoreError::new(MemoryStoreErrorKind::InvalidPath, error.to_string()))?;
+    let file = options.open(&path).map_err(|error| {
+        MemoryStoreError::new(MemoryStoreErrorKind::InvalidPath, error.to_string())
+    })?;
     let metadata = file.metadata()?;
     if !metadata.is_file() || metadata.len() > MAX_MEMORY_LEDGER_BYTES {
-        return Err(MemoryStoreError::new(MemoryStoreErrorKind::InvalidPath,
-            "ledger is not a regular file or exceeds the size limit"));
+        return Err(MemoryStoreError::new(
+            MemoryStoreErrorKind::InvalidPath,
+            "ledger is not a regular file or exceeds the size limit",
+        ));
     }
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
         if metadata.nlink() > 1 || metadata.mode() & 0o077 != 0 {
-            return Err(MemoryStoreError::new(MemoryStoreErrorKind::InvalidPath,
-                "ledger must be private and must not have hard links"));
+            return Err(MemoryStoreError::new(
+                MemoryStoreErrorKind::InvalidPath,
+                "ledger must be private and must not have hard links",
+            ));
         }
     }
     Ok((path, file))
@@ -346,48 +393,73 @@ fn open_ledger(path: &Path, create: bool) -> Result<(PathBuf, File), MemoryStore
 fn load_state(file: &mut File) -> Result<LedgerState, MemoryStoreError> {
     let size = file.metadata()?.len();
     if size > MAX_MEMORY_LEDGER_BYTES {
-        return Err(MemoryStoreError::new(MemoryStoreErrorKind::RecordTooLarge,
-            "memory ledger exceeds the configured size limit"));
+        return Err(MemoryStoreError::new(
+            MemoryStoreErrorKind::RecordTooLarge,
+            "memory ledger exceeds the configured size limit",
+        ));
     }
     file.seek(SeekFrom::Start(0))?;
     let mut bytes = Vec::with_capacity(size as usize);
-    (&mut *file).take(MAX_MEMORY_LEDGER_BYTES.saturating_add(1)).read_to_end(&mut bytes)?;
+    (&mut *file)
+        .take(MAX_MEMORY_LEDGER_BYTES.saturating_add(1))
+        .read_to_end(&mut bytes)?;
     if bytes.len() as u64 != size || bytes.len() as u64 > MAX_MEMORY_LEDGER_BYTES {
-        return Err(MemoryStoreError::new(MemoryStoreErrorKind::CorruptLedger,
-            "memory ledger size changed while being read"));
+        return Err(MemoryStoreError::new(
+            MemoryStoreErrorKind::CorruptLedger,
+            "memory ledger size changed while being read",
+        ));
     }
     if bytes.is_empty() {
         file.seek(SeekFrom::End(0))?;
-        return Ok(LedgerState { head_hash: GENESIS_HASH.to_owned(), ..LedgerState::default() });
+        return Ok(LedgerState {
+            head_hash: GENESIS_HASH.to_owned(),
+            ..LedgerState::default()
+        });
     }
     if !bytes.ends_with(b"\n") {
-        return Err(MemoryStoreError::new(MemoryStoreErrorKind::CorruptLedger,
-            "memory ledger ends with an incomplete record"));
+        return Err(MemoryStoreError::new(
+            MemoryStoreErrorKind::CorruptLedger,
+            "memory ledger ends with an incomplete record",
+        ));
     }
 
-    let mut state = LedgerState { head_hash: GENESIS_HASH.to_owned(), ..LedgerState::default() };
+    let mut state = LedgerState {
+        head_hash: GENESIS_HASH.to_owned(),
+        ..LedgerState::default()
+    };
     let lines: Vec<&[u8]> = bytes.split(|byte| *byte == b'\n').collect();
     for (index, line) in lines.iter().enumerate() {
-        if index == lines.len() - 1 && line.is_empty() { continue; }
+        if index == lines.len() - 1 && line.is_empty() {
+            continue;
+        }
         if line.is_empty() || line.len() > MAX_MEMORY_LEDGER_RECORD_BYTES {
-            return Err(MemoryStoreError::new(MemoryStoreErrorKind::RecordTooLarge,
-                "memory ledger contains an empty or oversized record"));
+            return Err(MemoryStoreError::new(
+                MemoryStoreErrorKind::RecordTooLarge,
+                "memory ledger contains an empty or oversized record",
+            ));
         }
         let record: MemoryLedgerRecord = serde_json::from_slice(line)?;
         if serde_json::to_vec(&record)?.as_slice() != *line {
-            return Err(MemoryStoreError::new(MemoryStoreErrorKind::CorruptLedger,
-                "memory ledger record is not canonical"));
+            return Err(MemoryStoreError::new(
+                MemoryStoreErrorKind::CorruptLedger,
+                "memory ledger record is not canonical",
+            ));
         }
-        let expected_sequence = state.record_count.checked_add(1)
-            .ok_or_else(|| MemoryStoreError::new(MemoryStoreErrorKind::CorruptLedger, "sequence overflow"))?;
+        let expected_sequence = state.record_count.checked_add(1).ok_or_else(|| {
+            MemoryStoreError::new(MemoryStoreErrorKind::CorruptLedger, "sequence overflow")
+        })?;
         if record.sequence != expected_sequence || record.previous_hash != state.head_hash {
-            return Err(MemoryStoreError::new(MemoryStoreErrorKind::CorruptLedger,
-                "memory ledger sequence or previous hash is invalid"));
+            return Err(MemoryStoreError::new(
+                MemoryStoreErrorKind::CorruptLedger,
+                "memory ledger sequence or previous hash is invalid",
+            ));
         }
         let expected_hash = calculate_hash(record.sequence, &record.event, &record.previous_hash)?;
         if record.hash != expected_hash {
-            return Err(MemoryStoreError::new(MemoryStoreErrorKind::CorruptLedger,
-                "memory ledger hash does not match its contents"));
+            return Err(MemoryStoreError::new(
+                MemoryStoreErrorKind::CorruptLedger,
+                "memory ledger hash does not match its contents",
+            ));
         }
         apply_event(&mut state, record.event)?;
         state.record_count = record.sequence;
@@ -401,18 +473,26 @@ fn apply_event(state: &mut LedgerState, event: MemoryLedgerEvent) -> Result<(), 
     let memory = match event {
         MemoryLedgerEvent::Created(memory) => {
             if state.memories.contains_key(&memory.id) {
-                return Err(MemoryStoreError::new(MemoryStoreErrorKind::CorruptLedger,
-                    "memory ID was created more than once"));
+                return Err(MemoryStoreError::new(
+                    MemoryStoreErrorKind::CorruptLedger,
+                    "memory ID was created more than once",
+                ));
             }
             memory
         }
         MemoryLedgerEvent::Updated(memory) => {
-            let previous = state.memories.get(&memory.id).ok_or_else(|| MemoryStoreError::new(
-                MemoryStoreErrorKind::CorruptLedger, "updated memory does not exist"
-            ))?;
-            validate_update(previous, &memory).map_err(|_| MemoryStoreError::new(
-                MemoryStoreErrorKind::CorruptLedger, "memory update does not extend immutable history"
-            ))?;
+            let previous = state.memories.get(&memory.id).ok_or_else(|| {
+                MemoryStoreError::new(
+                    MemoryStoreErrorKind::CorruptLedger,
+                    "updated memory does not exist",
+                )
+            })?;
+            validate_update(previous, &memory).map_err(|_| {
+                MemoryStoreError::new(
+                    MemoryStoreErrorKind::CorruptLedger,
+                    "memory update does not extend immutable history",
+                )
+            })?;
             memory
         }
     };
@@ -427,11 +507,14 @@ fn append_event(
     event: MemoryLedgerEvent,
 ) -> Result<MemoryLedgerRecord, MemoryStoreError> {
     if state.record_count >= MAX_MEMORY_LEDGER_RECORDS {
-        return Err(MemoryStoreError::new(MemoryStoreErrorKind::LedgerFull,
-            "memory ledger reached its record limit"));
+        return Err(MemoryStoreError::new(
+            MemoryStoreErrorKind::LedgerFull,
+            "memory ledger reached its record limit",
+        ));
     }
-    let sequence = state.record_count.checked_add(1)
-        .ok_or_else(|| MemoryStoreError::new(MemoryStoreErrorKind::CorruptLedger, "sequence overflow"))?;
+    let sequence = state.record_count.checked_add(1).ok_or_else(|| {
+        MemoryStoreError::new(MemoryStoreErrorKind::CorruptLedger, "sequence overflow")
+    })?;
     let hash = calculate_hash(sequence, &event, &state.head_hash)?;
     let record = MemoryLedgerRecord {
         sequence,
@@ -442,12 +525,21 @@ fn append_event(
     let mut serialized = serde_json::to_vec(&record)?;
     serialized.push(b'\n');
     if serialized.len() > MAX_MEMORY_LEDGER_RECORD_BYTES {
-        return Err(MemoryStoreError::new(MemoryStoreErrorKind::RecordTooLarge,
-            "serialized memory record exceeds the byte limit"));
+        return Err(MemoryStoreError::new(
+            MemoryStoreErrorKind::RecordTooLarge,
+            "serialized memory record exceeds the byte limit",
+        ));
     }
-    if file.metadata()?.len().saturating_add(serialized.len() as u64) > MAX_MEMORY_LEDGER_BYTES {
-        return Err(MemoryStoreError::new(MemoryStoreErrorKind::RecordTooLarge,
-            "memory ledger would exceed the configured size limit"));
+    if file
+        .metadata()?
+        .len()
+        .saturating_add(serialized.len() as u64)
+        > MAX_MEMORY_LEDGER_BYTES
+    {
+        return Err(MemoryStoreError::new(
+            MemoryStoreErrorKind::RecordTooLarge,
+            "memory ledger would exceed the configured size limit",
+        ));
     }
     file.seek(SeekFrom::End(0))?;
     file.write_all(&serialized)?;
@@ -460,8 +552,15 @@ fn calculate_hash(
     event: &MemoryLedgerEvent,
     previous_hash: &str,
 ) -> Result<String, MemoryStoreError> {
-    let payload = HashPayload { sequence, event, previous_hash };
-    Ok(format!("{:x}", Sha256::digest(serde_json::to_vec(&payload)?)))
+    let payload = HashPayload {
+        sequence,
+        event,
+        previous_hash,
+    };
+    Ok(format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(&payload)?)
+    ))
 }
 
 #[cfg(test)]
@@ -490,32 +589,41 @@ mod tests {
             EvidenceArtifactKind::TestResult,
             EvidenceArtifactKind::CiRun,
             EvidenceArtifactKind::Review,
-        ].into_iter().enumerate().map(|(index, kind)| EvidenceArtifact {
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, kind)| EvidenceArtifact {
             kind,
             repository_uri: scope.repository_uri.clone(),
             revision: scope.revision.clone(),
             task_id,
             content_hash: format!("{:064x}", index + 1),
             recorded_at_unix_ms: 100 + index as u64,
-        }).collect();
+        })
+        .collect();
         EngineeringMemory::proposed(scope, task_id, "Verified lesson", artifacts, 110)
             .expect("proposed memory")
     }
 
     fn approve(memory: &mut EngineeringMemory) {
-        memory.transition(
-            MemoryOutcome::Applied,
-            MemoryActor::new(MemoryActorKind::Agent, "agent").expect("agent"),
-            120,
-            "patch applied",
-        ).expect("applied");
-        memory.transition(
-            MemoryOutcome::TestPassed,
-            MemoryActor::new(MemoryActorKind::System, "ci").expect("system"),
-            130,
-            "tests passed",
-        ).expect("tested");
-        memory.record_human_feedback(human(), FeedbackDecision::Approve, "review approved", 140)
+        memory
+            .transition(
+                MemoryOutcome::Applied,
+                MemoryActor::new(MemoryActorKind::Agent, "agent").expect("agent"),
+                120,
+                "patch applied",
+            )
+            .expect("applied");
+        memory
+            .transition(
+                MemoryOutcome::TestPassed,
+                MemoryActor::new(MemoryActorKind::System, "ci").expect("system"),
+                130,
+                "tests passed",
+            )
+            .expect("tested");
+        memory
+            .record_human_feedback(human(), FeedbackDecision::Approve, "review approved", 140)
             .expect("approved");
     }
 
@@ -531,7 +639,9 @@ mod tests {
         approve(&mut memory);
         store.insert(memory.clone()).expect("insert");
         assert_eq!(
-            store.list_promoted(&memory.scope, memory.task_id).expect("retrieve"),
+            store
+                .list_promoted(&memory.scope, memory.task_id)
+                .expect("retrieve"),
             vec![memory.clone()]
         );
         assert_eq!(store.verify().expect("verify").record_count, 1);
@@ -548,9 +658,19 @@ mod tests {
         let store = MemoryStore::open(&path).expect("open");
         let memory = proposed();
         store.insert(memory.clone()).expect("insert");
-        assert!(store.list_scoped(&memory.scope, TaskId::new()).expect("other task").is_empty());
+        assert!(
+            store
+                .list_scoped(&memory.scope, TaskId::new())
+                .expect("other task")
+                .is_empty()
+        );
         let other = MemoryScope::new("repo://other/project", "revision-a").expect("other scope");
-        assert!(store.list_scoped(&other, memory.task_id).expect("other repo").is_empty());
+        assert!(
+            store
+                .list_scoped(&other, memory.task_id)
+                .expect("other repo")
+                .is_empty()
+        );
         drop(store);
         let _ = fs::remove_file(path);
     }
@@ -578,12 +698,14 @@ mod tests {
         let store = MemoryStore::open(&path).expect("open");
         let mut memory = proposed();
         store.insert(memory.clone()).expect("insert");
-        memory.transition(
-            MemoryOutcome::Applied,
-            MemoryActor::new(MemoryActorKind::Agent, "agent").expect("agent"),
-            120,
-            "patch applied",
-        ).expect("applied");
+        memory
+            .transition(
+                MemoryOutcome::Applied,
+                MemoryActor::new(MemoryActorKind::Agent, "agent").expect("agent"),
+                120,
+                "patch applied",
+            )
+            .expect("applied");
         store.put(memory.clone()).expect("append update");
         assert_eq!(store.get(&memory.id).expect("latest"), memory);
         assert_eq!(store.verify().expect("verify").record_count, 2);
@@ -597,10 +719,16 @@ mod tests {
         let store = MemoryStore::open(&path).expect("open");
         let mut memory = proposed();
         store.insert(memory.clone()).expect("insert");
-        memory.deletion_directive(human(), 120, vec!["vector:memory".to_owned()])
+        memory
+            .deletion_directive(human(), 120, vec!["vector:memory".to_owned()])
             .expect("request deletion");
         store.put(memory.clone()).expect("append tombstone");
-        assert!(store.list_scoped(&memory.scope, memory.task_id).expect("retrieve").is_empty());
+        assert!(
+            store
+                .list_scoped(&memory.scope, memory.task_id)
+                .expect("retrieve")
+                .is_empty()
+        );
         assert_eq!(
             store.get(&memory.id).expect("tombstone").deletion_targets,
             vec!["vector:memory"]
@@ -616,8 +744,10 @@ mod tests {
         store.insert(proposed()).expect("insert");
         drop(store);
         let mut bytes = fs::read(&path).expect("read");
-        let position = bytes.windows(b"Verified lesson".len())
-            .position(|window| window == b"Verified lesson").expect("content");
+        let position = bytes
+            .windows(b"Verified lesson".len())
+            .position(|window| window == b"Verified lesson")
+            .expect("content");
         bytes[position] = b'X';
         fs::write(&path, bytes).expect("tamper");
         assert_eq!(
@@ -673,7 +803,9 @@ mod tests {
         drop(MemoryStore::open(&path).expect("open"));
         fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).expect("chmod");
         assert_eq!(
-            MemoryStore::open(&path).expect_err("permissions are too broad").kind,
+            MemoryStore::open(&path)
+                .expect_err("permissions are too broad")
+                .kind,
             MemoryStoreErrorKind::InvalidPath
         );
         let _ = fs::remove_file(path);
