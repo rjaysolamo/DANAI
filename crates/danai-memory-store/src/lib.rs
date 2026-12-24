@@ -9,6 +9,8 @@
 mod deletion;
 mod deletion_coordinator;
 pub use deletion_coordinator::{DeletionCoordinator, DeletionExecutionReport};
+mod deletion_coordinator;
+pub use deletion_coordinator::{DeletionCoordinator, DeletionExecutionReport};
 pub use deletion::{DeletionProgressSnapshot, DeletionStore, DeletionStoreVerification};
 
 use danai_core::TaskId;
