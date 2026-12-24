@@ -44,7 +44,11 @@ One grant must not imply another.
 
 Never put secrets in model prompts unless a documented and approved design requires it. Prefer short-lived credentials. Keep secret values out of logs, traces, crash reports, and artifacts. Redact before persistence. Define retention, deletion, and access controls. Do not transmit private source code to a provider without applicable authorization.
 
-## 7. Data lifecycle governance\n\nClassify sources before ingestion; unknown classification is not public. Private reads require the dedicated policy capability. Training, export, and external processing require separate explicit approval. Sensitive data is local-only and restricted data is denied by default. Apply finite retention to raw and derived artifacts, and propagate deletion to indexes, embeddings, caches, memory, evaluation examples, and dataset exports. A deletion request is complete only when every registered target is deleted or confirmed absent. These domain rules do not replace authenticated policy enforcement or durable storage adapters. See [M037 privacy governance](../engineering/M037_PRIVACY_RETENTION_DELETION_ACCESS_GOVERNANCE.md).\n\n## 8. Auditability
+## 7. Data lifecycle governance
+
+Classify sources before ingestion; unknown classification is not public. Private reads require the dedicated policy capability. Training, export, and external processing require separate explicit approval. Sensitive data is local-only and restricted data is denied by default. Apply finite retention to raw and derived artifacts, and propagate deletion to indexes, embeddings, caches, memory, evaluation examples, and dataset exports. A deletion request is complete only when every registered target is deleted or confirmed absent. These domain rules do not replace authenticated policy enforcement or durable storage adapters. See [M037 privacy governance](../engineering/M037_PRIVACY_RETENTION_DELETION_ACCESS_GOVERNANCE.md).
+
+## 8. Auditability
 
 Record actor, task, policy decision, capability, target, timestamp, operation, outcome, and relevant artifact hashes. Avoid recording secret values or unnecessary source content.
 
