@@ -5,6 +5,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod instruction;
 pub mod skill;
 pub mod skill_intake;
 
