@@ -111,9 +111,9 @@ ledger. Every status update records an event timestamp. A new request must begin
 with all targets pending; updates change exactly one target at a time. A blocked
 target may be retried and resolved, while deleted/not-found outcomes are terminal.
 The ledger verifies canonical records, sequence continuity, the hash chain, and
-valid status transitions when reopened. This store records adapter-reported
-outcomes; it does not perform deletion or authenticate the adapter/operator that
-reports an outcome.
+valid status transitions when reopened. Each update stores the reporter ID claim
+and timestamp. The host must authenticate that reporter before calling the store;
+the store itself does not perform deletion or authenticate the adapter/operator.
 
 The target list should include all known copies: raw files, chunks, embeddings,
 retrieval indexes, caches, memory records, evaluation examples, and dataset exports.
