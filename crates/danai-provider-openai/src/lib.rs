@@ -447,8 +447,7 @@ mod tests {
             let provider = OpenAiProvider::new(
                 "test-secret",
                 descriptor(),
-                transport(status, b"secret response body".to_vec()),
-            , authorization())
+                transport(status, b"secret response body".to_vec()), authorization())
             .expect("provider");
             let error = provider.complete(&request()).expect_err("status error");
             assert_eq!(error.kind, kind);
@@ -480,8 +479,7 @@ mod tests {
         let provider = OpenAiProvider::new(
             "k",
             descriptor(),
-            transport(200, vec![b'x'; MAX_RESPONSE_BYTES + 1]),
-        , authorization())
+            transport(200, vec![b'x'; MAX_RESPONSE_BYTES + 1]), authorization())
         .expect("provider");
         assert_eq!(
             provider.complete(&request()).expect_err("size").kind,
