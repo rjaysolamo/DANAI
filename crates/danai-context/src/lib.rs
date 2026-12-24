@@ -270,14 +270,34 @@ fn read_inventoried_file(
     let before = match fs::symlink_metadata(&candidate) {
         Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => metadata,
         Ok(_) => return Ok(None),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
+            ) =>
+        {
+            return Ok(None);
+        }
         Err(error) => return Err(error).context("failed to inspect inventoried file"),
     };
     if before.len() > max_file_bytes as u64 {
         return Ok(None);
     }
-    let canonical = fs::canonicalize(&candidate)
-        .with_context(|| format!("failed to resolve inventoried file {}", record.path))?;
+    let canonical = match fs::canonicalize(&candidate) {
+        Ok(canonical) => canonical,
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
+            ) =>
+        {
+            return Ok(None);
+        }
+        Err(error) => {
+            return Err(error)
+                .with_context(|| format!("failed to resolve inventoried file {}", record.path));
+        }
+    };
     if !canonical.starts_with(root) {
         return Ok(None);
     }
@@ -301,7 +321,18 @@ fn read_inventoried_file(
         }
         Err(error) => return Err(error).context("failed to open inventoried file"),
     };
-    let opened = file.metadata()?;
+    let opened = match file.metadata() {
+        Ok(metadata) => metadata,
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
+            ) =>
+        {
+            return Ok(None);
+        }
+        Err(error) => return Err(error).context("failed to inspect opened repository file"),
+    };
     if !opened.is_file() || opened.len() != before.len() {
         return Ok(None);
     }
@@ -312,14 +343,35 @@ fn read_inventoried_file(
             return Ok(None);
         }
     }
-    let canonical_after = fs::canonicalize(&candidate)?;
+    let canonical_after = match fs::canonicalize(&candidate) {
+        Ok(canonical) => canonical,
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
+            ) =>
+        {
+            return Ok(None);
+        }
+        Err(error) => return Err(error).context("failed to revalidate inventoried file path"),
+    };
     if canonical_after != canonical || !canonical_after.starts_with(root) {
         return Ok(None);
     }
 
     let mut bytes = Vec::with_capacity(opened.len().min(max_file_bytes as u64) as usize);
-    file.take(max_file_bytes.saturating_add(1) as u64)
-        .read_to_end(&mut bytes)?;
+    if let Err(error) = file
+        .take(max_file_bytes.saturating_add(1) as u64)
+        .read_to_end(&mut bytes)
+    {
+        if matches!(
+            error.kind(),
+            std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
+        ) {
+            return Ok(None);
+        }
+        return Err(error).context("failed to read inventoried repository file");
+    }
     if bytes.len() > max_file_bytes || bytes.len() as u64 != opened.len() {
         return Ok(None);
     }
