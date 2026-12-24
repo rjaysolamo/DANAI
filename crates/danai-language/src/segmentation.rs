@@ -59,6 +59,7 @@ pub struct SourceSegment {
     pub language: SourceLanguage,
     pub kind: SegmentKind,
     pub name: Option<String>,
+    pub parent_id: Option<String>,
     pub line_start: usize,
     pub line_end: usize,
     pub byte_start: usize,
@@ -217,46 +218,74 @@ fn segment_rust(
     let symbols = analysis.symbols.clone();
     let imports = analysis.imports.clone();
     let doc_comments = extract_doc_comments(source);
-    let mut boundaries: Vec<(usize, Option<String>)> = analysis
-        .symbols
-        .iter()
-        .filter(|symbol| symbol.kind != SymbolKind::Method)
-        .map(|symbol| (symbol.line_start, Some(symbol.name.clone())))
-        .collect();
-    boundaries.sort_by_key(|(line, name)| (*line, name.clone()));
-    boundaries.dedup_by_key(|(line, _)| *line);
+    let mut entries = Vec::new();
+    let mut module_ids = Vec::new();
+    let mut truncated = false;
 
-    let ranges = line_ranges(source, &boundaries, max_segments);
-    let mut segments = Vec::new();
-    let mut truncated = ranges.len() > max_segments;
-    for (ordinal, (start, end, name)) in ranges.into_iter().take(max_segments).enumerate() {
+    for (ordinal, symbol) in symbols.iter().enumerate() {
+        if entries.len() >= max_segments {
+            truncated = true;
+            break;
+        }
+        let start = line_offset(source, symbol.line_start);
+        let end = line_end_offset(source, symbol.line_end);
         if end.saturating_sub(start) > max_segment_bytes {
             truncated = true;
             continue;
         }
-        segments.push(make_segment(
+        let segment = make_segment(
             path,
             SourceLanguage::Rust,
             SegmentKind::Declaration,
-            name,
+            Some(symbol.name.clone()),
             source,
             start,
             end,
             ordinal,
-        ));
+        );
+        if symbol.kind == SymbolKind::Module {
+            module_ids.push((
+                ordinal,
+                symbol.line_start,
+                symbol.line_end,
+                segment.id.clone(),
+            ));
+        }
+        entries.push((ordinal, symbol.line_start, symbol.line_end, segment));
     }
+
+    for (ordinal, line_start, line_end, segment) in &mut entries {
+        let parent = module_ids
+            .iter()
+            .filter(|(module_ordinal, module_start, module_end, _)| {
+                module_ordinal != ordinal
+                    && module_start <= line_start
+                    && module_end >= line_end
+                    && (module_start < line_start || module_end > line_end)
+            })
+            .min_by_key(|(_, module_start, module_end, _)| module_end - module_start);
+        segment.parent_id = parent.map(|(_, _, _, id)| id.clone());
+    }
+
+    let mut segments: Vec<SourceSegment> =
+        entries.into_iter().map(|(_, _, _, segment)| segment).collect();
     if segments.is_empty() && !source.is_empty() {
-        segments.push(make_segment(
-            path,
-            SourceLanguage::Rust,
-            SegmentKind::RawText,
-            None,
-            source,
-            0,
-            source.len(),
-            0,
-        ));
+        if source.len() <= max_segment_bytes && max_segments > 0 {
+            segments.push(make_segment(
+                path,
+                SourceLanguage::Rust,
+                SegmentKind::RawText,
+                None,
+                source,
+                0,
+                source.len(),
+                0,
+            ));
+        } else {
+            truncated = true;
+        }
     }
+
     Ok(SegmentationResult {
         path: path.to_owned(),
         language: SourceLanguage::Rust,
@@ -605,6 +634,11 @@ fn line_ranges(
         .collect()
 }
 
+fn line_end_offset(source: &str, line: usize) -> usize {
+    let next_line = line.saturating_add(1);
+    line_offset(source, next_line)
+}
+
 fn line_offset(source: &str, line: usize) -> usize {
     if line <= 1 {
         return 0;
@@ -686,6 +720,7 @@ fn make_segment(
         language,
         kind,
         name,
+        parent_id: None,
         line_start,
         line_end: line_end.max(line_start),
         byte_start: start,
