@@ -1186,7 +1186,10 @@ fn main() -> Result<()> {
                     authorization,
                 )?;
                 let client = ModelClient::new(Arc::new(provider));
-                let mut policy = PolicySession::new(Policy::default())?;
+                let mut policy = PolicySession::new(Policy {
+                    allow_external_model_processing: allow_external_provider,
+                    ..Policy::default()
+                })?;
                 let audit = AuditLog::open(&audit_log)?;
                 let request = PatchProposalRequest {
                     model: &descriptor.id,
