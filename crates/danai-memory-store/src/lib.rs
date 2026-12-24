@@ -6,8 +6,10 @@
 
 #![forbid(unsafe_code)]
 
+mod correction;
 mod deletion;
 mod deletion_coordinator;
+pub use correction::register_correction_propagation;
 pub use deletion::{DeletionProgressSnapshot, DeletionStore, DeletionStoreVerification};
 pub use deletion_coordinator::{DeletionCoordinator, DeletionExecutionReport};
 
