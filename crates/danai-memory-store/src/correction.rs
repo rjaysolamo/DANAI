@@ -101,7 +101,6 @@ pub fn register_correction_propagation(
 mod tests {
     use super::*;
     use danai_core::TaskId;
-    use danai_core::memory::MemoryScope;
     use danai_core::privacy::{DeletionTargetStatus, DerivedDataKind};
     use std::fs;
     use std::path::PathBuf;
@@ -264,7 +263,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_reuse_of_a_correction_id_with_conflicting_targets() {
+    fn distinct_correction_directives_receive_distinct_request_ids() {
         let path = temp_path("conflict");
         let store = DeletionStore::open(&path).expect("open");
         let directive = directive();
