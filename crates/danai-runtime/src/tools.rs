@@ -1290,6 +1290,90 @@ mod tests {
     }
 
     #[test]
+    fn reviewed_skill_context_requires_review_and_binds_intake_record() {
+        use danai_repository::skill::{SkillFileDigest, SkillManifest};
+        use danai_repository::skill_intake::{SkillIntakeRecord, SkillReviewStatus, SkillScanStatus};
+
+        let manifest = SkillManifest::new(
+            "https://example.test/skill",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            vec![SkillFileDigest::new(
+                "SKILL.md",
+                "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            )
+            .expect("file digest")],
+        )
+        .expect("manifest");
+        let files = [SkillArtifactFile {
+            path: "SKILL.md",
+            contents: b"",
+        }];
+        let pending = SkillIntakeRecord::new(
+            &manifest,
+            "publisher/example",
+            None,
+            SkillScanStatus::NotRun,
+            None,
+            None,
+            SkillReviewStatus::Pending,
+            None,
+            None,
+        )
+        .expect("pending intake");
+        assert_eq!(
+            VerifiedSkillContext::verify_reviewed(&manifest, &files, &pending)
+                .expect_err("pending review must not qualify"),
+            SkillIntakeError::ReviewNotApproved
+        );
+
+        let reviewed = SkillIntakeRecord::new(
+            &manifest,
+            "publisher/example",
+            Some("MIT".to_owned()),
+            SkillScanStatus::NotRun,
+            None,
+            None,
+            SkillReviewStatus::Reviewed,
+            Some("trusted-reviewer".to_owned()),
+            Some(manifest.digest().expect("manifest digest")),
+        )
+        .expect("reviewed intake");
+        let context = VerifiedSkillContext::verify_reviewed(&manifest, &files, &reviewed)
+            .expect("reviewed artifact");
+        assert_ne!(context.approval_digest(), context.manifest_digest());
+
+        let changed_record = SkillIntakeRecord::new(
+            &manifest,
+            "publisher/changed",
+            Some("MIT".to_owned()),
+            SkillScanStatus::NotRun,
+            None,
+            None,
+            SkillReviewStatus::Reviewed,
+            Some("trusted-reviewer".to_owned()),
+            Some(manifest.digest().expect("manifest digest")),
+        )
+        .expect("changed intake");
+        let changed_context =
+            VerifiedSkillContext::verify_reviewed(&manifest, &files, &changed_record)
+                .expect("valid changed intake");
+        assert_ne!(context.approval_digest(), changed_context.approval_digest());
+
+        assert!(
+            invocation("high-risk", r#"{"value":"reviewed skill"}"#)
+                .with_reviewed_skill_artifact(&manifest, &files, &pending)
+                .is_err()
+        );
+        let invocation = invocation("high-risk", r#"{"value":"reviewed skill"}"#)
+            .with_reviewed_skill_artifact(&manifest, &files, &reviewed)
+            .expect("bind reviewed intake");
+        assert_eq!(
+            invocation.approval_context.as_deref(),
+            Some(context.approval_digest().as_bytes())
+        );
+    }
+
+    #[test]
     fn rejects_expired_approval_and_unbounded_lifetime() {
         let issuer = ToolApprovalIssuer::new();
         let high_risk = descriptor("high-risk").with_risk_class(ToolRiskClass::High);
