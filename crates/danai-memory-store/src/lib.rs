@@ -616,6 +616,42 @@ mod tests {
         let _ = fs::remove_file(path);
     }
 
+    #[test]
+    fn rejects_replayed_or_non_extending_updates() {
+        let path = temp_path("replay");
+        let store = MemoryStore::open(&path).expect("open");
+        let memory = proposed();
+        store.insert(memory.clone()).expect("insert");
+        assert_eq!(
+            store.put(memory).expect_err("duplicate snapshot").kind,
+            MemoryStoreErrorKind::InvalidRecord
+        );
+        assert_eq!(store.verify().expect("verify").record_count, 1);
+        drop(store);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn open_existing_does_not_create_a_missing_ledger() {
+        let path = temp_path("missing");
+        assert!(MemoryStore::open_existing(&path).is_err());
+        assert!(!path.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_group_readable_memory_ledgers() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = temp_path("permissions");
+        drop(MemoryStore::open(&path).expect("open"));
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).expect("chmod");
+        assert_eq!(
+            MemoryStore::open(&path).expect_err("permissions are too broad").kind,
+            MemoryStoreErrorKind::InvalidPath
+        );
+        let _ = fs::remove_file(path);
+    }
+
     #[cfg(unix)]
     #[test]
     fn rejects_symlink_memory_ledgers() {
