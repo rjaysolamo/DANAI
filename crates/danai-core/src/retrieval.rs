@@ -584,6 +584,16 @@ mod tests {
         assert_eq!(hybrid.hits.len(), 1);
         assert_eq!(hybrid.hits[0].semantic_score, 500_000);
         assert!(hybrid.hits[0].score > lexical.hits[0].score);
+
+        let semantic_only = retrieve(
+            &catalog,
+            &RetrievalQuery::new("term absent from every chunk"),
+            Some(&FixedSemantic),
+        )
+        .expect("semantic-only search");
+        assert_eq!(semantic_only.hits.len(), 1);
+        assert_eq!(semantic_only.hits[0].lexical_score, 0);
+        assert_eq!(semantic_only.hits[0].semantic_score, 500_000);
     }
 
     #[test]
