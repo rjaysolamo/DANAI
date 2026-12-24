@@ -130,12 +130,22 @@ pub fn ingest_configured_documentation(
 }
 
 fn is_configured_documentation_path(path: &str) -> bool {
+    let relative = Path::new(path);
+    if path.contains(['\\\\', ':'])
+        || relative.is_absolute()
+        || relative
+            .components()
+            .any(|component| !matches!(component, Component::Normal(_)))
+    {
+        return false;
+    }
+
     let lower = path.to_ascii_lowercase();
     lower.ends_with(".md")
         || lower.ends_with(".mdx")
-        || Path::new(path)
+        || relative
             .file_name()
-            .is_some_and(|name| name.eq_ignore_ascii_case("readme"))
+            .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case("readme"))
 }
 
 fn validate_options(options: &IngestionOptions) -> Result<()> {
@@ -502,6 +512,16 @@ mod tests {
         let root = tempfile::tempdir().expect("documentation root");
         fs::write(root.path().join("secrets.json"), "{}").expect("file");
         let allowed = BTreeSet::from(["secrets.json".to_owned()]);
+
+        assert!(
+            ingest_configured_documentation(root.path(), &options(), &allowed, None).is_err()
+        );
+    }
+
+    #[test]
+    fn configured_documentation_rejects_parent_traversal() {
+        let root = tempfile::tempdir().expect("documentation root");
+        let allowed = BTreeSet::from(["../README.md".to_owned()]);
 
         assert!(
             ingest_configured_documentation(root.path(), &options(), &allowed, None).is_err()
