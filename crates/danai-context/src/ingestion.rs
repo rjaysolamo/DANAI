@@ -10,6 +10,7 @@ use danai_core::knowledge::{
     EvidenceChunk, EvidenceTrust, IndexingState, KnowledgeCatalog, KnowledgeSource,
     KnowledgeSourceKind, SourceLifecycle,
 };
+use danai_policy::{Policy, PrivateSourceAuthorization};
 use danai_repository::Language;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
@@ -39,8 +40,8 @@ pub struct IngestionOptions {
     /// Caller-supplied Unix timestamp in milliseconds.
     pub ingested_at_unix_ms: u64,
     pub visibility: SourceVisibility,
-    /// Must be explicitly true before a private source may be ingested.
-    pub private_source_authorized: bool,
+    /// Capability issued by DANAI policy after private-source authorization.
+    pub private_authorization: Option<PrivateSourceAuthorization>,
     pub context: ContextOptions,
 }
 
@@ -166,8 +167,8 @@ fn validate_options(options: &IngestionOptions) -> Result<()> {
     {
         bail!("repository identity or revision is invalid");
     }
-    if options.visibility == SourceVisibility::Private && !options.private_source_authorized {
-        bail!("private repository ingestion requires explicit authorization");
+    if options.visibility == SourceVisibility::Private && options.private_authorization.is_none() {
+        bail!("private repository ingestion requires a policy authorization capability");
     }
     Ok(())
 }
@@ -433,7 +434,7 @@ mod tests {
             revision: "0123456789abcdef".to_owned(),
             ingested_at_unix_ms: 1_800_000_000_000,
             visibility: SourceVisibility::Public,
-            private_source_authorized: false,
+            private_authorization: None,
             context: ContextOptions::default(),
         }
     }
@@ -645,7 +646,15 @@ mod tests {
         private_options.visibility = SourceVisibility::Private;
 
         assert!(ingest_repository(root.path(), &private_options, None).is_err());
-        private_options.private_source_authorized = true;
+        let policy = Policy {
+            allow_private_repository_reads: true,
+            ..Policy::default()
+        };
+        private_options.private_authorization = Some(
+            policy
+                .authorize_private_repository_read()
+                .expect("explicit private-source policy"),
+        );
         assert!(ingest_repository(root.path(), &private_options, None).is_ok());
     }
 
