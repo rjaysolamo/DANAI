@@ -247,7 +247,9 @@ impl RepositoryScanner {
             .collect();
 
         let total_files = files.len();
-        let total_bytes = files.iter().map(|file| file.size_bytes).sum();
+        let total_bytes = files
+            .iter()
+            .fold(0_u64, |total, file| total.saturating_add(file.size_bytes));
 
         Ok(RepositoryInventory {
             root: canonical_root,
@@ -279,6 +281,7 @@ fn scan_explicit_paths(
         let relative = Path::new(path_text);
         if relative.is_absolute()
             || relative.components().any(|component| !matches!(component, Component::Normal(_)))
+            || path_text.contains(['\\\\', ':'])
             || path_to_slash_string(relative).as_deref() != Some(path_text.as_str())
             || relative.components().count() > options.max_depth
             || is_sensitive_path(relative)
