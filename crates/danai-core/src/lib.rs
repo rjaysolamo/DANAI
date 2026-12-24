@@ -5,6 +5,7 @@
 pub mod evaluation;
 pub mod knowledge;
 pub mod memory;
+pub mod privacy;
 pub mod retrieval;
 
 use serde::{Deserialize, Serialize};
