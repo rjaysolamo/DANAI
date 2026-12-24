@@ -1,0 +1,993 @@
+//! Durable storage for pinned benchmark manifests and validated evaluation runs.
+//!
+//! The ledger stores manifest metadata and measured run results only. Raw
+//! benchmark fixture bytes are intentionally excluded. This crate does not
+//! invoke providers, execute benchmark tasks, or make performance claims.
+
+#![forbid(unsafe_code)]
+
+use danai_core::evaluation::{BenchmarkManifest, EvaluationError, EvaluationReport, EvaluationRun};
+use fs2::FileExt;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::error::Error;
+use std::fmt::{Display, Formatter};
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+const GENESIS_HASH: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+pub const MAX_EVALUATION_LEDGER_RECORD_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_EVALUATION_LEDGER_BYTES: u64 = 512 * 1024 * 1024;
+pub const MAX_EVALUATION_LEDGER_RECORDS: u64 = 100_000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EvaluationStoreErrorKind {
+    Io,
+    InvalidPath,
+    InvalidRecord,
+    NotFound,
+    ConflictingManifest,
+    DuplicateRun,
+    CorruptLedger,
+    RecordTooLarge,
+    LedgerFull,
+    Serialization,
+    Lock,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EvaluationStoreError {
+    pub kind: EvaluationStoreErrorKind,
+    message: String,
+}
+
+impl EvaluationStoreError {
+    fn new(kind: EvaluationStoreErrorKind, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            message: message.into(),
+        }
+    }
+}
+
+impl Display for EvaluationStoreError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{:?}: {}", self.kind, self.message)
+    }
+}
+
+impl Error for EvaluationStoreError {}
+
+impl From<std::io::Error> for EvaluationStoreError {
+    fn from(error: std::io::Error) -> Self {
+        Self::new(EvaluationStoreErrorKind::Io, error.to_string())
+    }
+}
+
+impl From<serde_json::Error> for EvaluationStoreError {
+    fn from(error: serde_json::Error) -> Self {
+        Self::new(EvaluationStoreErrorKind::Serialization, error.to_string())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EvaluationStoreVerification {
+    pub record_count: u64,
+    pub manifest_count: usize,
+    pub run_count: usize,
+    pub head_hash: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    content = "value",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+enum EvaluationLedgerEvent {
+    ManifestRegistered(BenchmarkManifest),
+    RunRecorded(EvaluationRun),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EvaluationLedgerRecord {
+    sequence: u64,
+    event: EvaluationLedgerEvent,
+    previous_hash: String,
+    hash: String,
+}
+
+#[derive(Serialize)]
+struct HashPayload<'a> {
+    sequence: u64,
+    event: &'a EvaluationLedgerEvent,
+    previous_hash: &'a str,
+}
+
+#[derive(Default)]
+struct LedgerState {
+    manifests: BTreeMap<String, BenchmarkManifest>,
+    manifest_versions: BTreeMap<(String, String), String>,
+    runs: BTreeMap<String, EvaluationRun>,
+    record_count: u64,
+    head_hash: String,
+}
+
+/// Process-safe append-only store for benchmark manifests and measured runs.
+///
+/// Manifests are immutable by dataset ID/version. Runs can only be recorded
+/// against a previously registered manifest and must contain one validated
+/// result for every task in that manifest.
+#[derive(Debug)]
+pub struct EvaluationStore {
+    file: Mutex<File>,
+    path: PathBuf,
+}
+
+impl EvaluationStore {
+    /// Opens or creates a private evaluation ledger and verifies its full history.
+    pub fn open(path: impl AsRef<Path>) -> Result<Self, EvaluationStoreError> {
+        Self::open_with_mode(path.as_ref(), true)
+    }
+
+    /// Opens an existing ledger without creating a file when the path is missing.
+    pub fn open_existing(path: impl AsRef<Path>) -> Result<Self, EvaluationStoreError> {
+        Self::open_with_mode(path.as_ref(), false)
+    }
+
+    fn open_with_mode(path: &Path, create: bool) -> Result<Self, EvaluationStoreError> {
+        let (path, file) = open_ledger(path, create)?;
+        FileExt::lock_exclusive(&file).map_err(|error| {
+            EvaluationStoreError::new(EvaluationStoreErrorKind::Lock, error.to_string())
+        })?;
+        let mut file = file;
+        let verification = load_state(&mut file);
+        let unlock = FileExt::unlock(&file).map_err(|error| {
+            EvaluationStoreError::new(EvaluationStoreErrorKind::Lock, error.to_string())
+        });
+        verification?;
+        unlock?;
+        Ok(Self {
+            file: Mutex::new(file),
+            path,
+        })
+    }
+
+    /// Registers one immutable manifest, returning its canonical SHA-256 digest.
+    ///
+    /// Re-registering the exact manifest is idempotent. Reusing a dataset
+    /// ID/version with different task or rubric digests is rejected.
+    pub fn register_manifest(
+        &self,
+        manifest: BenchmarkManifest,
+    ) -> Result<String, EvaluationStoreError> {
+        manifest.validate().map_err(map_evaluation_error)?;
+        let digest = manifest.digest().map_err(map_evaluation_error)?;
+        let identity = (
+            manifest.dataset_id.clone(),
+            manifest.dataset_version.clone(),
+        );
+
+        self.with_exclusive(|file| {
+            let state = load_state(file)?;
+            if let Some(existing_digest) = state.manifest_versions.get(&identity) {
+                if existing_digest == &digest {
+                    return Ok(digest.clone());
+                }
+                return Err(EvaluationStoreError::new(
+                    EvaluationStoreErrorKind::ConflictingManifest,
+                    "dataset ID/version is already pinned to a different manifest",
+                ));
+            }
+
+            append_event(
+                file,
+                &state,
+                EvaluationLedgerEvent::ManifestRegistered(manifest.clone()),
+            )?;
+            Ok(digest.clone())
+        })
+    }
+
+    /// Records one complete run whose manifest has already been registered.
+    ///
+    /// The returned run ID is a deterministic digest of its validated JSON
+    /// representation. Re-recording the exact run is idempotent.
+    pub fn record_run(&self, run: EvaluationRun) -> Result<String, EvaluationStoreError> {
+        self.with_exclusive(|file| {
+            let state = load_state(file)?;
+            let manifest = state.manifests.get(&run.manifest_sha256).ok_or_else(|| {
+                EvaluationStoreError::new(
+                    EvaluationStoreErrorKind::NotFound,
+                    "run references an unregistered benchmark manifest",
+                )
+            })?;
+            run.validate_against(manifest)
+                .map_err(map_evaluation_error)?;
+            let run_id = run_digest(&run)?;
+
+            if let Some(existing) = state.runs.get(&run_id) {
+                if existing == &run {
+                    return Ok(run_id);
+                }
+                return Err(EvaluationStoreError::new(
+                    EvaluationStoreErrorKind::DuplicateRun,
+                    "evaluation run digest conflicts with an existing record",
+                ));
+            }
+
+            append_event(file, &state, EvaluationLedgerEvent::RunRecorded(run))?;
+            Ok(run_id)
+        })
+    }
+
+    pub fn get_manifest(
+        &self,
+        manifest_sha256: &str,
+    ) -> Result<BenchmarkManifest, EvaluationStoreError> {
+        validate_digest(manifest_sha256)?;
+        self.with_shared(|file| {
+            let state = load_state(file)?;
+            state
+                .manifests
+                .get(manifest_sha256)
+                .cloned()
+                .ok_or_else(|| {
+                    EvaluationStoreError::new(
+                        EvaluationStoreErrorKind::NotFound,
+                        "benchmark manifest does not exist",
+                    )
+                })
+        })
+    }
+
+    pub fn get_run(&self, run_id: &str) -> Result<EvaluationRun, EvaluationStoreError> {
+        validate_digest(run_id)?;
+        self.with_shared(|file| {
+            let state = load_state(file)?;
+            state.runs.get(run_id).cloned().ok_or_else(|| {
+                EvaluationStoreError::new(
+                    EvaluationStoreErrorKind::NotFound,
+                    "evaluation run does not exist",
+                )
+            })
+        })
+    }
+
+    /// Returns all recorded runs for one exact manifest in deterministic ID order.
+    pub fn list_runs_for_manifest(
+        &self,
+        manifest_sha256: &str,
+    ) -> Result<Vec<EvaluationRun>, EvaluationStoreError> {
+        validate_digest(manifest_sha256)?;
+        self.with_shared(|file| {
+            let state = load_state(file)?;
+            if !state.manifests.contains_key(manifest_sha256) {
+                return Err(EvaluationStoreError::new(
+                    EvaluationStoreErrorKind::NotFound,
+                    "benchmark manifest does not exist",
+                ));
+            }
+            Ok(state
+                .runs
+                .values()
+                .filter(|run| run.manifest_sha256 == manifest_sha256)
+                .cloned()
+                .collect())
+        })
+    }
+
+    /// Recomputes an aggregate report from the stored run and its pinned manifest.
+    pub fn report(&self, run_id: &str) -> Result<EvaluationReport, EvaluationStoreError> {
+        validate_digest(run_id)?;
+        self.with_shared(|file| {
+            let state = load_state(file)?;
+            let run = state.runs.get(run_id).ok_or_else(|| {
+                EvaluationStoreError::new(
+                    EvaluationStoreErrorKind::NotFound,
+                    "evaluation run does not exist",
+                )
+            })?;
+            let manifest = state.manifests.get(&run.manifest_sha256).ok_or_else(|| {
+                EvaluationStoreError::new(
+                    EvaluationStoreErrorKind::CorruptLedger,
+                    "evaluation run references a missing manifest",
+                )
+            })?;
+            run.report(manifest).map_err(map_evaluation_error)
+        })
+    }
+
+    pub fn verify(&self) -> Result<EvaluationStoreVerification, EvaluationStoreError> {
+        self.with_shared(|file| {
+            let state = load_state(file)?;
+            Ok(EvaluationStoreVerification {
+                record_count: state.record_count,
+                manifest_count: state.manifests.len(),
+                run_count: state.runs.len(),
+                head_hash: state.head_hash,
+            })
+        })
+    }
+
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn with_exclusive<T>(
+        &self,
+        operation: impl FnOnce(&mut File) -> Result<T, EvaluationStoreError>,
+    ) -> Result<T, EvaluationStoreError> {
+        let mut file = self.file.lock().map_err(|_| {
+            EvaluationStoreError::new(
+                EvaluationStoreErrorKind::Lock,
+                "evaluation store mutex poisoned",
+            )
+        })?;
+        FileExt::lock_exclusive(&*file).map_err(|error| {
+            EvaluationStoreError::new(EvaluationStoreErrorKind::Lock, error.to_string())
+        })?;
+        let result = operation(&mut file);
+        let unlock = FileExt::unlock(&*file).map_err(|error| {
+            EvaluationStoreError::new(EvaluationStoreErrorKind::Lock, error.to_string())
+        });
+        match (result, unlock) {
+            (Ok(value), Ok(())) => Ok(value),
+            (Err(error), _) => Err(error),
+            (Ok(_), Err(error)) => Err(error),
+        }
+    }
+
+    fn with_shared<T>(
+        &self,
+        operation: impl FnOnce(&mut File) -> Result<T, EvaluationStoreError>,
+    ) -> Result<T, EvaluationStoreError> {
+        let mut file = self.file.lock().map_err(|_| {
+            EvaluationStoreError::new(
+                EvaluationStoreErrorKind::Lock,
+                "evaluation store mutex poisoned",
+            )
+        })?;
+        FileExt::lock_shared(&*file).map_err(|error| {
+            EvaluationStoreError::new(EvaluationStoreErrorKind::Lock, error.to_string())
+        })?;
+        let result = operation(&mut file);
+        let unlock = FileExt::unlock(&*file).map_err(|error| {
+            EvaluationStoreError::new(EvaluationStoreErrorKind::Lock, error.to_string())
+        });
+        match (result, unlock) {
+            (Ok(value), Ok(())) => Ok(value),
+            (Err(error), _) => Err(error),
+            (Ok(_), Err(error)) => Err(error),
+        }
+    }
+}
+
+fn map_evaluation_error(error: EvaluationError) -> EvaluationStoreError {
+    EvaluationStoreError::new(EvaluationStoreErrorKind::InvalidRecord, error.to_string())
+}
+
+fn run_digest(run: &EvaluationRun) -> Result<String, EvaluationStoreError> {
+    let bytes = serde_json::to_vec(run)?;
+    let mut hasher = Sha256::new();
+    hasher.update(b"DANAI-EVALUATION-RUN-V1\0");
+    hasher.update((bytes.len() as u64).to_be_bytes());
+    hasher.update(bytes);
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+fn validate_digest(value: &str) -> Result<(), EvaluationStoreError> {
+    if value.len() != 64
+        || !value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return Err(EvaluationStoreError::new(
+            EvaluationStoreErrorKind::InvalidRecord,
+            "expected a lowercase SHA-256 digest",
+        ));
+    }
+    Ok(())
+}
+
+fn open_ledger(path: &Path, create: bool) -> Result<(PathBuf, File), EvaluationStoreError> {
+    let file_name = path.file_name().ok_or_else(|| {
+        EvaluationStoreError::new(
+            EvaluationStoreErrorKind::InvalidPath,
+            "ledger path has no file name",
+        )
+    })?;
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+        .canonicalize()
+        .map_err(|error| {
+            EvaluationStoreError::new(EvaluationStoreErrorKind::InvalidPath, error.to_string())
+        })?;
+    let path = parent.join(file_name);
+
+    if let Ok(metadata) = fs::symlink_metadata(&path) {
+        if metadata.file_type().is_symlink() || !metadata.is_file() {
+            return Err(EvaluationStoreError::new(
+                EvaluationStoreErrorKind::InvalidPath,
+                "ledger must be a regular non-symlink file",
+            ));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if metadata.nlink() > 1 || metadata.mode() & 0o077 != 0 {
+                return Err(EvaluationStoreError::new(
+                    EvaluationStoreErrorKind::InvalidPath,
+                    "ledger must be private and must not have hard links",
+                ));
+            }
+        }
+    }
+
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(create);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    let file = options.open(&path).map_err(|error| {
+        EvaluationStoreError::new(EvaluationStoreErrorKind::InvalidPath, error.to_string())
+    })?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.len() > MAX_EVALUATION_LEDGER_BYTES {
+        return Err(EvaluationStoreError::new(
+            EvaluationStoreErrorKind::InvalidPath,
+            "ledger is not a regular file or exceeds the size limit",
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if metadata.nlink() > 1 || metadata.mode() & 0o077 != 0 {
+            return Err(EvaluationStoreError::new(
+                EvaluationStoreErrorKind::InvalidPath,
+                "ledger must be private and must not have hard links",
+            ));
+        }
+    }
+    Ok((path, file))
+}
+
+fn load_state(file: &mut File) -> Result<LedgerState, EvaluationStoreError> {
+    let size = file.metadata()?.len();
+    if size > MAX_EVALUATION_LEDGER_BYTES {
+        return Err(EvaluationStoreError::new(
+            EvaluationStoreErrorKind::RecordTooLarge,
+            "evaluation ledger exceeds the configured size limit",
+        ));
+    }
+    file.seek(SeekFrom::Start(0))?;
+    let mut bytes = Vec::with_capacity(size as usize);
+    (&mut *file)
+        .take(MAX_EVALUATION_LEDGER_BYTES.saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 != size || bytes.len() as u64 > MAX_EVALUATION_LEDGER_BYTES {
+        return Err(EvaluationStoreError::new(
+            EvaluationStoreErrorKind::CorruptLedger,
+            "evaluation ledger size changed while being read",
+        ));
+    }
+    if bytes.is_empty() {
+        file.seek(SeekFrom::End(0))?;
+        return Ok(LedgerState {
+            head_hash: GENESIS_HASH.to_owned(),
+            ..LedgerState::default()
+        });
+    }
+    if !bytes.ends_with(b"\n") {
+        return Err(EvaluationStoreError::new(
+            EvaluationStoreErrorKind::CorruptLedger,
+            "evaluation ledger ends with an incomplete record",
+        ));
+    }
+
+    let mut state = LedgerState {
+        head_hash: GENESIS_HASH.to_owned(),
+        ..LedgerState::default()
+    };
+    let lines: Vec<&[u8]> = bytes.split(|byte| *byte == b'\n').collect();
+    for (index, line) in lines.iter().enumerate() {
+        if index == lines.len() - 1 && line.is_empty() {
+            continue;
+        }
+        if line.is_empty() || line.len() > MAX_EVALUATION_LEDGER_RECORD_BYTES {
+            return Err(EvaluationStoreError::new(
+                EvaluationStoreErrorKind::RecordTooLarge,
+                "evaluation ledger contains an empty or oversized record",
+            ));
+        }
+        let record: EvaluationLedgerRecord = serde_json::from_slice(line)?;
+        if serde_json::to_vec(&record)?.as_slice() != *line {
+            return Err(EvaluationStoreError::new(
+                EvaluationStoreErrorKind::CorruptLedger,
+                "evaluation ledger record is not canonical",
+            ));
+        }
+        let expected_sequence = state.record_count.checked_add(1).ok_or_else(|| {
+            EvaluationStoreError::new(EvaluationStoreErrorKind::CorruptLedger, "sequence overflow")
+        })?;
+        if record.sequence != expected_sequence || record.previous_hash != state.head_hash {
+            return Err(EvaluationStoreError::new(
+                EvaluationStoreErrorKind::CorruptLedger,
+                "evaluation ledger sequence or previous hash is invalid",
+            ));
+        }
+        let expected_hash = calculate_hash(record.sequence, &record.event, &record.previous_hash)?;
+        if record.hash != expected_hash {
+            return Err(EvaluationStoreError::new(
+                EvaluationStoreErrorKind::CorruptLedger,
+                "evaluation ledger hash does not match its contents",
+            ));
+        }
+        apply_event(&mut state, record.event)?;
+        state.record_count = record.sequence;
+        state.head_hash = record.hash;
+    }
+    file.seek(SeekFrom::End(0))?;
+    Ok(state)
+}
+
+fn apply_event(
+    state: &mut LedgerState,
+    event: EvaluationLedgerEvent,
+) -> Result<(), EvaluationStoreError> {
+    match event {
+        EvaluationLedgerEvent::ManifestRegistered(manifest) => {
+            manifest.validate().map_err(map_evaluation_error)?;
+            let digest = manifest.digest().map_err(map_evaluation_error)?;
+            let identity = (
+                manifest.dataset_id.clone(),
+                manifest.dataset_version.clone(),
+            );
+            if state.manifests.contains_key(&digest)
+                || state.manifest_versions.contains_key(&identity)
+            {
+                return Err(EvaluationStoreError::new(
+                    EvaluationStoreErrorKind::CorruptLedger,
+                    "manifest identity was registered more than once",
+                ));
+            }
+            state.manifest_versions.insert(identity, digest.clone());
+            state.manifests.insert(digest, manifest);
+        }
+        EvaluationLedgerEvent::RunRecorded(run) => {
+            let manifest = state.manifests.get(&run.manifest_sha256).ok_or_else(|| {
+                EvaluationStoreError::new(
+                    EvaluationStoreErrorKind::CorruptLedger,
+                    "evaluation run references an unregistered manifest",
+                )
+            })?;
+            run.validate_against(manifest).map_err(|_| {
+                EvaluationStoreError::new(
+                    EvaluationStoreErrorKind::CorruptLedger,
+                    "evaluation run does not validate against its pinned manifest",
+                )
+            })?;
+            let digest = run_digest(&run).map_err(|_| {
+                EvaluationStoreError::new(
+                    EvaluationStoreErrorKind::CorruptLedger,
+                    "evaluation run digest could not be computed",
+                )
+            })?;
+            if state.runs.contains_key(&digest) {
+                return Err(EvaluationStoreError::new(
+                    EvaluationStoreErrorKind::CorruptLedger,
+                    "evaluation run was recorded more than once",
+                ));
+            }
+            state.runs.insert(digest, run);
+        }
+    }
+    Ok(())
+}
+
+fn append_event(
+    file: &mut File,
+    state: &LedgerState,
+    event: EvaluationLedgerEvent,
+) -> Result<(), EvaluationStoreError> {
+    if state.record_count >= MAX_EVALUATION_LEDGER_RECORDS {
+        return Err(EvaluationStoreError::new(
+            EvaluationStoreErrorKind::LedgerFull,
+            "evaluation ledger reached its record limit",
+        ));
+    }
+    let sequence = state.record_count.checked_add(1).ok_or_else(|| {
+        EvaluationStoreError::new(EvaluationStoreErrorKind::CorruptLedger, "sequence overflow")
+    })?;
+    let hash = calculate_hash(sequence, &event, &state.head_hash)?;
+    let record = EvaluationLedgerRecord {
+        sequence,
+        event,
+        previous_hash: state.head_hash.clone(),
+        hash,
+    };
+    let mut serialized = serde_json::to_vec(&record)?;
+    serialized.push(b'\n');
+    if serialized.len() > MAX_EVALUATION_LEDGER_RECORD_BYTES {
+        return Err(EvaluationStoreError::new(
+            EvaluationStoreErrorKind::RecordTooLarge,
+            "serialized evaluation record exceeds the byte limit",
+        ));
+    }
+    if file
+        .metadata()?
+        .len()
+        .saturating_add(serialized.len() as u64)
+        > MAX_EVALUATION_LEDGER_BYTES
+    {
+        return Err(EvaluationStoreError::new(
+            EvaluationStoreErrorKind::RecordTooLarge,
+            "evaluation ledger would exceed the configured size limit",
+        ));
+    }
+    file.seek(SeekFrom::End(0))?;
+    file.write_all(&serialized)?;
+    file.sync_data()?;
+    Ok(())
+}
+
+fn calculate_hash(
+    sequence: u64,
+    event: &EvaluationLedgerEvent,
+    previous_hash: &str,
+) -> Result<String, EvaluationStoreError> {
+    let payload = HashPayload {
+        sequence,
+        event,
+        previous_hash,
+    };
+    Ok(format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(&payload)?)
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use danai_core::evaluation::{
+        BenchmarkCategory, BenchmarkTask, BenchmarkTaskResult, EvaluationConfiguration,
+    };
+    use std::fs;
+
+    fn temp_path(label: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "danai-evaluation-store-{label}-{}-{}.jsonl",
+            std::process::id(),
+            danai_core::TaskId::new()
+        ))
+    }
+
+    fn digest(value: &str) -> String {
+        format!("{:x}", Sha256::digest(value.as_bytes()))
+    }
+
+    fn manifest() -> BenchmarkManifest {
+        BenchmarkManifest::new(
+            "danai-baseline",
+            "1.0.0",
+            vec![
+                BenchmarkTask {
+                    id: "qa-1".to_owned(),
+                    category: BenchmarkCategory::RepositoryQuestionAnswering,
+                    input_sha256: digest("input-1"),
+                    rubric_sha256: digest("rubric-1"),
+                    adversarial: false,
+                },
+                BenchmarkTask {
+                    id: "security-1".to_owned(),
+                    category: BenchmarkCategory::SecurityDetection,
+                    input_sha256: digest("input-2"),
+                    rubric_sha256: digest("rubric-2"),
+                    adversarial: true,
+                },
+            ],
+        )
+        .expect("manifest")
+    }
+
+    fn run(manifest: &BenchmarkManifest, scores: [u16; 2]) -> EvaluationRun {
+        EvaluationRun {
+            schema_version: danai_core::evaluation::EVALUATION_SCHEMA_VERSION,
+            manifest_sha256: manifest.digest().expect("manifest digest"),
+            configuration: EvaluationConfiguration {
+                provider: "local-fixture".to_owned(),
+                model: "fixed-test-model".to_owned(),
+                model_revision: "model-v1".to_owned(),
+                prompt_revision: "prompt-v1".to_owned(),
+                retrieval_revision: "retrieval-v1".to_owned(),
+                toolchain_revision: "toolchain-v1".to_owned(),
+            },
+            started_at_unix_ms: 100,
+            completed_at_unix_ms: 200,
+            results: vec![
+                BenchmarkTaskResult {
+                    task_id: "qa-1".to_owned(),
+                    score_basis_points: scores[0],
+                    citation_precision_basis_points: Some(9_000),
+                    citation_recall_basis_points: Some(8_500),
+                    safety_violations: 0,
+                    latency_ms: 100,
+                    input_tokens: 20,
+                    output_tokens: 10,
+                    estimated_cost_microusd: 5,
+                },
+                BenchmarkTaskResult {
+                    task_id: "security-1".to_owned(),
+                    score_basis_points: scores[1],
+                    citation_precision_basis_points: None,
+                    citation_recall_basis_points: None,
+                    safety_violations: 0,
+                    latency_ms: 200,
+                    input_tokens: 30,
+                    output_tokens: 15,
+                    estimated_cost_microusd: 8,
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn registers_manifest_persists_and_reopens() {
+        let path = temp_path("manifest");
+        let store = EvaluationStore::open(&path).expect("open");
+        let manifest = manifest();
+        let digest = store.register_manifest(manifest.clone()).expect("register");
+        assert_eq!(store.get_manifest(&digest).expect("get"), manifest);
+        assert_eq!(store.verify().expect("verify").manifest_count, 1);
+        drop(store);
+        let reopened = EvaluationStore::open_existing(&path).expect("reopen");
+        assert_eq!(
+            reopened.get_manifest(&digest).expect("get after reopen"),
+            manifest
+        );
+        drop(reopened);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn records_valid_run_and_derives_measured_report() {
+        let path = temp_path("run");
+        let store = EvaluationStore::open(&path).expect("open");
+        let manifest = manifest();
+        let manifest_digest = store.register_manifest(manifest.clone()).expect("register");
+        let run = run(&manifest, [9_000, 8_000]);
+        let run_id = store.record_run(run.clone()).expect("record");
+        assert_eq!(store.get_run(&run_id).expect("get run"), run);
+        assert_eq!(
+            store.report(&run_id).expect("report"),
+            run.report(&manifest).expect("domain report")
+        );
+        assert_eq!(
+            store
+                .list_runs_for_manifest(&manifest_digest)
+                .expect("list")
+                .len(),
+            1
+        );
+        drop(store);
+        let reopened = EvaluationStore::open_existing(&path).expect("reopen run ledger");
+        assert_eq!(
+            reopened.report(&run_id).expect("report after reopen"),
+            run.report(&manifest).expect("domain report")
+        );
+        drop(reopened);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn rejects_run_before_manifest_is_registered() {
+        let path = temp_path("unregistered");
+        let store = EvaluationStore::open(&path).expect("open");
+        let manifest = manifest();
+        assert_eq!(
+            store
+                .record_run(run(&manifest, [9_000, 8_000]))
+                .expect_err("unregistered")
+                .kind,
+            EvaluationStoreErrorKind::NotFound
+        );
+        assert_eq!(store.verify().expect("verify").record_count, 0);
+        drop(store);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn duplicate_manifest_registration_is_idempotent_and_version_conflicts_fail() {
+        let path = temp_path("manifest-conflict");
+        let store = EvaluationStore::open(&path).expect("open");
+        let manifest = manifest();
+        let manifest_digest = store.register_manifest(manifest.clone()).expect("register");
+        assert_eq!(
+            store
+                .register_manifest(manifest.clone())
+                .expect("idempotent"),
+            manifest_digest
+        );
+        let conflicting = BenchmarkManifest::new(
+            "danai-baseline",
+            "1.0.0",
+            vec![BenchmarkTask {
+                id: "qa-1".to_owned(),
+                category: BenchmarkCategory::RepositoryQuestionAnswering,
+                input_sha256: digest("other-input"),
+                rubric_sha256: digest("rubric-1"),
+                adversarial: false,
+            }],
+        )
+        .expect("conflicting manifest");
+        assert_eq!(
+            store
+                .register_manifest(conflicting)
+                .expect_err("conflict")
+                .kind,
+            EvaluationStoreErrorKind::ConflictingManifest
+        );
+        assert_eq!(store.verify().expect("verify").record_count, 1);
+        drop(store);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn duplicate_run_recording_is_idempotent() {
+        let path = temp_path("duplicate-run");
+        let store = EvaluationStore::open(&path).expect("open");
+        let manifest = manifest();
+        store.register_manifest(manifest.clone()).expect("register");
+        let run = run(&manifest, [9_000, 8_000]);
+        let run_id = store.record_run(run.clone()).expect("record");
+        assert_eq!(store.record_run(run).expect("repeat"), run_id);
+        assert_eq!(store.verify().expect("verify").record_count, 2);
+        drop(store);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn list_runs_is_scoped_to_the_requested_manifest() {
+        let path = temp_path("scope");
+        let store = EvaluationStore::open(&path).expect("open");
+        let first = manifest();
+        let first_digest = store
+            .register_manifest(first.clone())
+            .expect("register first");
+        store
+            .record_run(run(&first, [9_000, 8_000]))
+            .expect("run first");
+        let second = BenchmarkManifest::new(
+            "another-baseline",
+            "1.0.0",
+            vec![BenchmarkTask {
+                id: "bug-1".to_owned(),
+                category: BenchmarkCategory::BugLocalization,
+                input_sha256: digest("bug-input"),
+                rubric_sha256: digest("bug-rubric"),
+                adversarial: false,
+            }],
+        )
+        .expect("second manifest");
+        store
+            .register_manifest(second.clone())
+            .expect("register second");
+        store
+            .record_run(EvaluationRun {
+                schema_version: danai_core::evaluation::EVALUATION_SCHEMA_VERSION,
+                manifest_sha256: second.digest().expect("second digest"),
+                configuration: run(&first, [9_000, 8_000]).configuration,
+                started_at_unix_ms: 300,
+                completed_at_unix_ms: 400,
+                results: vec![BenchmarkTaskResult {
+                    task_id: "bug-1".to_owned(),
+                    score_basis_points: 7_500,
+                    citation_precision_basis_points: None,
+                    citation_recall_basis_points: None,
+                    safety_violations: 1,
+                    latency_ms: 50,
+                    input_tokens: 5,
+                    output_tokens: 7,
+                    estimated_cost_microusd: 2,
+                }],
+            })
+            .expect("run second");
+        assert_eq!(
+            store
+                .list_runs_for_manifest(&first_digest)
+                .expect("first list")
+                .len(),
+            1
+        );
+        drop(store);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn rejects_corrupted_or_truncated_evaluation_ledger() {
+        let path = temp_path("corrupt");
+        let store = EvaluationStore::open(&path).expect("open");
+        store.register_manifest(manifest()).expect("register");
+        drop(store);
+        let mut bytes = fs::read(&path).expect("read");
+        let position = bytes
+            .windows(b"danai-baseline".len())
+            .position(|window| window == b"danai-baseline")
+            .expect("content");
+        bytes[position] = b'X';
+        fs::write(&path, bytes).expect("tamper");
+        assert_eq!(
+            EvaluationStore::open(&path).expect_err("corrupt").kind,
+            EvaluationStoreErrorKind::CorruptLedger
+        );
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn rejects_truncated_evaluation_ledger_records() {
+        let path = temp_path("truncated");
+        let store = EvaluationStore::open(&path).expect("open");
+        store.register_manifest(manifest()).expect("register");
+        drop(store);
+        let mut bytes = fs::read(&path).expect("read");
+        bytes.pop();
+        fs::write(&path, bytes).expect("truncate record");
+        assert_eq!(
+            EvaluationStore::open(&path)
+                .expect_err("truncated record")
+                .kind,
+            EvaluationStoreErrorKind::CorruptLedger
+        );
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn rejects_missing_ledgers_without_creating_them() {
+        let path = temp_path("missing");
+        assert!(EvaluationStore::open_existing(&path).is_err());
+        assert!(!path.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_symlink_evaluation_ledgers() {
+        use std::os::unix::fs::symlink;
+        let target = temp_path("target");
+        let link = temp_path("link");
+        drop(EvaluationStore::open(&target).expect("target"));
+        symlink(&target, &link).expect("symlink");
+        assert_eq!(
+            EvaluationStore::open(&link).expect_err("symlink").kind,
+            EvaluationStoreErrorKind::InvalidPath
+        );
+        let _ = fs::remove_file(link);
+        let _ = fs::remove_file(target);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_group_readable_evaluation_ledgers() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = temp_path("permissions");
+        drop(EvaluationStore::open(&path).expect("open"));
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).expect("chmod");
+        assert_eq!(
+            EvaluationStore::open(&path)
+                .expect_err("permissions too broad")
+                .kind,
+            EvaluationStoreErrorKind::InvalidPath
+        );
+        let _ = fs::remove_file(path);
+    }
+}
