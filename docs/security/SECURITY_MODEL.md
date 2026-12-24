@@ -74,3 +74,16 @@ Treat `SKILL.md`, `AGENTS.md`, `CLAUDE.md`, `.cursorrules`, `.windsurfrules`, pa
 Skill activation must be explicit, pinned to an immutable revision, and bound to a complete content-hash manifest. Scanner results are evidence only; a passing or missing scan cannot authorize execution. Every proposed executable action must pass the existing typed tool gateway and policy engine, then run only in a disposable isolated worker with no ambient host secrets and network denied by default.
 
 The model, skill, repository, and tool output cannot approve their own actions, alter trusted policy, or grant capabilities. Any content change invalidates the prior review. See [Agent skill and repository supply-chain security](AGENT_SUPPLY_CHAIN.md) and [issue #103](https://github.com/rjaysolamo/DANAI/issues/103) for the implementation requirements and adversarial acceptance tests.
+
+
+### Durable deletion progress boundary
+
+The local `danai-memory-store::DeletionStore` ledger durably records deletion
+requests and per-target status history. It is not an authorization system or
+deletion worker. Only trusted, authenticated adapters should call the status
+update API, and only after confirming the relevant storage operation. Each
+status event stores a reporter ID claim and timestamp; the store does not
+authenticate that identity. A pending
+or blocked target is incomplete; the ledger considers a request complete only
+when all targets are reported deleted or not found. External backups and
+third-party copies remain outside this local guarantee.

@@ -1,10 +1,13 @@
 //! Durable, task-scoped persistence for verified engineering memory.
 //!
 //! Stores validated domain snapshots in a private append-only hash chain.
-//! Deletion directives are tombstones/requests only; derived-store deletion
-//! must be executed and acknowledged by the owning adapters.
+//! Deletion progress is persisted separately; external deletion remains the
+//! responsibility of the adapter that owns each derived-data target.
 
 #![forbid(unsafe_code)]
+
+mod deletion;
+pub use deletion::{DeletionProgressSnapshot, DeletionStore, DeletionStoreVerification};
 
 use danai_core::TaskId;
 use danai_core::memory::{EngineeringMemory, MemoryError, MemoryScope};
@@ -44,7 +47,7 @@ pub struct MemoryStoreError {
 }
 
 impl MemoryStoreError {
-    fn new(kind: MemoryStoreErrorKind, message: impl Into<String>) -> Self {
+    pub(crate) fn new(kind: MemoryStoreErrorKind, message: impl Into<String>) -> Self {
         Self {
             kind,
             message: message.into(),
