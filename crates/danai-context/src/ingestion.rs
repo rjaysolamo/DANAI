@@ -10,12 +10,11 @@ use danai_core::knowledge::{
     EvidenceChunk, EvidenceTrust, IndexingState, KnowledgeCatalog, KnowledgeSource,
     KnowledgeSourceKind, SourceLifecycle,
 };
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 use danai_repository::Language;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Component, Path, PathBuf};
 
 use crate::{ContextOptions, ContextSkipReason, RepositoryContext, build_repository_context};
-use std::path::{Component, PathBuf};
 
 const MAX_REPOSITORY_URI_BYTES: usize = 1_024;
 const MAX_REVISION_BYTES: usize = 180;
@@ -41,7 +40,6 @@ pub struct IngestionOptions {
     pub private_source_authorized: bool,
     pub context: ContextOptions,
 }
-
 
 /// Per-source result of comparing the current inventory with the previous catalog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -151,9 +149,10 @@ fn build_catalog(
         }
 
         let mut changed = false;
-        for source in sources.values_mut().filter(|source| {
-            source.uri == uri && source.lifecycle != SourceLifecycle::Deleted
-        }) {
+        for source in sources
+            .values_mut()
+            .filter(|source| source.uri == uri && source.lifecycle != SourceLifecycle::Deleted)
+        {
             source.lifecycle = SourceLifecycle::Stale;
             source.indexing_state = IndexingState::Stale;
             changed = true;
@@ -174,8 +173,7 @@ fn build_catalog(
             Some(media_type(&file.path).to_owned()),
             Some(language_name(file.language).to_owned()),
             EvidenceTrust::Untrusted,
-        )
-        ?;
+        )?;
         source.indexing_state = IndexingState::Indexed;
 
         let source_id = source.id.clone();
@@ -194,8 +192,7 @@ fn build_catalog(
                 None,
                 None,
                 file.content.clone(),
-            )
-            ?;
+            )?;
             chunks.insert(chunk.id.clone(), chunk);
         }
 
@@ -214,13 +211,18 @@ fn build_catalog(
     // A path that still exists but is excluded by scanner policy is not confused
     // with a physical deletion.
     let mut reported_skips = BTreeSet::new();
-    for source in sources.values_mut().filter(|source| {
-        source.uri.starts_with(&prefix) && !current_uris.contains(&source.uri)
-    }) {
+    for source in sources
+        .values_mut()
+        .filter(|source| source.uri.starts_with(&prefix) && !current_uris.contains(&source.uri))
+    {
         if source.lifecycle == SourceLifecycle::Deleted {
             continue;
         }
-        let path = source.uri.strip_prefix(&prefix).unwrap_or_default().to_owned();
+        let path = source
+            .uri
+            .strip_prefix(&prefix)
+            .unwrap_or_default()
+            .to_owned();
         let skip_reason = context
             .file_outcomes
             .iter()
@@ -232,10 +234,16 @@ fn build_catalog(
                 let kind = outcome_for_skip(reason);
                 (kind, SourceLifecycle::Stale, IndexingState::Stale)
             }
-            None if path_exists(&context.root, &path) => {
-                (IngestionOutcomeKind::Ignored, SourceLifecycle::Deleted, IndexingState::Deleted)
-            }
-            None => (IngestionOutcomeKind::Removed, SourceLifecycle::Deleted, IndexingState::Deleted),
+            None if path_exists(&context.root, &path) => (
+                IngestionOutcomeKind::Ignored,
+                SourceLifecycle::Deleted,
+                IndexingState::Deleted,
+            ),
+            None => (
+                IngestionOutcomeKind::Removed,
+                SourceLifecycle::Deleted,
+                IndexingState::Deleted,
+            ),
         };
         source.lifecycle = lifecycle;
         source.indexing_state = indexing_state;
@@ -266,8 +274,7 @@ fn build_catalog(
     let catalog = KnowledgeCatalog::new(
         sources.into_values().collect(),
         chunks.into_values().collect(),
-    )
-    ?;
+    )?;
 
     Ok(RepositoryIngestion {
         catalog,
@@ -289,7 +296,9 @@ fn outcome_for_skip(reason: ContextSkipReason) -> IngestionOutcomeKind {
 fn path_exists(root: &std::path::Path, path: &str) -> bool {
     let relative = PathBuf::from(path);
     if relative.is_absolute()
-        || relative.components().any(|component| !matches!(component, Component::Normal(_)))
+        || relative
+            .components()
+            .any(|component| !matches!(component, Component::Normal(_)))
     {
         return false;
     }
@@ -407,8 +416,8 @@ mod tests {
 
         let first = ingest_repository(root.path(), &options(), None).expect("first ingestion");
         fs::write(&source_path, "fn second() {}").expect("changed source");
-        let second = ingest_repository(root.path(), &options(), Some(&first.catalog))
-            .expect("refresh");
+        let second =
+            ingest_repository(root.path(), &options(), Some(&first.catalog)).expect("refresh");
 
         assert_eq!(second.catalog.sources.len(), 2);
         assert_eq!(second.catalog.chunks.len(), 2);
@@ -435,8 +444,14 @@ mod tests {
             .expect("refresh");
 
         assert_eq!(second.catalog.sources.len(), 1);
-        assert_eq!(second.catalog.sources[0].lifecycle, SourceLifecycle::Deleted);
-        assert_eq!(second.catalog.sources[0].indexing_state, IndexingState::Deleted);
+        assert_eq!(
+            second.catalog.sources[0].lifecycle,
+            SourceLifecycle::Deleted
+        );
+        assert_eq!(
+            second.catalog.sources[0].indexing_state,
+            IndexingState::Deleted
+        );
         assert_eq!(second.outcomes[0].kind, IngestionOutcomeKind::Removed);
     }
 
@@ -451,7 +466,10 @@ mod tests {
         let second = ingest_repository(root.path(), &options(), Some(&first.catalog))
             .expect("refresh");
 
-        assert_eq!(second.catalog.sources[0].lifecycle, SourceLifecycle::Deleted);
+        assert_eq!(
+            second.catalog.sources[0].lifecycle,
+            SourceLifecycle::Deleted
+        );
         assert_eq!(second.outcomes[0].kind, IngestionOutcomeKind::Ignored);
     }
 
