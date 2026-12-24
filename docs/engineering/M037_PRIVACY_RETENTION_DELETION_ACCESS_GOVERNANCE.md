@@ -3,9 +3,11 @@
 ## Status
 
 This change introduces provider-neutral domain contracts in `danai-core::privacy`.
-It does **not** yet provide a durable governance store, automatic retention worker,
-universal provider egress interceptor, deletion executor, or backup/third-party
-deletion integration. The OpenAI provider adapters now enforce a provider-scoped
+The `danai-memory-store::DeletionStore` adapter now persists bounded deletion
+requests and per-target status snapshots in a separate private, hash-chained
+ledger. It does **not** provide a general durable governance store, automatic
+retention worker, universal provider egress interceptor, deletion executor, or
+backup/third-party deletion integration. The OpenAI provider adapters now enforce a provider-scoped
 policy capability before each request. The repository-backed patch proposal path
 now requires a trusted operator classification and denies every classification
 except public before constructing an external model request. Other model request
@@ -103,11 +105,22 @@ adapter reports each target as `pending`, `deleted`, `not_found`, or `blocked`.
 The request is complete only when every target is `deleted` or `not_found`.
 Blocked or pending targets must remain visible and must not be reported as complete.
 
+The `danai-memory-store::DeletionStore` adapter durably records each request and
+each per-target status snapshot in its own private, append-only, hash-chained
+ledger. Every status update records an event timestamp. A new request must begin
+with all targets pending; updates change exactly one target at a time. A blocked
+target may be retried and resolved, while deleted/not-found outcomes are terminal.
+The ledger verifies canonical records, sequence continuity, the hash chain, and
+valid status transitions when reopened. This store records adapter-reported
+outcomes; it does not perform deletion or authenticate the adapter/operator that
+reports an outcome.
+
 The target list should include all known copies: raw files, chunks, embeddings,
 retrieval indexes, caches, memory records, evaluation examples, and dataset exports.
 Deletion must also prevent re-ingestion and future dataset builds from the deleted
 source or revision. Rebuild derived indexes and datasets from the remaining approved
-sources when direct selective invalidation is not supported.
+sources when direct selective invalidation is not supported. The owning adapter
+must execute these operations idempotently and report truthful per-target results.
 
 This contract cannot prove removal from immutable backups, provider-side copies,
 third-party systems, or snapshots outside DANAI's control. Operators must document
@@ -163,8 +176,9 @@ Before production use, the following remain necessary:
   outbound boundary.
 - Enforce policy at every ingestion, retrieval, cache, memory, evaluation, and
   dataset export boundary, and require equivalent capabilities from future providers.
-- Persist retention schedules and deletion requests/progress, then execute them
-  idempotently across every registered storage adapter.
+- Persist retention schedules and execute them with an automatic worker. Deletion
+  requests and per-target progress are now durable in `danai-memory-store`; add
+  an idempotent executor that processes them across every registered storage adapter.
 - Extend audit integration to access, denied reads, training/export, retention,
   deletion outcomes, and provider transmission completion; bind events to
   authenticated actor and source revision metadata.
