@@ -452,7 +452,7 @@ mod tests {
     #[test]
     fn ingests_only_explicitly_tracked_files_even_when_gitignored() {
         let root = tempfile::tempdir().expect("repository");
-        fs::write(root.path().join(".gitignore"), "tracked.md\\n").expect("ignore rule");
+        fs::write(root.path().join(".gitignore"), "tracked.md\n").expect("ignore rule");
         fs::write(root.path().join("tracked.md"), "# Tracked").expect("tracked documentation");
         fs::write(root.path().join("untracked.md"), "# Untracked")
             .expect("untracked documentation");
