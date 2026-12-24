@@ -483,8 +483,8 @@ mod tests {
 
         let first = ingest_repository(root.path(), &options(), None).expect("first ingestion");
         fs::write(root.path().join(".gitignore"), "src.rs\n").expect("ignore rule");
-        let second = ingest_repository(root.path(), &options(), Some(&first.catalog))
-            .expect("refresh");
+        let second =
+            ingest_repository(root.path(), &options(), Some(&first.catalog)).expect("refresh");
 
         assert_eq!(
             second.catalog.sources[0].lifecycle,
