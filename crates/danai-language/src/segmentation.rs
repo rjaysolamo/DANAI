@@ -583,6 +583,7 @@ fn declaration_name(line: &str) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn raw_result(
     path: String,
     language: SourceLanguage,
@@ -689,6 +690,7 @@ fn extract_doc_comments(source: &str) -> Vec<String> {
         .collect()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn make_segment(
     path: &str,
     language: SourceLanguage,
