@@ -319,14 +319,13 @@ fn scan_explicit_paths(
     }
 
     let files: Vec<FileRecord> = files.into_values().collect();
-    let mut languages: Vec<Language> = files
+    let languages: Vec<Language> = files
         .iter()
         .map(|file| file.language)
         .filter(|language| *language != Language::Unknown)
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    languages.sort();
 
     let manifest_files = files
         .iter()
@@ -532,6 +531,52 @@ mod tests {
     use std::fs;
     #[cfg(unix)]
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn explicit_tracked_paths_include_gitignored_files() {
+        let root = tempfile::tempdir().expect("temporary directory");
+        fs::write(root.path().join(".gitignore"), "ignored.rs\\n").expect("ignore rules");
+        fs::write(root.path().join("ignored.rs"), "tracked but ignored").expect("tracked file");
+        fs::write(root.path().join("other.rs"), "not tracked").expect("untracked file");
+        let allowed = BTreeSet::from(["ignored.rs".to_owned()]);
+
+        let inventory = RepositoryScanner::scan_paths(
+            root.path(),
+            ScanOptions::default(),
+            &allowed,
+        )
+        .expect("explicit tracked scan");
+
+        assert_eq!(inventory.total_files, 1);
+        assert_eq!(inventory.files[0].path, "ignored.rs");
+    }
+
+    #[test]
+    fn explicit_tracked_paths_reject_traversal_and_symlinks() {
+        let root = tempfile::tempdir().expect("repository");
+        let outside = tempfile::tempdir().expect("outside repository");
+        fs::write(outside.path().join("outside.rs"), "outside").expect("outside source");
+        fs::write(root.path().join("inside.rs"), "inside").expect("inside source");
+        #[cfg(unix)]
+        symlink(outside.path().join("outside.rs"), root.path().join("linked.rs"))
+            .expect("source symlink");
+        let mut allowed = BTreeSet::from([
+            "../outside.rs".to_owned(),
+            "inside.rs".to_owned(),
+        ]);
+        #[cfg(unix)]
+        allowed.insert("linked.rs".to_owned());
+
+        let inventory = RepositoryScanner::scan_paths(
+            root.path(),
+            ScanOptions::default(),
+            &allowed,
+        )
+        .expect("explicit tracked scan");
+
+        assert_eq!(inventory.total_files, 1);
+        assert_eq!(inventory.files[0].path, "inside.rs");
+    }
 
     #[test]
     fn scans_files_and_detects_languages_and_manifests() {
