@@ -1015,18 +1015,22 @@ mod tests {
         memory
             .artifacts
             .retain(|artifact| artifact.kind != EvidenceArtifactKind::Review);
-        memory.transition(
-            MemoryOutcome::Applied,
-            MemoryActor::new(MemoryActorKind::Agent, "agent:danai").expect("actor"),
-            110,
-            "patch applied",
-        ).expect("applied");
-        memory.transition(
-            MemoryOutcome::TestPassed,
-            MemoryActor::new(MemoryActorKind::System, "ci:runner").expect("actor"),
-            120,
-            "tests passed",
-        ).expect("tests passed");
+        memory
+            .transition(
+                MemoryOutcome::Applied,
+                MemoryActor::new(MemoryActorKind::Agent, "agent:danai").expect("actor"),
+                110,
+                "patch applied",
+            )
+            .expect("applied");
+        memory
+            .transition(
+                MemoryOutcome::TestPassed,
+                MemoryActor::new(MemoryActorKind::System, "ci:runner").expect("actor"),
+                120,
+                "tests passed",
+            )
+            .expect("tests passed");
         assert_eq!(
             memory.record_human_feedback(human(), FeedbackDecision::Approve, "approve", 130),
             Err(MemoryError::VerificationEvidenceIncomplete)
