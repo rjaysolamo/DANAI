@@ -4,9 +4,10 @@
 
 This change introduces provider-neutral domain contracts in `danai-core::privacy`.
 It does **not** yet provide a durable governance store, automatic retention worker,
-provider egress interceptor, deletion executor, or backup/third-party deletion
-integration. Those runtime enforcement points remain required before this issue
-can be considered complete.
+universal provider egress interceptor, deletion executor, or backup/third-party
+deletion integration. The OpenAI provider adapters now enforce a provider-scoped
+policy capability before each request, but source classification and all remaining
+lifecycle enforcement points still require integration.
 
 ## Classification and access rules
 
@@ -32,8 +33,12 @@ provider ID, and training use/export by dataset ID. All corresponding policy
 switches default to disabled. A private-read grant for one repository cannot be
 reused for another repository. These capabilities are currently minted by the
 policy crate; each consumer must still require and validate the matching token
-before acting. Provider adapters and training/export consumers are not yet
-wired to these tokens.
+before acting. Both OpenAI Chat Completions and Responses adapters now require
+`ExternalModelProcessingAuthorization` scoped to `openai` when they are
+constructed and check that capability again before each outbound request. The CLI
+mints this capability only after the explicit `--allow-external-provider`
+consent flag is supplied. Training/export consumers and any future provider adapters
+must enforce their corresponding capabilities too.
 
 ## Secret handling
 
@@ -100,8 +105,11 @@ Before production use, the following remain necessary:
   operator identity and an auditable approval record; the current capability
   scopes are repository URI, provider ID, or dataset ID and do not yet bind a
   specific revision or actor.
-- Enforce policy at every ingestion, retrieval, provider, cache, memory, evaluation,
-  and dataset export boundary.
+- Bind source classification and revision-level approval to outbound model requests,
+  and enforce the data-access decision before request construction; the current
+  provider capability proves provider opt-in but does not identify included sources.
+- Enforce policy at every ingestion, retrieval, cache, memory, evaluation, and
+  dataset export boundary, and require equivalent capabilities from future providers.
 - Persist retention schedules and deletion requests/progress, then execute them
   idempotently across every registered storage adapter.
 - Audit access, denied access, external transmission, export, and deletion outcomes.
