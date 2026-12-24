@@ -157,7 +157,7 @@ pub struct PolicySession {
 }
 
 /// Unforgeable capability returned only by an explicitly permissive policy.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrivateSourceAuthorization {
     repository_uri: String,
 }
