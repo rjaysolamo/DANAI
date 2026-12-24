@@ -185,10 +185,7 @@ impl BenchmarkFixtureSet {
         Ok(set)
     }
 
-    pub fn validate_against(
-        &self,
-        manifest: &BenchmarkManifest,
-    ) -> Result<(), EvaluationError> {
+    pub fn validate_against(&self, manifest: &BenchmarkManifest) -> Result<(), EvaluationError> {
         manifest.validate()?;
         if self.fixtures.len() != manifest.tasks.len() {
             return Err(EvaluationError::FixtureSetMismatch);
@@ -382,7 +379,9 @@ impl EvaluationRun {
                 self.results.iter().map(|result| result.output_tokens),
             )?,
             estimated_cost_microusd: checked_metric_sum(
-                self.results.iter().map(|result| result.estimated_cost_microusd),
+                self.results
+                    .iter()
+                    .map(|result| result.estimated_cost_microusd),
             )?,
         })
     }
@@ -516,9 +515,7 @@ fn validate_score(value: u16) -> Result<(), EvaluationError> {
     }
 }
 
-fn checked_metric_sum(
-    values: impl IntoIterator<Item = u64>,
-) -> Result<u64, EvaluationError> {
+fn checked_metric_sum(values: impl IntoIterator<Item = u64>) -> Result<u64, EvaluationError> {
     values
         .into_iter()
         .try_fold(0u64, u64::checked_add)
@@ -626,28 +623,23 @@ mod tests {
 
     fn fixtures_for() -> Vec<BenchmarkFixture> {
         vec![
-            BenchmarkFixture::new(
-                "qa-1",
-                b"input-1".to_vec(),
-                b"rubric-1".to_vec(),
-            )
-            .expect("qa fixture"),
-            BenchmarkFixture::new(
-                "security-1",
-                b"input-2".to_vec(),
-                b"rubric-2".to_vec(),
-            )
-            .expect("security fixture"),
+            BenchmarkFixture::new("qa-1", b"input-1".to_vec(), b"rubric-1".to_vec())
+                .expect("qa fixture"),
+            BenchmarkFixture::new("security-1", b"input-2".to_vec(), b"rubric-2".to_vec())
+                .expect("security fixture"),
         ]
     }
 
     #[test]
     fn fixture_set_is_complete_sorted_and_hash_bound_to_manifest() {
         let manifest = manifest();
-        let fixtures = BenchmarkFixtureSet::new(&manifest, fixtures_for())
-            .expect("valid fixture set");
+        let fixtures =
+            BenchmarkFixtureSet::new(&manifest, fixtures_for()).expect("valid fixture set");
         assert_eq!(fixtures.len(), 2);
-        assert_eq!(fixtures.get("qa-1").expect("qa fixture").input(), b"input-1");
+        assert_eq!(
+            fixtures.get("qa-1").expect("qa fixture").input(),
+            b"input-1"
+        );
         assert!(fixtures.get("missing").is_none());
         fixtures.validate_against(&manifest).expect("pinned fixture set");
     }
@@ -655,7 +647,7 @@ mod tests {
     #[test]
     fn rejects_missing_duplicate_and_unpinned_fixture_content() {
         let manifest = manifest();
-        let mut fixtures = fixtures_for(&manifest);
+        let mut fixtures = fixtures_for();
         fixtures.pop();
         assert_eq!(
             BenchmarkFixtureSet::new(&manifest, fixtures),
@@ -674,12 +666,9 @@ mod tests {
         );
 
         let mut fixtures = fixtures_for(&manifest);
-        fixtures[0] = BenchmarkFixture::new(
-            "qa-1",
-            b"changed input".to_vec(),
-            b"rubric-1".to_vec(),
-        )
-        .expect("changed fixture");
+        fixtures[0] =
+            BenchmarkFixture::new("qa-1", b"changed input".to_vec(), b"rubric-1".to_vec())
+                .expect("changed fixture");
         assert_eq!(
             BenchmarkFixtureSet::new(&manifest, fixtures),
             Err(EvaluationError::FixtureDigestMismatch)
@@ -762,10 +751,7 @@ mod tests {
         let mut run = run(&manifest, [9_000, 9_000]);
         run.results[0].input_tokens = u64::MAX;
         run.results[1].input_tokens = 1;
-        assert_eq!(
-            run.report(&manifest),
-            Err(EvaluationError::MetricOverflow)
-        );
+        assert_eq!(run.report(&manifest), Err(EvaluationError::MetricOverflow));
     }
 
     #[test]
