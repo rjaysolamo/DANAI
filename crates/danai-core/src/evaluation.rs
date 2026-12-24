@@ -667,7 +667,7 @@ mod tests {
             Err(EvaluationError::FixtureSetMismatch)
         );
 
-        let mut fixtures = fixtures_for(&manifest);
+        let mut fixtures = fixtures_for();
         fixtures[0] =
             BenchmarkFixture::new("qa-1", b"changed input".to_vec(), b"rubric-1".to_vec())
                 .expect("changed fixture");
