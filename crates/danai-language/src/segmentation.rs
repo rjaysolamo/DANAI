@@ -724,7 +724,14 @@ mod tests {
         );
         assert_eq!(result.parser_status, ParserStatus::Parsed);
         assert_eq!(result.parser_name, "syn");
-        assert!(result.segments.iter().any(|part| part.name.as_deref() == Some("api")));
+        let module = result
+            .segments
+            .iter()
+            .find(|part| part.name.as_deref() == Some("api"))
+            .expect("module segment");
+        assert!(result.segments.iter().any(|part| {
+            part.name.as_deref() == Some("User") && part.parent_id.as_deref() == Some(&module.id)
+        }));
         assert!(result.segments.iter().all(|part| part.byte_start <= part.byte_end));
     }
 
