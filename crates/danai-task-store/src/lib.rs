@@ -14,7 +14,7 @@ use danai_core::{AuditEventId, TaskAuditEvent, TaskEvent, TaskId, TaskStatus, Ta
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::fmt::{Display, Formatter};
 use std::fs::{self, File, OpenOptions};
