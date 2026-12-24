@@ -385,6 +385,14 @@ impl Policy {
 }
 
 impl PolicySession {
+    /// Issues a provider-scoped external model processing capability.
+    pub fn authorize_external_model_processing(
+        &self,
+        provider_id: &str,
+    ) -> Result<ExternalModelProcessingAuthorization, PolicyError> {
+        self.policy.authorize_external_model_processing(provider_id)
+    }
+
     /// Issues a provider- and source-revision-scoped external processing capability.
     pub fn authorize_external_source_processing(
         &self,
