@@ -68,11 +68,13 @@ sensitive, and restricted classifications are rejected in this path; the provide
 separate `--allow-external-provider` capability is still required.
 
 This remains a coarse repository-wide operator assertion, not independent per-file
-classification. Repository-backed patch proposals now bind each included file to a
-revision-specific capability before constructing the model request. Caller-added context
-and the goal remain covered only by the coarse request classification, and provider
-adapters still enforce only their separate provider-scoped capability. Do not infer that
-a repository is public from its visibility or from successful secret redaction.
+classification. Repository-backed patch proposals bind each included file to a
+revision-specific capability before constructing the model request. Non-empty caller-added
+context is also bound to a separate capability using its source hash and a reserved
+repository-scoped URI. The goal and generated task/developer instructions remain covered
+only by the coarse request classification, and provider adapters still enforce only their
+separate provider-scoped capability. Do not infer that a repository is public from its
+visibility or from successful secret redaction.
 
 ## Secret handling
 
@@ -149,9 +151,10 @@ Before production use, the following remain necessary:
   scopes are repository URI, provider ID, or dataset ID and do not yet bind a
   specific revision or actor.
 - Replace the coarse repository-wide patch classification assertion with trusted
-  per-source classification metadata. The repository-backed patch path now issues and
+  per-source classification metadata. The repository-backed patch path issues and
   validates a provider/source/hash/classification-scoped capability for every included
-  file, but caller-added context is not independently revision-bound and provider
+  file and for non-empty caller-added context. The goal and generated task/developer
+  instructions are still covered only by the coarse request classification, and provider
   adapters do not yet consume per-source capabilities at the outbound boundary.
 - Enforce policy at every ingestion, retrieval, cache, memory, evaluation, and
   dataset export boundary, and require equivalent capabilities from future providers.
