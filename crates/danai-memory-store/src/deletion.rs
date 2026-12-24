@@ -776,6 +776,30 @@ mod tests {
     }
 
     #[test]
+    fn rejects_invalid_status_reporter_ids() {
+        let path = temp_path("reporter");
+        let store = DeletionStore::open(&path).expect("open");
+        let request = request();
+        store.insert(request.clone()).expect("insert");
+        assert_eq!(
+            store
+                .record_status(
+                    &request.request_id,
+                    0,
+                    DeletionTargetStatus::Deleted,
+                    "bad\nreporter",
+                    110,
+                )
+                .expect_err("invalid reporter")
+                .kind,
+            MemoryStoreErrorKind::InvalidRecord
+        );
+        assert_eq!(store.verify().expect("verify").record_count, 1);
+        drop(store);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
     fn rejects_duplicate_request_ids_and_invalid_status_updates() {
         let path = temp_path("duplicate");
         let store = DeletionStore::open(&path).expect("open");
