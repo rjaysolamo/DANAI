@@ -18,6 +18,7 @@ pub const MAX_QUERY_BYTES: usize = 4 * 1024;
 pub const MAX_RESULTS: usize = 100;
 pub const MAX_CANDIDATES: usize = 10_000;
 pub const MAX_TOKEN_BUDGET: usize = 100_000;
+pub const MAX_QUERY_TERMS: usize = 64;
 const MAX_SEMANTIC_SCORE: u64 = 1_000_000;
 
 /// Exact source constraints. Repository URI and revision are matched together
@@ -74,9 +75,14 @@ impl RetrievalQuery {
         validate_filter(self.filters.language.as_deref(), false)?;
         validate_filter(self.filters.symbol.as_deref(), false)?;
 
-        let terms = tokenize(&self.text);
+        let mut terms = tokenize(&self.text);
+        terms.sort();
+        terms.dedup();
         if terms.is_empty() {
             return Err(RetrievalError::InvalidQuery);
+        }
+        if terms.len() > MAX_QUERY_TERMS {
+            return Err(RetrievalError::TooManyQueryTerms);
         }
         Ok(terms)
     }
@@ -214,7 +220,7 @@ pub fn retrieve(
     let average_length = average_document_length(&candidates);
     let mut ranked = Vec::new();
     for chunk in &candidates {
-        let score = lexical_score(chunk, &terms, &document_frequency, average_length);
+        let score = lexical_score(\n            chunk,\n            &terms,\n            &document_frequency,\n            candidates.len(),\n            average_length,\n        );
         let source = sources
             .get(chunk.source_id.as_str())
             .copied()
@@ -371,13 +377,20 @@ fn tokenize(value: &str) -> Vec<String> {
 }
 
 fn document_frequencies(chunks: &[EvidenceChunk], terms: &[String]) -> BTreeMap<String, usize> {
-    let mut frequencies = BTreeMap::new();
-    for term in terms {
-        let count = chunks
-            .iter()
-            .filter(|chunk| tokenize(&chunk.content).iter().any(|token| token == term))
-            .count();
-        frequencies.insert(term.clone(), count);
+    let query_terms: BTreeSet<&str> = terms.iter().map(String::as_str).collect();
+    let mut frequencies: BTreeMap<String, usize> =
+        terms.iter().cloned().map(|term| (term, 0)).collect();
+
+    for chunk in chunks {
+        let present_terms: BTreeSet<String> = tokenize(&chunk.content)
+            .into_iter()
+            .filter(|token| query_terms.contains(token.as_str()))
+            .collect();
+        for term in present_terms {
+            if let Some(frequency) = frequencies.get_mut(&term) {
+                *frequency += 1;
+            }
+        }
     }
     frequencies
 }
@@ -397,6 +410,7 @@ fn lexical_score(
     chunk: &EvidenceChunk,
     terms: &[String],
     document_frequency: &BTreeMap<String, usize>,
+    document_count: usize,
     average_length: usize,
 ) -> u64 {
     let tokens = tokenize(&chunk.content);
@@ -408,8 +422,9 @@ fn lexical_score(
             continue;
         }
         let frequency_in_corpus = document_frequency.get(term).copied().unwrap_or_default();
-        let inverse_frequency =
-            ((document_frequency.len() + 1) as u64 * 1_000_000) / (frequency_in_corpus as u64 + 1);
+        let inverse_frequency = ((document_count.saturating_sub(frequency_in_corpus) + 1) as u64
+            * 1_000_000)
+            / (frequency_in_corpus as u64 + 1);
         let normalized_frequency = (frequency * 1_000_000)
             / (frequency + 1 + (document_length / average_length.max(1)) as u64);
         score = score
