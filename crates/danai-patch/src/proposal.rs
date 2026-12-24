@@ -812,25 +812,32 @@ mod tests {
         use std::fs;
         use uuid::Uuid;
 
-        let root = std::env::temp_dir().join(format!("danai-caller-context-auth-{}", Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!(
+            "danai-caller-context-auth-{}",
+            Uuid::new_v4()
+        ));
         fs::create_dir_all(&root).expect("create empty repository");
-        let mut policy = PolicySession::new(Policy {
+        let denied_policy = PolicySession::new(Policy {
             allow_external_model_processing: true,
             ..Policy::default()
         })
-        .expect("policy");
+        .expect("denied policy");
 
         let error = assemble_repository_context(
             &root,
             ContextOptions::default(),
             "caller supplied source data",
-            Some(("openai", DataClassification::Unknown, &policy)),
+            Some(("openai", DataClassification::Unknown, &denied_policy)),
         )
         .expect_err("unknown caller context classification must be denied");
 
-        assert!(error.to_string().contains("caller context source authorization denied"));
+        assert!(
+            error
+                .to_string()
+                .contains("caller context source authorization denied")
+        );
 
-        policy = PolicySession::new(Policy {
+        let public_policy = PolicySession::new(Policy {
             allow_external_model_processing: true,
             ..Policy::default()
         })
@@ -839,7 +846,7 @@ mod tests {
             &root,
             ContextOptions::default(),
             "caller supplied source data",
-            Some(("openai", DataClassification::Public, &policy)),
+            Some(("openai", DataClassification::Public, &public_policy)),
         )
         .expect("public caller context authorization");
         assert!(context.contains("caller supplied source data"));
