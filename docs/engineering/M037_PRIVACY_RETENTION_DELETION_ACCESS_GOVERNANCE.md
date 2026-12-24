@@ -42,10 +42,12 @@ The policy layer now issues non-`Copy`, scope-bound capabilities for private
 repository reads, sensitive local processing, external model processing by
 provider ID, and training use/export by dataset ID. It also defines an
 `ExternalSourceAuthorization` capability bound to provider ID, source URI,
-SHA-256 content hash, and `public` classification. The capability rejects changed
-content, changed paths, other providers, and non-public classifications. This is
-the policy contract; repository-backed patch proposal integration and enforcement
-at every provider boundary remain follow-up work. All corresponding policy
+SHA-256 content hash, and `public` classification. The capability rejects changed content, changed paths, other providers, and non-public
+classifications. The repository-backed patch proposal path now issues and validates a
+capability for each included file using its provider ID, repository-relative source URI,
+SHA-256 hash of original bytes, and the current trusted repository-wide classification.
+This remains a coarse classification assertion, not independent per-file classification.
+Enforcement at every provider boundary remains follow-up work. All corresponding policy
 switches default to disabled. A private-read grant for one repository cannot be
 reused for another repository. These capabilities are currently minted by the
 policy crate; each consumer must still require and validate the matching token
@@ -65,10 +67,12 @@ the provider-neutral model request. The CLI defaults this classification to
 sensitive, and restricted classifications are rejected in this path; the provider's
 separate `--allow-external-provider` capability is still required.
 
-This is a coarse repository-wide operator assertion, not per-file classification
-or revision-bound approval. Do not infer that a repository is public from its
-visibility or from successful secret redaction. Revision-specific provenance,
-per-source authorization, and egress audit events remain follow-up work.
+This remains a coarse repository-wide operator assertion, not independent per-file
+classification. Repository-backed patch proposals now bind each included file to a
+revision-specific capability before constructing the model request. Caller-added context
+and the goal remain covered only by the coarse request classification, and provider
+adapters still enforce only their separate provider-scoped capability. Do not infer that
+a repository is public from its visibility or from successful secret redaction.
 
 ## Secret handling
 
@@ -145,10 +149,10 @@ Before production use, the following remain necessary:
   scopes are repository URI, provider ID, or dataset ID and do not yet bind a
   specific revision or actor.
 - Replace the coarse repository-wide patch classification assertion with trusted
-  per-source classification and revision-bound approval metadata on outbound model
-  requests. The policy crate now has a provider/source/hash/classification-scoped
-  capability contract, but the repository-backed patch path does not yet issue and
-  consume it for every included file or enforce it at every provider boundary.
+  per-source classification metadata. The repository-backed patch path now issues and
+  validates a provider/source/hash/classification-scoped capability for every included
+  file, but caller-added context is not independently revision-bound and provider
+  adapters do not yet consume per-source capabilities at the outbound boundary.
 - Enforce policy at every ingestion, retrieval, cache, memory, evaluation, and
   dataset export boundary, and require equivalent capabilities from future providers.
 - Persist retention schedules and deletion requests/progress, then execute them
