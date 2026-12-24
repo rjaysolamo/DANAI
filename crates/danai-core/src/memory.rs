@@ -95,7 +95,7 @@ pub enum MemoryOutcome {
 impl MemoryOutcome {
     #[must_use]
     pub const fn is_terminal(self) -> bool {
-        matches!(self, Self::Rejected | Self::Reverted)
+        matches!(self, Self::Rejected | Self::Reverted | Self::Uncertain)
     }
 }
 
@@ -174,6 +174,8 @@ pub struct EngineeringMemory {
     pub feedback: Vec<HumanFeedback>,
     pub audit: Vec<MemoryAuditEvent>,
     pub supersedes: Option<String>,
+    pub superseded_by: Option<String>,
+    pub correction_targets: Vec<String>,
     pub deletion_targets: Vec<String>,
     pub deleted: bool,
     pub created_at_unix_ms: u64,
@@ -203,6 +205,8 @@ impl EngineeringMemory {
             feedback: Vec::new(),
             audit: Vec::new(),
             supersedes: None,
+            superseded_by: None,
+            correction_targets: Vec::new(),
             deletion_targets: Vec::new(),
             deleted: false,
             created_at_unix_ms,
@@ -318,7 +322,7 @@ impl EngineeringMemory {
         }
         let rationale = rationale.into();
         validate_text(&rationale, MAX_MEMORY_RATIONALE_BYTES)?;
-        if self.deleted || occurred_at_unix_ms < self.updated_at_unix_ms {
+        if self.deleted || self.superseded_by.is_some() || occurred_at_unix_ms < self.updated_at_unix_ms {
             return Err(MemoryError::StaleEvidence);
         }
         let mut corrected = Self::proposed(
@@ -344,6 +348,53 @@ impl EngineeringMemory {
         )?;
         corrected.validate()?;
         Ok(corrected)
+    }
+
+    /// Marks an old record as superseded and returns derived data to refresh.
+    pub fn mark_superseded(
+        &mut self,
+        replacement_id: String,
+        actor: MemoryActor,
+        occurred_at_unix_ms: u64,
+        derived_artifact_ids: Vec<String>,
+    ) -> Result<MemoryCorrectionDirective, MemoryError> {
+        actor.validate()?;
+        if actor.kind != MemoryActorKind::Human {
+            return Err(MemoryError::HumanFeedbackRequired);
+        }
+        self.ensure_mutable(occurred_at_unix_ms)?;
+        validate_hash(&replacement_id)?;
+        if derived_artifact_ids.len() > MAX_MEMORY_ARTIFACTS {
+            return Err(MemoryError::TooManyArtifacts);
+        }
+        let mut unique = BTreeSet::new();
+        for id in &derived_artifact_ids {
+            validate_text(id, 256)?;
+            if !unique.insert(id.as_str()) {
+                return Err(MemoryError::DuplicateDerivedArtifact);
+            }
+        }
+        let rationale = format!("memory superseded:{replacement_id}:{}", derived_artifact_ids.join(","));
+        self.superseded_by = Some(replacement_id.clone());
+        self.correction_targets = derived_artifact_ids.clone();
+        self.updated_at_unix_ms = occurred_at_unix_ms;
+        self.append_audit(
+            self.outcome,
+            self.outcome,
+            actor,
+            occurred_at_unix_ms,
+            &rationale,
+        )?;
+        self.validate()?;
+        Ok(MemoryCorrectionDirective {
+            superseded_memory_id: self.id.clone(),
+            replacement_memory_id: replacement_id,
+            repository_uri: self.scope.repository_uri.clone(),
+            revision: self.scope.revision.clone(),
+            task_id: self.task_id,
+            derived_artifact_ids,
+            requested_at_unix_ms: occurred_at_unix_ms,
+        })
     }
 
     /// Marks the record deleted and returns all derived artifacts to invalidate.
@@ -410,6 +461,7 @@ impl EngineeringMemory {
     #[must_use]
     pub fn is_promoted(&self) -> bool {
         !self.deleted
+            && self.superseded_by.is_none()
             && self.outcome == MemoryOutcome::ReviewApproved
             && self.feedback.iter().any(|feedback| {
                 feedback.decision == FeedbackDecision::Approve
@@ -445,6 +497,9 @@ impl EngineeringMemory {
     fn ensure_mutable(&self, timestamp: u64) -> Result<(), MemoryError> {
         if self.deleted {
             return Err(MemoryError::Deleted);
+        }
+        if self.superseded_by.is_some() {
+            return Err(MemoryError::Superseded);
         }
         if timestamp < self.updated_at_unix_ms {
             return Err(MemoryError::StaleEvidence);
@@ -515,6 +570,22 @@ impl EngineeringMemory {
         if let Some(supersedes) = self.supersedes.as_deref() {
             validate_hash(supersedes)?;
         }
+        if let Some(superseded_by) = self.superseded_by.as_deref() {
+            validate_hash(superseded_by)?;
+        }
+        if self.correction_targets.len() > MAX_MEMORY_ARTIFACTS {
+            return Err(MemoryError::TooManyArtifacts);
+        }
+        let mut correction_targets = BTreeSet::new();
+        for target in &self.correction_targets {
+            validate_text(target, 256)?;
+            if !correction_targets.insert(target.as_str()) {
+                return Err(MemoryError::DuplicateDerivedArtifact);
+            }
+        }
+        if self.superseded_by.is_none() && !self.correction_targets.is_empty() {
+            return Err(MemoryError::InvalidRecord);
+        }
         if self.deletion_targets.len() > MAX_MEMORY_ARTIFACTS {
             return Err(MemoryError::TooManyArtifacts);
         }
@@ -579,6 +650,19 @@ impl EngineeringMemory {
     }
 }
 
+/// Explicit instruction to refresh derived indexes/datasets after correction.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MemoryCorrectionDirective {
+    pub superseded_memory_id: String,
+    pub replacement_memory_id: String,
+    pub repository_uri: String,
+    pub revision: String,
+    pub task_id: TaskId,
+    pub derived_artifact_ids: Vec<String>,
+    pub requested_at_unix_ms: u64,
+}
+
 /// Explicit instruction for persistence/index adapters to invalidate derived data.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -614,7 +698,11 @@ pub fn retrieve_scoped<'a>(
     let mut matches = Vec::new();
     for record in records {
         record.validate()?;
-        if record.scope == *scope && record.task_id == task_id && !record.deleted {
+        if record.scope == *scope
+            && record.task_id == task_id
+            && !record.deleted
+            && record.superseded_by.is_none()
+        {
             matches.push(record);
         }
     }
@@ -630,7 +718,11 @@ pub fn retrieve_promoted<'a>(
     let mut matches = Vec::new();
     for record in records {
         record.validate()?;
-        if record.scope == *scope && record.task_id == task_id && record.is_promoted() {
+        if record.scope == *scope
+            && record.task_id == task_id
+            && record.superseded_by.is_none()
+            && record.is_promoted()
+        {
             matches.push(record);
         }
     }
@@ -658,6 +750,7 @@ pub enum MemoryError {
     VerificationEvidenceIncomplete,
     StaleEvidence,
     Deleted,
+    Superseded,
 }
 
 impl Display for MemoryError {
