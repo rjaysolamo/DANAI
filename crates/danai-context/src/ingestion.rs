@@ -10,7 +10,7 @@ use danai_core::knowledge::{
     EvidenceChunk, EvidenceTrust, IndexingState, KnowledgeCatalog, KnowledgeSource,
     KnowledgeSourceKind, SourceLifecycle,
 };
-use danai_policy::{Policy, PrivateSourceAuthorization};
+use danai_policy::PrivateSourceAuthorization;
 use danai_repository::Language;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
@@ -426,6 +426,7 @@ fn media_type(path: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use danai_policy::Policy;
     use std::fs;
 
     fn options() -> IngestionOptions {
