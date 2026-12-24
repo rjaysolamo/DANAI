@@ -42,7 +42,7 @@ One grant must not imply another.
 
 ## 6. Secrets and privacy
 
-Never put secrets in model prompts unless a documented and approved design requires it. Prefer short-lived credentials. Keep secret values out of logs, traces, crash reports, and artifacts. Redact before persistence. Define retention, deletion, and access controls. Do not transmit private source code to a provider without applicable authorization.
+Never put secrets in model prompts unless a documented and approved design requires it. Prefer short-lived credentials. Keep secret values out of logs, traces, crash reports, and artifacts. Redact before persistence. Define retention, deletion, and access controls. Do not transmit private source code to a provider without applicable authorization. OpenAI adapters require a provider-scoped policy capability before sending requests; callers must additionally enforce trusted source-classification decisions before assembling request content.
 
 ## 7. Data lifecycle governance
 

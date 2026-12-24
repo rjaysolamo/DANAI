@@ -10,6 +10,7 @@ use danai_model::{
     FinishReason, ModelDescriptor, ModelError, ModelErrorKind, ModelProvider, ModelRequest,
     ModelResponse, ModelRole, TokenUsage,
 };
+use danai_policy::ExternalModelProcessingAuthorization;
 use serde_json::{Value, json};
 use std::fmt::{Debug, Formatter};
 use std::io::Read;
@@ -42,6 +43,7 @@ pub struct OpenAiProvider {
     api_key: String,
     descriptor: ModelDescriptor,
     transport: Arc<dyn OpenAiTransport>,
+    authorization: ExternalModelProcessingAuthorization,
 }
 
 impl Debug for OpenAiProvider {
@@ -58,7 +60,13 @@ impl OpenAiProvider {
         api_key: impl Into<String>,
         descriptor: ModelDescriptor,
         transport: Arc<dyn OpenAiTransport>,
+        authorization: ExternalModelProcessingAuthorization,
     ) -> Result<Self, ModelError> {
+        if !authorization.authorizes_provider("openai") {
+            return Err(ModelError::invalid_request(
+                "external processing authorization does not cover OpenAI",
+            ));
+        }
         let api_key = api_key.into();
         if api_key.trim().is_empty() || !api_key.bytes().all(|byte| (0x21..=0x7e).contains(&byte)) {
             return Err(ModelError::new(
@@ -83,12 +91,14 @@ impl OpenAiProvider {
             api_key,
             descriptor,
             transport,
+            authorization,
         })
     }
 
     pub fn from_env(
         descriptor: ModelDescriptor,
         transport: Arc<dyn OpenAiTransport>,
+        authorization: ExternalModelProcessingAuthorization,
     ) -> Result<Self, ModelError> {
         let key = std::env::var("DANAI_OPENAI_API_KEY").map_err(|_| {
             ModelError::new(
@@ -97,7 +107,7 @@ impl OpenAiProvider {
                 false,
             )
         })?;
-        Self::new(key, descriptor, transport)
+        Self::new(key, descriptor, transport, authorization)
     }
 
     fn encode_request(&self, request: &ModelRequest) -> Result<Vec<u8>, ModelError> {
@@ -150,6 +160,11 @@ impl ModelProvider for OpenAiProvider {
     }
 
     fn complete(&self, request: &ModelRequest) -> Result<ModelResponse, ModelError> {
+        if !self.authorization.authorizes_provider(self.provider_id()) {
+            return Err(ModelError::invalid_request(
+                "external processing authorization does not cover OpenAI",
+            ));
+        }
         let body = self.encode_request(request)?;
         let response = self
             .transport
@@ -284,6 +299,7 @@ fn malformed(message: &'static str) -> ModelError {
 mod tests {
     use super::*;
     use danai_model::{ModelCapabilities, ModelClient, ModelMessage};
+    use danai_policy::{Policy, PolicyErrorKind};
     use std::io::Cursor;
     use std::sync::Mutex;
 
@@ -308,6 +324,15 @@ mod tests {
                 body: Box::new(Cursor::new(self.response.clone())),
             })
         }
+    }
+
+    fn authorization() -> ExternalModelProcessingAuthorization {
+        Policy {
+            allow_external_model_processing: true,
+            ..Policy::default()
+        }
+        .authorize_external_model_processing("openai")
+        .expect("OpenAI external processing authorization")
     }
 
     fn descriptor() -> ModelDescriptor {
@@ -355,10 +380,43 @@ mod tests {
     }
 
     #[test]
+    fn external_processing_is_denied_by_default() {
+        let error = Policy::default()
+            .authorize_external_model_processing("openai")
+            .expect_err("external processing is disabled by default");
+        assert_eq!(error.kind, PolicyErrorKind::ExternalProcessingDenied);
+    }
+
+    #[test]
+    fn rejects_authorization_for_another_provider_before_network_access() {
+        let transport = transport(200, response());
+        let authorization = Policy {
+            allow_external_model_processing: true,
+            ..Policy::default()
+        }
+        .authorize_external_model_processing("other-provider")
+        .expect("other provider authorization");
+        let error = OpenAiProvider::new(
+            "test-secret",
+            descriptor(),
+            transport.clone(),
+            authorization,
+        )
+        .expect_err("wrong provider authorization");
+        assert_eq!(error.kind, ModelErrorKind::InvalidRequest);
+        assert!(transport.captured.lock().expect("capture").is_none());
+    }
+
+    #[test]
     fn maps_completion_through_model_client() {
         let transport = transport(200, response());
-        let provider =
-            OpenAiProvider::new("test-secret", descriptor(), transport.clone()).expect("provider");
+        let provider = OpenAiProvider::new(
+            "test-secret",
+            descriptor(),
+            transport.clone(),
+            authorization(),
+        )
+        .expect("provider");
         let result = ModelClient::new(Arc::new(provider))
             .complete(&request())
             .expect("completion");
@@ -377,9 +435,13 @@ mod tests {
 
     #[test]
     fn debug_redacts_api_key() {
-        let provider =
-            OpenAiProvider::new("do-not-print", descriptor(), transport(200, response()))
-                .expect("provider");
+        let provider = OpenAiProvider::new(
+            "do-not-print",
+            descriptor(),
+            transport(200, response()),
+            authorization(),
+        )
+        .expect("provider");
         let debug = format!("{provider:?}");
         assert!(!debug.contains("do-not-print"));
         assert!(debug.contains("[REDACTED]"));
@@ -395,6 +457,7 @@ mod tests {
                 "test-secret",
                 descriptor(),
                 transport(status, b"secret response body".to_vec()),
+                authorization(),
             )
             .expect("provider");
             let error = provider.complete(&request()).expect_err("status error");
@@ -408,14 +471,16 @@ mod tests {
     fn rejects_bad_usage_and_model_mismatch() {
         let invalid = br#"{"model":"gpt-4.1-mini","choices":[{"message":{"content":"x"},"finish_reason":"stop"}],"usage":{"prompt_tokens":2,"completion_tokens":3,"total_tokens":99}}"#.to_vec();
         let provider =
-            OpenAiProvider::new("k", descriptor(), transport(200, invalid)).expect("provider");
+            OpenAiProvider::new("k", descriptor(), transport(200, invalid), authorization())
+                .expect("provider");
         assert_eq!(
             provider.complete(&request()).expect_err("usage").kind,
             ModelErrorKind::MalformedResponse
         );
         let mismatch = br#"{"model":"other","choices":[{"message":{"content":"x"},"finish_reason":"stop"}],"usage":{"prompt_tokens":2,"completion_tokens":3,"total_tokens":5}}"#.to_vec();
         let provider =
-            OpenAiProvider::new("k", descriptor(), transport(200, mismatch)).expect("provider");
+            OpenAiProvider::new("k", descriptor(), transport(200, mismatch), authorization())
+                .expect("provider");
         assert_eq!(
             provider.complete(&request()).expect_err("model").kind,
             ModelErrorKind::MalformedResponse
@@ -428,6 +493,7 @@ mod tests {
             "k",
             descriptor(),
             transport(200, vec![b'x'; MAX_RESPONSE_BYTES + 1]),
+            authorization(),
         )
         .expect("provider");
         assert_eq!(
@@ -440,8 +506,9 @@ mod tests {
     fn rejects_unsupported_descriptor_capabilities() {
         let mut descriptor = descriptor();
         descriptor.capabilities.streaming = true;
-        let error = OpenAiProvider::new("k", descriptor, transport(200, response()))
-            .expect_err("unsupported capability");
+        let error =
+            OpenAiProvider::new("k", descriptor, transport(200, response()), authorization())
+                .expect_err("unsupported capability");
         assert_eq!(error.kind, ModelErrorKind::InvalidRequest);
     }
 
@@ -449,7 +516,8 @@ mod tests {
     fn rejects_unknown_finish_reason() {
         let body = br#"{"model":"gpt-4.1-mini","choices":[{"message":{"content":"x"},"finish_reason":"content_filter"}],"usage":{"prompt_tokens":2,"completion_tokens":1,"total_tokens":3}}"#.to_vec();
         let provider =
-            OpenAiProvider::new("k", descriptor(), transport(200, body)).expect("provider");
+            OpenAiProvider::new("k", descriptor(), transport(200, body), authorization())
+                .expect("provider");
         assert_eq!(
             provider
                 .complete(&request())
@@ -461,8 +529,13 @@ mod tests {
 
     #[test]
     fn rejects_newline_in_key() {
-        let error = OpenAiProvider::new("bad\nkey", descriptor(), transport(200, response()))
-            .expect_err("invalid key");
+        let error = OpenAiProvider::new(
+            "bad\nkey",
+            descriptor(),
+            transport(200, response()),
+            authorization(),
+        )
+        .expect_err("invalid key");
         assert_eq!(error.kind, ModelErrorKind::Authentication);
     }
 }

@@ -32,7 +32,7 @@ This is a logical design, not a claim that these components currently exist.
 - Application: user workflows, request validation, task lifecycle, presentation.
 - Orchestration: task state, plans, retries, cancellation, budgets, approval checkpoints.
 - Agent runtime: bounded reasoning cycles and structured tool proposals.
-- Model gateway: provider-neutral requests, capability discovery, usage accounting, timeout handling.
+- Model gateway: provider-neutral requests, capability discovery, usage accounting, timeout handling; external adapters require scoped policy authorization before egress.
 - Context and knowledge: repository and documentation evidence, provenance, freshness, context budgeting.
 - Tool gateway: typed, allowlisted capabilities with declared permissions and side effects.
 - Execution workers: isolated build, test, and analysis operations.
