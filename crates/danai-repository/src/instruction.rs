@@ -99,6 +99,9 @@ pub enum InstructionError {
     InvalidPath,
     ContentTooLarge,
     DigestMismatch,
+    DuplicatePath,
+    NonCanonicalOrder,
+    InstructionSetTooLarge,
 }
 
 impl Display for InstructionError {
@@ -197,5 +200,129 @@ mod tests {
         let mut record = RepositoryInstruction::new("README.md", "documentation").expect("record");
         record.content.push_str(" changed");
         assert_eq!(record.validate(), Err(InstructionError::DigestMismatch));
+    }
+
+    #[test]
+    fn instruction_set_sorts_records_and_rejects_duplicate_paths() {
+        let readme = RepositoryInstruction::new("README.md", "docs").expect("readme");
+        let agents = RepositoryInstruction::new("AGENTS.md", "rules").expect("agents");
+        let set = RepositoryInstructionSet::new(vec![readme.clone(), agents])
+            .expect("bounded instruction set");
+
+        assert_eq!(set.records()[0].path(), "AGENTS.md");
+        assert_eq!(set.records()[1].path(), "README.md");
+        assert_eq!(set.total_bytes(), 8);
+        set.validate().expect("set remains valid");
+
+        assert_eq!(
+            RepositoryInstructionSet::new(vec![readme.clone(), readme]),
+            Err(InstructionError::DuplicatePath)
+        );
+    }
+
+    #[test]
+    fn instruction_set_rejects_aggregate_content_over_limit() {
+        let content = "x".repeat(MAX_REPOSITORY_INSTRUCTION_BYTES);
+        let first = RepositoryInstruction::new("AGENTS.md", content.clone()).expect("agents");
+        let second = RepositoryInstruction::new("README.md", content).expect("readme");
+
+        assert_eq!(
+            RepositoryInstructionSet::new(vec![first, second]),
+            Err(InstructionError::InstructionSetTooLarge)
+        );
+    }
+
+    #[test]
+    fn instruction_set_rejects_excessive_record_count() {
+        let records = (0..=MAX_REPOSITORY_INSTRUCTION_SET_RECORDS)
+            .map(|index| {
+                RepositoryInstruction::new(format!("dir{index}/AGENTS.md"), "")
+                    .expect("instruction record")
+            })
+            .collect();
+
+        assert_eq!(
+            RepositoryInstructionSet::new(records),
+            Err(InstructionError::InstructionSetTooLarge)
+        );
+    }
+
+    #[test]
+    fn instruction_set_rejects_non_deterministic_persisted_order() {
+        let readme = RepositoryInstruction::new("README.md", "docs").expect("readme");
+        let agents = RepositoryInstruction::new("AGENTS.md", "rules").expect("agents");
+        let set = RepositoryInstructionSet {
+            records: vec![readme, agents],
+        };
+
+        assert_eq!(set.validate(), Err(InstructionError::NonCanonicalOrder));
+    }
+}
+
+/// Maximum combined UTF-8 content retained in one instruction collection.
+pub const MAX_REPOSITORY_INSTRUCTION_SET_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_REPOSITORY_INSTRUCTION_SET_RECORDS: usize = 128;
+
+/// A deterministic, bounded collection of repository instruction records.
+///
+/// Records remain opaque data. Collection does not grant permission to execute
+/// instructions or invoke tools.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RepositoryInstructionSet {
+    records: Vec<RepositoryInstruction>,
+}
+
+impl RepositoryInstructionSet {
+    /// Validates and sorts records by path before retaining them.
+    pub fn new(mut records: Vec<RepositoryInstruction>) -> Result<Self, InstructionError> {
+        for record in &records {
+            record.validate()?;
+        }
+        records.sort_by(|left, right| left.path.cmp(&right.path));
+        let set = Self { records };
+        set.validate()?;
+        Ok(set)
+    }
+
+    /// Revalidates persisted records, ordering, uniqueness, and aggregate size.
+    pub fn validate(&self) -> Result<(), InstructionError> {
+        if self.records.len() > MAX_REPOSITORY_INSTRUCTION_SET_RECORDS {
+            return Err(InstructionError::InstructionSetTooLarge);
+        }
+        let mut total_bytes = 0usize;
+        let mut previous_path: Option<&str> = None;
+
+        for record in &self.records {
+            record.validate()?;
+            if let Some(path) = previous_path {
+                if path == record.path() {
+                    return Err(InstructionError::DuplicatePath);
+                }
+                if path > record.path() {
+                    return Err(InstructionError::NonCanonicalOrder);
+                }
+            }
+            previous_path = Some(record.path());
+            total_bytes = total_bytes
+                .checked_add(record.content.len())
+                .ok_or(InstructionError::InstructionSetTooLarge)?;
+            if total_bytes > MAX_REPOSITORY_INSTRUCTION_SET_BYTES {
+                return Err(InstructionError::InstructionSetTooLarge);
+            }
+        }
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn records(&self) -> &[RepositoryInstruction] {
+        &self.records
+    }
+
+    #[must_use]
+    pub fn total_bytes(&self) -> usize {
+        self.records.iter().fold(0usize, |total, record| {
+            total.saturating_add(record.content.len())
+        })
     }
 }
