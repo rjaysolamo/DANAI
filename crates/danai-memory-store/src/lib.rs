@@ -93,8 +93,8 @@ enum MemoryLedgerEvent {
     Created(EngineeringMemory),
     Updated(EngineeringMemory),
     Corrected {
-        superseded: EngineeringMemory,
-        replacement: EngineeringMemory,
+        superseded: Box<EngineeringMemory>,
+        replacement: Box<EngineeringMemory>,
         directive: MemoryCorrectionDirective,
     },
 }
@@ -245,8 +245,8 @@ impl MemoryStore {
                 file,
                 &state,
                 MemoryLedgerEvent::Corrected {
-                    superseded,
-                    replacement,
+                    superseded: Box::new(superseded),
+                    replacement: Box::new(replacement),
                     directive: directive.clone(),
                 },
             )?;
@@ -678,8 +678,12 @@ fn apply_event(state: &mut LedgerState, event: MemoryLedgerEvent) -> Result<(), 
                     "correction event contains mismatched snapshots or directive",
                 )
             })?;
-            state.memories.insert(superseded.id.clone(), superseded);
-            state.memories.insert(replacement.id.clone(), replacement);
+            state
+                .memories
+                .insert(superseded.id.clone(), *superseded);
+            state
+                .memories
+                .insert(replacement.id.clone(), *replacement);
             Ok(())
         }
     }
