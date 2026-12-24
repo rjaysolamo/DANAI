@@ -555,8 +555,7 @@ mod tests {
         let provider = OpenAiResponsesProvider::new(
             "k",
             descriptor(),
-            transport(200, vec![b'x'; MAX_RESPONSE_BYTES + 1]),
-        , authorization())
+            transport(200, vec![b'x'; MAX_RESPONSE_BYTES + 1]), authorization())
         .expect("provider");
         assert_eq!(
             provider.complete(&request()).expect_err("size").kind,
