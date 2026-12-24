@@ -526,7 +526,7 @@ impl VerifiedSkillContext {
         let record = serde_json::to_vec(intake)
             .map_err(|_| SkillIntakeError::InvalidReviewEvidence)?;
         let mut hasher = Sha256::new();
-        hasher.update(b"DANAI-REVIEWED-SKILL-CONTEXT-V1\\0");
+        hasher.update(b"DANAI-REVIEWED-SKILL-CONTEXT-V1");
         hasher.update(manifest_digest.as_bytes());
         hasher.update([0]);
         hasher.update(record);
