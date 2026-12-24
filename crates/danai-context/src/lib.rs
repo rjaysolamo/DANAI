@@ -6,6 +6,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod ingestion;
+
 use anyhow::{Context, Result, bail};
 use danai_repository::{FileRecord, RepositoryScanner, ScanOptions};
 use serde::{Deserialize, Serialize};
