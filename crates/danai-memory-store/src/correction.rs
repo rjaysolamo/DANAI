@@ -4,9 +4,7 @@
 //! correction directive to explicitly typed adapter targets so the existing
 //! coordinator can execute and audit each target independently.
 
-use crate::{
-    DeletionProgressSnapshot, DeletionStore, MemoryStoreError, MemoryStoreErrorKind,
-};
+use crate::{DeletionProgressSnapshot, DeletionStore, MemoryStoreError, MemoryStoreErrorKind};
 use danai_core::memory::{MemoryActor, MemoryActorKind, MemoryCorrectionDirective};
 use danai_core::privacy::{DeletionRequest, DeletionTarget};
 use sha2::{Digest, Sha256};
@@ -57,10 +55,7 @@ pub fn register_correction_propagation(
     let fingerprint = serde_json::to_vec(&(directive, &targets)).map_err(|error| {
         MemoryStoreError::new(MemoryStoreErrorKind::Serialization, error.to_string())
     })?;
-    let request_id = format!(
-        "correction-{:x}",
-        Sha256::digest(fingerprint)
-    );
+    let request_id = format!("correction-{:x}", Sha256::digest(fingerprint));
     let request = DeletionRequest::new(
         request_id.clone(),
         directive.superseded_memory_id.clone(),
@@ -159,15 +154,16 @@ mod tests {
         );
         assert!(!first.request.is_complete());
 
-        let repeated =
-            register_correction_propagation(&store, &directive, targets(), &human())
-                .expect("idempotent registration");
+        let repeated = register_correction_propagation(&store, &directive, targets(), &human())
+            .expect("idempotent registration");
         assert_eq!(repeated.request, first.request);
         assert_eq!(store.verify().expect("verify").record_count, 1);
         drop(store);
 
         let reopened = DeletionStore::open_existing(&path).expect("reopen");
-        let persisted = reopened.get(&first.request.request_id).expect("queued work");
+        let persisted = reopened
+            .get(&first.request.request_id)
+            .expect("queued work");
         assert_eq!(persisted.request, first.request);
         assert!(!persisted.request.is_complete());
         drop(reopened);
@@ -206,17 +202,13 @@ mod tests {
         let store = DeletionStore::open(&path).expect("open");
         let mut invalid = directive();
         invalid.repository_uri.clear();
-        assert!(
-            register_correction_propagation(&store, &invalid, targets(), &human()).is_err()
-        );
+        assert!(register_correction_propagation(&store, &invalid, targets(), &human()).is_err());
         assert!(
             register_correction_propagation(&store, &directive(), Vec::new(), &human()).is_err()
         );
         let mut partial = targets();
         partial.pop();
-        assert!(
-            register_correction_propagation(&store, &directive(), partial, &human()).is_err()
-        );
+        assert!(register_correction_propagation(&store, &directive(), partial, &human()).is_err());
         assert_eq!(store.verify().expect("verify").record_count, 0);
         drop(store);
         let _ = fs::remove_file(path);
@@ -274,7 +266,10 @@ mod tests {
         let result = register_correction_propagation(&store, &changed, targets(), &human());
         assert!(result.is_ok());
         assert_ne!(
-            result.expect("new revision gets a separate request").request.request_id,
+            result
+                .expect("new revision gets a separate request")
+                .request
+                .request_id,
             queued.request.request_id
         );
         drop(store);
