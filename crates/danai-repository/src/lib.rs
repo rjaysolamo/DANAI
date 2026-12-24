@@ -463,6 +463,11 @@ mod tests {
 
         let root = tempfile::tempdir().expect("temporary directory");
         let invalid_name = std::ffi::OsStr::from_bytes(b"invalid-\xFF.rs");
+        assert_eq!(path_to_slash_string(Path::new(invalid_name)), None);
+        assert_eq!(
+            path_to_slash_string(Path::new("valid.rs")),
+            Some("valid.rs".to_owned())
+        );
         fs::write(root.path().join(invalid_name), "invalid path").expect("non-UTF-8 file");
         fs::write(root.path().join("valid.rs"), "valid path").expect("valid file");
 
