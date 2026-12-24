@@ -849,8 +849,7 @@ mod tests {
 
         let root = std::env::temp_dir().join(format!("danai-source-denial-{}", Uuid::new_v4()));
         fs::create_dir_all(root.join("src")).expect("create source directory");
-        fs::write(root.join("src/lib.rs"), "pub fn source_marker() {}\n")
-            .expect("write source");
+        fs::write(root.join("src/lib.rs"), "pub fn source_marker() {}\n").expect("write source");
         let path = std::env::temp_dir().join(format!(
             "danai-source-denial-audit-{}.jsonl",
             Uuid::new_v4()
@@ -871,15 +870,15 @@ mod tests {
         .expect_err("external source authorization is disabled");
 
         assert!(matches!(error, PatchProposalError::InvalidInput(_)));
-        assert_eq!(AuditLog::verify(&path).expect("audit chain").record_count, 2);
+        assert_eq!(
+            AuditLog::verify(&path).expect("audit chain").record_count,
+            2
+        );
         let contents = fs::read_to_string(&path).expect("read audit log");
         let records = contents.lines().collect::<Vec<_>>();
         let egress: serde_json::Value =
             serde_json::from_str(records[0]).expect("parse egress audit record");
-        assert_eq!(
-            egress["event"]["kind"],
-            "external_processing_denied_public"
-        );
+        assert_eq!(egress["event"]["kind"], "external_processing_denied_public");
         assert_eq!(egress["event"]["outcome"], "denied");
         assert!(!contents.contains("source_marker"));
 
