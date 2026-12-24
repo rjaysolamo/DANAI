@@ -62,17 +62,6 @@ claim that external indexes have already been deleted. The host must execute
 and verify invalidation across every registered derived store before reporting
 deletion complete.
 
-## Boundaries
-
-This persistence slice does not authenticate human reviewer identities, execute
-external index/dataset deletion, provide multi-host database replication, add a
-vector database, enable online learning, or update model weights. Reviewer actor
-identity is still supplied by the trusted host boundary. Deletion directives are
-persisted tombstones and adapter requests; they do not prove derived data has been
-removed. Unreviewed output remains evidence with an explicit status and must never
-be silently promoted into trusted memory.
-
-
 ## Durable memory ledger
 
 The `danai-memory-store` crate provides a local JSONL persistence adapter. It
@@ -92,13 +81,16 @@ report their own completion status.
 ## Deletion progress persistence
 
 The `DeletionCoordinator` dispatches registered `MemoryRecord` and
-`EvaluationExample` targets to their owning stores and persists each outcome
-in `DeletionStore`. It requires a human actor supplied by the trusted host,
-skips terminal targets on retry, and leaves unsupported target kinds blocked.
-Adapter errors are returned without recording completion. The target list must
-be supplied by the caller; discovery of all derived copies is not automatic.
-Retrieval-index, embedding, cache, raw-source, and dataset-export adapters are
-still unimplemented, so these targets remain blocked and keep the request open.
+`EvaluationExample` targets to their owning stores and persists each confirmed
+outcome in `DeletionStore`. It requires a human actor supplied by the trusted
+host and skips terminal targets on retry.
+
+A target kind without a registered owning adapter is not executed. Such a
+target remains pending on its first attempt, or remains blocked after a prior
+adapter attempt. It is counted as blocked and is not counted as processed work;
+the coordinator does not append a status event or claim deletion. Adapter errors
+are returned without recording completion. The target list must be supplied by
+the caller; discovery of all derived copies is not automatic.
 
 The `danai-memory-store::DeletionStore` adapter persists the provider-neutral
 `danai-core::privacy::DeletionRequest` contract in a separate local JSONL ledger.
@@ -114,7 +106,7 @@ third-party deletion. A trusted host must authenticate the actor/adapter before
 calling the status update API and only record deleted/not-found after the owning
 system confirms that outcome.
 
-The `danai-evaluation-store` adapter now accepts `EvaluationExample` deletion
+The `danai-evaluation-store` adapter accepts `EvaluationExample` deletion
 targets identified by the deterministic evaluation-run digest. It appends an
 audited tombstone and excludes that run from direct reads, reports, and
 manifest-scoped run lists; replay restores the exclusion, and the same run cannot
@@ -124,12 +116,12 @@ in this ledger), manifests, external dataset exports, or backups. Physical
 purging/compaction and dataset-export adapters remain separate work, and the
 host must authenticate the reporter before invoking the adapter.
 
-The memory ledger now also implements the `MemoryRecord` deletion target.
+The memory ledger implements the `MemoryRecord` deletion target.
 `MemoryStore::delete_memory_target` requires a human actor supplied by the
 trusted host, writes the existing domain deletion directive into the append-only
 memory ledger, and returns `deleted` only after persistence succeeds. Repeated
 deletion is idempotent; an absent memory record returns `not_found`. This adapter
-does not process retrieval-index, embedding, cache, evaluation, or dataset targets.
+does not process retrieval-index, embedding, cache, raw-source, or dataset targets.
 
 ## Correction propagation queue
 
@@ -142,12 +134,20 @@ human actor, exact target-ID correspondence, and a non-empty scoped directive.
 Identical registration is idempotent, while each distinct directive produces
 its own request identity.
 
-The queued targets begin as pending. The existing `DeletionCoordinator` can
-then dispatch supported target kinds and record adapter-reported outcomes.
-Unsupported targets remain blocked, and a correction is not considered
-propagated until every target is confirmed deleted or not found. Queue
-persistence is not external invalidation: retrieval-index, embedding, cache,
-and dataset-export adapters still need to be implemented and registered by
-their owning systems. The append-only progress ledger records outcomes but
-does not authenticate adapter identities; the host remains responsible for
-that trust boundary.
+The queued targets begin as pending. The `DeletionCoordinator` can then
+dispatch supported target kinds and record adapter-reported outcomes. Unsupported
+targets remain incomplete: the coordinator leaves them pending until an adapter
+is implemented and registered, or preserves their blocked status if an adapter
+previously attempted them. Queue persistence is not external invalidation.
+Retrieval-index, embedding, cache, raw-source, and dataset-export adapters still
+need implementation and registration by their owning systems. The append-only
+progress ledger records outcomes but does not authenticate adapter identities;
+the host remains responsible for that trust boundary.
+
+## Scope and remaining work
+
+Implemented adapters currently cover memory records and evaluation examples.
+Actual retrieval-index, embedding, cache, raw-source, and dataset-export deletion,
+automatic discovery of all derived copies, physical ledger compaction, and
+authenticated adapter identity remain outstanding. Do not report a deletion
+request complete while any such target remains pending or blocked.
