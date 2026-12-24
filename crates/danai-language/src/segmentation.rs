@@ -153,6 +153,12 @@ pub fn segment_source(
             max_segments,
             max_segment_bytes,
         ),
+        SourceLanguage::Yaml => Ok(segment_yaml_fallback(
+            &path_text,
+            source,
+            max_segments,
+            max_segment_bytes,
+        )),
         _ => Ok(segment_lexical(
             &path_text,
             source,
@@ -362,8 +368,8 @@ fn segment_validated_config(
             )],
         ),
     };
-    let segments = config_entries(path, source, language, max_segments, max_segment_bytes);
-    let truncated = segments.len() >= max_segments;
+    let (segments, truncated) =
+        config_entries(path, source, language, max_segments, max_segment_bytes);
     Ok(SegmentationResult {
         path: path.to_owned(),
         language,
@@ -378,13 +384,42 @@ fn segment_validated_config(
     })
 }
 
+fn segment_yaml_fallback(
+    path: &str,
+    source: &str,
+    max_segments: usize,
+    max_segment_bytes: usize,
+) -> SegmentationResult {
+    let (segments, truncated) = config_entries(
+        path,
+        source,
+        SourceLanguage::Yaml,
+        max_segments,
+        max_segment_bytes,
+    );
+    SegmentationResult {
+        path: path.to_owned(),
+        language: SourceLanguage::Yaml,
+        parser_status: ParserStatus::Fallback,
+        parser_name: "bounded-yaml-entry-boundaries".to_owned(),
+        diagnostics: vec![
+            "YAML is segmented using deterministic key boundaries; no YAML grammar or schema validation is performed.".to_owned(),
+        ],
+        symbols: Vec::new(),
+        imports: Vec::new(),
+        doc_comments: extract_doc_comments(source),
+        segments,
+        truncated,
+    }
+}
+
 fn config_entries(
     path: &str,
     source: &str,
     language: SourceLanguage,
     max_segments: usize,
     max_segment_bytes: usize,
-) -> Vec<SourceSegment> {
+) -> (Vec<SourceSegment>, bool) {
     let mut starts = Vec::new();
     let mut offset = 0;
     for line in source.split_inclusive('\n') {
@@ -418,9 +453,15 @@ fn config_entries(
     starts.dedup();
 
     let mut segments = Vec::new();
-    for (ordinal, start) in starts.iter().copied().enumerate().take(max_segments) {
+    let mut truncated = starts.len() > max_segments;
+    for (ordinal, start) in starts.iter().copied().enumerate() {
+        if ordinal >= max_segments {
+            truncated = true;
+            break;
+        }
         let end = starts.get(ordinal + 1).copied().unwrap_or(source.len());
         if end.saturating_sub(start) > max_segment_bytes {
+            truncated = true;
             continue;
         }
         let first_line = source[start..end].lines().next().unwrap_or_default().trim();
@@ -441,7 +482,7 @@ fn config_entries(
             ordinal,
         ));
     }
-    segments
+    (segments, truncated)
 }
 
 fn segment_lexical(
@@ -850,7 +891,12 @@ mod tests {
         let result = segment("config/app.yaml", "name: danai\nfeatures:\n  - rust\n");
         assert_eq!(result.language, SourceLanguage::Yaml);
         assert_eq!(result.parser_status, ParserStatus::Fallback);
-        assert!(!result.segments.is_empty());
+        assert_eq!(result.parser_name, "bounded-yaml-entry-boundaries");
+        assert_eq!(result.segments.len(), 2);
+        assert!(result
+            .segments
+            .iter()
+            .all(|segment| segment.kind == SegmentKind::ConfigurationEntry));
     }
 
     #[test]
