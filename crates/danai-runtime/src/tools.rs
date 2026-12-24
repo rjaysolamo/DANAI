@@ -523,8 +523,8 @@ impl VerifiedSkillContext {
         let manifest_digest = manifest
             .digest()
             .map_err(|_| SkillIntakeError::InvalidManifest)?;
-        let record = serde_json::to_vec(intake)
-            .map_err(|_| SkillIntakeError::InvalidReviewEvidence)?;
+        let record =
+            serde_json::to_vec(intake).map_err(|_| SkillIntakeError::InvalidReviewEvidence)?;
         let mut hasher = Sha256::new();
         hasher.update(b"DANAI-REVIEWED-SKILL-CONTEXT-V1");
         hasher.update(manifest_digest.as_bytes());
@@ -681,7 +681,6 @@ impl ToolInvocation {
         self.approval_context = Some(context.approval_digest.as_bytes().to_vec());
         Ok(self)
     }
-
 
     /// Rechecks the artifact and reviewed intake before binding approval context.
     pub fn with_reviewed_skill_artifact(
@@ -1292,16 +1291,20 @@ mod tests {
     #[test]
     fn reviewed_skill_context_requires_review_and_binds_intake_record() {
         use danai_repository::skill::{SkillFileDigest, SkillManifest};
-        use danai_repository::skill_intake::{SkillIntakeRecord, SkillReviewStatus, SkillScanStatus};
+        use danai_repository::skill_intake::{
+            SkillIntakeRecord, SkillReviewStatus, SkillScanStatus,
+        };
 
         let manifest = SkillManifest::new(
             "https://example.test/skill",
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            vec![SkillFileDigest::new(
-                "SKILL.md",
-                "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-            )
-            .expect("file digest")],
+            vec![
+                SkillFileDigest::new(
+                    "SKILL.md",
+                    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                )
+                .expect("file digest"),
+            ],
         )
         .expect("manifest");
         let files = [SkillArtifactFile {
