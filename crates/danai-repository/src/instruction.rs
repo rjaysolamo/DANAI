@@ -36,7 +36,10 @@ pub struct RepositoryInstruction {
 
 impl RepositoryInstruction {
     /// Records content as untrusted data. No commands, hooks, or tools are run.
-    pub fn new(path: impl Into<String>, content: impl Into<String>) -> Result<Self, InstructionError> {
+    pub fn new(
+        path: impl Into<String>,
+        content: impl Into<String>,
+    ) -> Result<Self, InstructionError> {
         let path = path.into();
         let content = content.into();
         let kind = instruction_kind(&path).ok_or(InstructionError::UnsupportedPath)?;
@@ -135,7 +138,7 @@ fn validate_path(path: &str) -> Result<(), InstructionError> {
 
 fn content_digest(path: &str, content: &str) -> String {
     let mut hasher = Sha256::new();
-    hasher.update(b"DANAI-UNTRUSTED-REPOSITORY-INSTRUCTION-V1\\0");
+    hasher.update(b"DANAI-UNTRUSTED-REPOSITORY-INSTRUCTION-V1\0");
     hasher.update(path.as_bytes());
     hasher.update([0]);
     hasher.update(content.as_bytes());
