@@ -6,6 +6,7 @@ rust-version.workspace = true
 
 [dependencies]
 danai-core = { path = "../danai-core" }
+danai-evaluation-store = { path = "../danai-evaluation-store" }
 fs2.workspace = true
 libc.workspace = true
 serde.workspace = true
