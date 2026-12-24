@@ -302,6 +302,37 @@ pub fn propose_patch_from_repository_audited(
     ) {
         Ok(context) => context,
         Err(error) => {
+            let egress_denial = match &error {
+                PatchProposalError::InvalidInput(message)
+                    if message.contains("authorization denied") =>
+                {
+                    let decision = source_access_decision(request.source_classification);
+                    Some(if decision == DataAccessDecision::Allowed {
+                        (
+                            AuditEventKind::ExternalProcessingDeniedPublic,
+                            AuditOutcome::Denied,
+                        )
+                    } else {
+                        external_processing_audit_event(request.source_classification, decision)
+                    })
+                }
+                _ => None,
+            };
+            if let Some((kind, outcome)) = egress_denial {
+                audit
+                    .append(AuditEvent {
+                        kind,
+                        outcome,
+                        step_id: Some(step_id.clone()),
+                        resource_path: None,
+                        input_bytes: u64::try_from(input_bytes).unwrap_or(u64::MAX),
+                        output_bytes: 0,
+                        duration_ms: u64::try_from(started.elapsed().as_millis())
+                            .unwrap_or(u64::MAX),
+                    })
+                    .map_err(|audit_error| PatchProposalError::Audit(audit_error.to_string()))?;
+            }
+
             let event = AuditEvent {
                 kind: AuditEventKind::PatchProposed,
                 outcome: AuditOutcome::Failed,
@@ -804,6 +835,53 @@ mod tests {
             proposal.review.files[0].path,
             "crates/danai-core/src/lib.rs"
         );
+        fs::remove_dir_all(root).expect("remove temporary repository");
+    }
+
+    #[test]
+    fn audited_repository_source_denials_record_egress_decisions() {
+        use danai_audit::AuditLog;
+        use std::fs;
+        use uuid::Uuid;
+
+        let root = std::env::temp_dir().join(format!("danai-source-denial-{}", Uuid::new_v4()));
+        fs::create_dir_all(root.join("src")).expect("create source directory");
+        fs::write(root.join("src/lib.rs"), "pub fn source_marker() {}\n")
+            .expect("write source");
+        let path = std::env::temp_dir().join(format!(
+            "danai-source-denial-audit-{}.jsonl",
+            Uuid::new_v4()
+        ));
+        let audit = AuditLog::open(&path).expect("audit log");
+        let client = client(&patch(), FinishReason::Stop, usage(50));
+        let plan_step = step(RiskLevel::Low);
+        let mut policy = PolicySession::new(Policy::default()).expect("default policy");
+
+        let error = propose_patch_from_repository_audited(
+            &client,
+            proposal_request(&plan_step, "Add a helper", "", false),
+            &root,
+            ContextOptions::default(),
+            &mut policy,
+            &audit,
+        )
+        .expect_err("external source authorization is disabled");
+
+        assert!(matches!(error, PatchProposalError::InvalidInput(_)));
+        assert_eq!(AuditLog::verify(&path).expect("audit chain").record_count, 2);
+        let contents = fs::read_to_string(&path).expect("read audit log");
+        let records = contents.lines().collect::<Vec<_>>();
+        let egress: serde_json::Value =
+            serde_json::from_str(records[0]).expect("parse egress audit record");
+        assert_eq!(
+            egress["event"]["kind"],
+            "external_processing_denied_public"
+        );
+        assert_eq!(egress["event"]["outcome"], "denied");
+        assert!(!contents.contains("source_marker"));
+
+        drop(audit);
+        fs::remove_file(path).expect("remove audit log");
         fs::remove_dir_all(root).expect("remove temporary repository");
     }
 
