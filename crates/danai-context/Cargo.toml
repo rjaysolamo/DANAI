@@ -7,6 +7,7 @@ rust-version.workspace = true
 [dependencies]
 anyhow.workspace = true
 danai-core = { path = "../danai-core" }
+danai-policy = { path = "../danai-policy" }
 danai-repository = { path = "../danai-repository" }
 serde.workspace = true
 sha2.workspace = true
