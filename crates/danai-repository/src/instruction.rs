@@ -248,6 +248,7 @@ mod tests {
 
 /// Maximum combined UTF-8 content retained in one instruction collection.
 pub const MAX_REPOSITORY_INSTRUCTION_SET_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_REPOSITORY_INSTRUCTION_SET_RECORDS: usize = 128;
 
 /// A deterministic, bounded collection of repository instruction records.
 ///
@@ -273,6 +274,9 @@ impl RepositoryInstructionSet {
 
     /// Revalidates persisted records, ordering, uniqueness, and aggregate size.
     pub fn validate(&self) -> Result<(), InstructionError> {
+        if self.records.len() > MAX_REPOSITORY_INSTRUCTION_SET_RECORDS {
+            return Err(InstructionError::InstructionSetTooLarge);
+        }
         let mut total_bytes = 0usize;
         let mut previous_path: Option<&str> = None;
 
@@ -304,6 +308,8 @@ impl RepositoryInstructionSet {
 
     #[must_use]
     pub fn total_bytes(&self) -> usize {
-        self.records.iter().map(|record| record.content.len()).sum()
+        self.records.iter().fold(0usize, |total, record| {
+            total.saturating_add(record.content.len())
+        })
     }
 }
