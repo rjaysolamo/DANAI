@@ -155,9 +155,11 @@ Before production use, the following remain necessary:
 - Replace the coarse repository-wide patch classification assertion with trusted
   per-source classification metadata. The repository-backed patch path issues and
   validates a provider/source/hash/classification-scoped capability for every included
-  file and for non-empty caller-added context. The goal and generated task/developer
-  instructions are still covered only by the coarse request classification, and provider
-  adapters do not yet consume per-source capabilities at the outbound boundary.
+  file and for non-empty caller-added context. The goal and generated task/developer instructions now also receive separate
+  source/hash/classification capabilities. All prompt sources still use the current
+  trusted repository-wide classification; independent per-source classification metadata
+  is missing, and provider adapters do not yet consume per-source capabilities at the
+  outbound boundary.
 - Enforce policy at every ingestion, retrieval, cache, memory, evaluation, and
   dataset export boundary, and require equivalent capabilities from future providers.
 - Persist retention schedules and deletion requests/progress, then execute them
