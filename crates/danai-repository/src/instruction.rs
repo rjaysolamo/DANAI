@@ -202,6 +202,47 @@ mod tests {
         assert_eq!(record.validate(), Err(InstructionError::DigestMismatch));
     }
 
+    #[test]
+    fn instruction_set_sorts_records_and_rejects_duplicate_paths() {
+        let readme = RepositoryInstruction::new("README.md", "docs").expect("readme");
+        let agents = RepositoryInstruction::new("AGENTS.md", "rules").expect("agents");
+        let set = RepositoryInstructionSet::new(vec![readme.clone(), agents])
+            .expect("bounded instruction set");
+
+        assert_eq!(set.records()[0].path(), "AGENTS.md");
+        assert_eq!(set.records()[1].path(), "README.md");
+        assert_eq!(set.total_bytes(), 8);
+        set.validate().expect("set remains valid");
+
+        assert_eq!(
+            RepositoryInstructionSet::new(vec![readme.clone(), readme]),
+            Err(InstructionError::DuplicatePath)
+        );
+    }
+
+    #[test]
+    fn instruction_set_rejects_aggregate_content_over_limit() {
+        let content = "x".repeat(MAX_REPOSITORY_INSTRUCTION_BYTES);
+        let first = RepositoryInstruction::new("AGENTS.md", content.clone()).expect("agents");
+        let second = RepositoryInstruction::new("README.md", content).expect("readme");
+
+        assert_eq!(
+            RepositoryInstructionSet::new(vec![first, second]),
+            Err(InstructionError::InstructionSetTooLarge)
+        );
+    }
+
+    #[test]
+    fn instruction_set_rejects_non_deterministic_persisted_order() {
+        let readme = RepositoryInstruction::new("README.md", "docs").expect("readme");
+        let agents = RepositoryInstruction::new("AGENTS.md", "rules").expect("agents");
+        let set = RepositoryInstructionSet {
+            records: vec![readme, agents],
+        };
+
+        assert_eq!(set.validate(), Err(InstructionError::NonCanonicalOrder));
+    }
+
 }
 
 
@@ -266,46 +307,3 @@ impl RepositoryInstructionSet {
         self.records.iter().map(|record| record.content.len()).sum()
     }
 }
-}
-
-    #[test]
-    fn instruction_set_sorts_records_and_rejects_duplicate_paths() {
-        let readme = RepositoryInstruction::new("README.md", "docs").expect("readme");
-        let agents = RepositoryInstruction::new("AGENTS.md", "rules").expect("agents");
-        let set = RepositoryInstructionSet::new(vec![readme.clone(), agents])
-            .expect("bounded instruction set");
-
-        assert_eq!(set.records()[0].path(), "AGENTS.md");
-        assert_eq!(set.records()[1].path(), "README.md");
-        assert_eq!(set.total_bytes(), 8);
-        set.validate().expect("set remains valid");
-
-        assert_eq!(
-            RepositoryInstructionSet::new(vec![readme.clone(), readme]),
-            Err(InstructionError::DuplicatePath)
-        );
-    }
-
-    #[test]
-    fn instruction_set_rejects_aggregate_content_over_limit() {
-        let content = "x".repeat(MAX_REPOSITORY_INSTRUCTION_BYTES);
-        let first = RepositoryInstruction::new("AGENTS.md", content.clone()).expect("agents");
-        let second = RepositoryInstruction::new("README.md", content).expect("readme");
-
-        assert_eq!(
-            RepositoryInstructionSet::new(vec![first, second]),
-            Err(InstructionError::InstructionSetTooLarge)
-        );
-    }
-
-    #[test]
-    fn instruction_set_rejects_non_deterministic_persisted_order() {
-        let readme = RepositoryInstruction::new("README.md", "docs").expect("readme");
-        let agents = RepositoryInstruction::new("AGENTS.md", "rules").expect("agents");
-        let set = RepositoryInstructionSet {
-            records: vec![readme, agents],
-        };
-
-        assert_eq!(set.validate(), Err(InstructionError::NonCanonicalOrder));
-    }
-
