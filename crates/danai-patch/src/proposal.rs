@@ -372,6 +372,19 @@ fn authorize_repository_sources(
     classification: DataClassification,
     policy: &PolicySession,
 ) -> Result<(), PatchProposalError> {
+    let provider_authorization = policy
+        .authorize_external_model_processing(provider_id)
+        .map_err(|error| {
+            PatchProposalError::InvalidInput(format!(
+                "external model processing authorization denied: {error}"
+            ))
+        })?;
+    if !provider_authorization.authorizes_provider(provider_id) {
+        return Err(PatchProposalError::InvalidInput(
+            "external model processing authorization does not match the provider".to_owned(),
+        ));
+    }
+
     let repository_id = format!("{:x}", Sha256::digest(context.root.to_string_lossy().as_bytes()));
 
     for file in &context.files {
