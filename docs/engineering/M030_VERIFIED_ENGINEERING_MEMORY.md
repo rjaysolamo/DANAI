@@ -89,10 +89,11 @@ The `danai-memory-store::DeletionStore` adapter persists the provider-neutral
 It records each target status transition with a timestamp, rejects requests that
 start with pre-completed targets, and exposes incomplete requests for a worker or
 operator to resume. Blocked targets can be resolved after a retry; deleted and
-not-found results cannot be reverted.
+not-found results cannot be reverted. Each status event persists a reporter ID
+claim and timestamp, but the adapter does not authenticate the reporter.
 
 This is a progress ledger, not a deletion executor. It does not discover every
 copy of a source, invoke external adapters, stop re-ingestion, or prove backup and
-third-party deletion. A trusted host must authenticate the actor/adapter that
-reports each result and only record deleted/not-found after the owning system
-confirms that outcome.
+third-party deletion. A trusted host must authenticate the actor/adapter before
+calling the status update API and only record deleted/not-found after the owning
+system confirms that outcome.
