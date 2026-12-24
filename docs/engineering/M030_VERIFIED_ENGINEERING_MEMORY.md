@@ -1,4 +1,86 @@
-[object Object]
+# M030 — Verified engineering memory and human feedback
+
+## Purpose and trust model
+
+M030 defines provider-neutral contracts and a local durable adapter for retaining
+engineering lessons without treating generated output as verified truth. The
+core module remains data-only; `danai-memory-store` persists validated snapshots
+in a private, append-only, hash-chained JSONL ledger. It does not train or update
+model weights or authorize repository/tool actions.
+
+Each record is scoped to one exact repository URI, revision, and task ID.
+Every evidence artifact repeats that scope and carries a SHA-256 content hash.
+A mismatched repository, revision, or task is rejected. Retrieval requires the
+caller to provide the exact scope and task, so this contract does not expose
+cross-repository or cross-task memory.
+
+## Outcome lifecycle
+
+The supported outcomes are proposed, applied, test-passed, review-approved,
+rejected, reverted, and uncertain. Transitions are validated and appended to a
+hash-linked audit sequence.
+
+- Agents may report that a patch was applied, but cannot self-approve it.
+- Test-passed requires test-result and CI-run artifacts and a system actor.
+- Review-approved is reachable only through explicit human feedback after the
+  plan, patch, test result, CI run, and review artifacts are all present.
+- Rejected, reverted, and uncertain evidence is not returned by promoted
+  memory retrieval.
+- Corrections create a new proposed record linked to the prior record rather
+  than silently rewriting historical evidence. The prior record can be marked
+  superseded, excluded from retrieval, and paired with a correction directive
+  that names derived indexes/datasets to refresh.
+
+The actor identity and actor kind are supplied by the trusted application
+boundary. This crate validates their shape and authority class; authentication
+and authorization of the human reviewer belong to the host application.
+
+## Provenance and audit
+
+Evidence references include artifact kind, repository URI, revision, task ID,
+content hash, and timestamp. The memory identity is deterministic for its
+scope, task, summary, and creation timestamp. Audit events chain each event to
+the preceding event hash and include the actor, transition, timestamp, and
+rationale hash. Validation detects malformed, stale, mismatched, or modified
+records.
+
+## Deletion and derived data
+
+A human deletion request marks the memory record deleted and returns a
+`MemoryDeletionDirective` listing the exact derived index/dataset artifact IDs
+the persistence adapter must invalidate. Corrections use a separate
+`MemoryCorrectionDirective` to invalidate derived representations of the
+superseded record. This is an adapter contract, not a
+claim that external indexes have already been deleted. The host must execute
+and verify invalidation across every registered derived store before reporting
+deletion complete.
+
+## Boundaries
+
+This persistence slice does not authenticate human reviewer identities, execute
+external index/dataset deletion, provide multi-host database replication, add a
+vector database, enable online learning, or update model weights. Reviewer actor
+identity is still supplied by the trusted host boundary. Deletion directives are
+persisted tombstones and adapter requests; they do not prove derived data has been
+removed. Unreviewed output remains evidence with an explicit status and must never
+be silently promoted into trusted memory.
+
+
+## Durable memory ledger
+
+The `danai-memory-store` crate provides a local JSONL persistence adapter. It
+uses an OS file lock for each read/write operation, private file permissions,
+symlink and hard-link rejection, bounded record/file sizes, canonical JSON,
+and a SHA-256 hash chain. Opening the ledger replays and validates every record.
+Updates append complete snapshots and must preserve the record's immutable
+identity fields while extending its existing domain audit history.
+
+Scoped reads require the exact repository URI, revision, and task ID. Promoted
+reads return only records that satisfy the domain promotion predicate. Deleted
+or superseded records remain as auditable tombstones and are excluded from
+retrieval. The adapter does not claim to remove external indexes or datasets;
+those systems must process the persisted deletion/correction directives and
+report their own completion status.
 
 ## Deletion progress persistence
 
