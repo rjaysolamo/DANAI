@@ -65,7 +65,24 @@ impl Error for InstructionReadError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
     use std::io::Cursor;
+    use std::rc::Rc;
+
+    struct CountingReader {
+        remaining: usize,
+        bytes_read: Rc<Cell<usize>>,
+    }
+
+    impl Read for CountingReader {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            let count = buffer.len().min(self.remaining);
+            buffer[..count].fill(b'x');
+            self.remaining -= count;
+            self.bytes_read.set(self.bytes_read.get() + count);
+            Ok(count)
+        }
+    }
 
     #[test]
     fn reads_hostile_content_as_opaque_data() {
@@ -75,6 +92,30 @@ mod tests {
 
         assert_eq!(record.content(), content);
         record.validate().expect("record digest is valid");
+    }
+
+    #[test]
+    fn accepts_content_at_the_exact_size_limit() {
+        let content = vec![b'x'; MAX_REPOSITORY_INSTRUCTION_BYTES];
+        let record =
+            read_instruction("AGENTS.md", Cursor::new(content)).expect("maximum size is accepted");
+
+        assert_eq!(record.content().len(), MAX_REPOSITORY_INSTRUCTION_BYTES);
+    }
+
+    #[test]
+    fn stops_reading_after_one_byte_over_the_limit() {
+        let bytes_read = Rc::new(Cell::new(0));
+        let reader = CountingReader {
+            remaining: MAX_REPOSITORY_INSTRUCTION_BYTES + 1024,
+            bytes_read: Rc::clone(&bytes_read),
+        };
+
+        assert!(matches!(
+            read_instruction("AGENTS.md", reader),
+            Err(InstructionReadError::ContentTooLarge)
+        ));
+        assert_eq!(bytes_read.get(), MAX_REPOSITORY_INSTRUCTION_BYTES + 1);
     }
 
     #[test]
