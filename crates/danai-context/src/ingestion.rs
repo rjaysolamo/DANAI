@@ -42,18 +42,6 @@ pub struct IngestionOptions {
     pub context: ContextOptions,
 }
 
-impl Default for IngestionOptions {
-    fn default() -> Self {
-        Self {
-            repository_uri: String::new(),
-            revision: String::new(),
-            ingested_at_unix_ms: 0,
-            visibility: SourceVisibility::Public,
-            private_source_authorized: false,
-            context: ContextOptions::default(),
-        }
-    }
-}
 
 /// Per-source result of comparing the current inventory with the previous catalog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
