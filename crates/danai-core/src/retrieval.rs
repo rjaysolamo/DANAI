@@ -370,10 +370,7 @@ fn tokenize(value: &str) -> Vec<String> {
         .collect()
 }
 
-fn document_frequencies(
-    chunks: &[EvidenceChunk],
-    terms: &[String],
-) -> BTreeMap<String, usize> {
+fn document_frequencies(chunks: &[EvidenceChunk], terms: &[String]) -> BTreeMap<String, usize> {
     let mut frequencies = BTreeMap::new();
     for term in terms {
         let count = chunks
@@ -412,13 +409,11 @@ fn lexical_score(
         }
         let frequency_in_corpus = document_frequency.get(term).copied().unwrap_or_default();
         let inverse_frequency =
-            ((document_frequency.len() + 1) as u64 * 1_000_000)
-                / (frequency_in_corpus as u64 + 1);
+            ((document_frequency.len() + 1) as u64 * 1_000_000) / (frequency_in_corpus as u64 + 1);
         let normalized_frequency = (frequency * 1_000_000)
             / (frequency + 1 + (document_length / average_length.max(1)) as u64);
-        score = score.saturating_add(
-            inverse_frequency.saturating_mul(normalized_frequency) / 1_000_000,
-        );
+        score = score
+            .saturating_add(inverse_frequency.saturating_mul(normalized_frequency) / 1_000_000);
     }
     score
 }
@@ -430,9 +425,7 @@ fn estimate_tokens(content: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::knowledge::{
-        EvidenceTrust, KnowledgeSource, KnowledgeSourceKind,
-    };
+    use crate::knowledge::{EvidenceTrust, KnowledgeSource, KnowledgeSourceKind};
 
     fn catalog_with_chunks(entries: &[(&str, &str, &str)]) -> KnowledgeCatalog {
         let mut sources = Vec::new();
@@ -484,7 +477,10 @@ mod tests {
         let response = retrieve(&catalog, &query, None).expect("retrieval succeeds");
         assert_eq!(response.hits.len(), 1);
         assert_eq!(response.hits[0].citation.revision.as_deref(), Some("rev-b"));
-        assert_eq!(response.hits[0].citation.path.as_deref(), Some("src/lib.rs"));
+        assert_eq!(
+            response.hits[0].citation.path.as_deref(),
+            Some("src/lib.rs")
+        );
         assert_eq!(response.hits[0].citation.byte_start, 0);
         assert_eq!(response.hits[0].citation.line_start, Some(1));
     }
@@ -492,17 +488,16 @@ mod tests {
     #[test]
     fn empty_indexes_return_no_results() {
         let catalog = KnowledgeCatalog::new(Vec::new(), Vec::new()).expect("empty catalog");
-        let response = retrieve(&catalog, &RetrievalQuery::new("rust"), None)
-            .expect("empty search succeeds");
+        let response =
+            retrieve(&catalog, &RetrievalQuery::new("rust"), None).expect("empty search succeeds");
         assert!(response.hits.is_empty());
         assert_eq!(response.candidates_considered, 0);
     }
 
     #[test]
     fn stale_and_deleted_sources_are_not_retrieved() {
-        let mut catalog = catalog_with_chunks(&[
-            ("repo://org/app", "rev-a", "Rust retrieval implementation"),
-        ]);
+        let mut catalog =
+            catalog_with_chunks(&[("repo://org/app", "rev-a", "Rust retrieval implementation")]);
         catalog.sources[0].lifecycle = SourceLifecycle::Stale;
         catalog.sources[0].indexing_state = IndexingState::Stale;
         let response = retrieve(&catalog, &RetrievalQuery::new("retrieval"), None)
@@ -532,8 +527,16 @@ mod tests {
         let second = retrieve(&catalog, &query, None).expect("second search");
         assert_eq!(first.hits.len(), 2);
         assert_eq!(
-            first.hits.iter().map(|hit| hit.chunk.id.as_str()).collect::<Vec<_>>(),
-            second.hits.iter().map(|hit| hit.chunk.id.as_str()).collect::<Vec<_>>()
+            first
+                .hits
+                .iter()
+                .map(|hit| hit.chunk.id.as_str())
+                .collect::<Vec<_>>(),
+            second
+                .hits
+                .iter()
+                .map(|hit| hit.chunk.id.as_str())
+                .collect::<Vec<_>>()
         );
         assert_eq!(first.hits[0].score, first.hits[1].score);
         assert!(first.hits[0].chunk.id < first.hits[1].chunk.id);
@@ -574,9 +577,7 @@ mod tests {
 
     #[test]
     fn semantic_retrieval_is_optional_and_fuses_with_keyword_scores() {
-        let catalog = catalog_with_chunks(&[
-            ("repo://org/app", "rev-a", "retrieval from Rust"),
-        ]);
+        let catalog = catalog_with_chunks(&[("repo://org/app", "rev-a", "retrieval from Rust")]);
         let query = RetrievalQuery::new("retrieval");
         let lexical = retrieve(&catalog, &query, None).expect("keyword search");
         let hybrid = retrieve(&catalog, &query, Some(&FixedSemantic)).expect("hybrid search");
