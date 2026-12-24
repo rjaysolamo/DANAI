@@ -201,6 +201,7 @@ mod tests {
         record.content.push_str(" changed");
         assert_eq!(record.validate(), Err(InstructionError::DigestMismatch));
     }
+
 }
 
 
@@ -264,6 +265,7 @@ impl RepositoryInstructionSet {
     pub fn total_bytes(&self) -> usize {
         self.records.iter().map(|record| record.content.len()).sum()
     }
+}
 }
 
     #[test]
