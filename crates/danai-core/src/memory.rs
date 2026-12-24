@@ -1191,8 +1191,8 @@ mod tests {
             )
             .expect("applied");
         let task_id = memory.task_id;
-        let matches =
-            retrieve_scoped(&[memory.clone()], &memory.scope, task_id).expect("scoped retrieval");
+        let records = [memory.clone()];
+        let matches = retrieve_scoped(&records, &memory.scope, task_id).expect("scoped retrieval");
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].outcome, MemoryOutcome::Applied);
         assert_eq!(matches[0].confidence(), MemoryConfidence::Applied);
