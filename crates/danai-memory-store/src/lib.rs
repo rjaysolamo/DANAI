@@ -702,12 +702,22 @@ mod tests {
         let deleted = store.get(&memory.id).expect("get tombstone");
         assert!(deleted.deleted);
         assert_eq!(deleted.deletion_targets, vec!["index:memory-1"]);
-        assert!(store.list_scoped(&memory.scope, memory.task_id).expect("retrieve").is_empty());
+        assert!(
+            store
+                .list_scoped(&memory.scope, memory.task_id)
+                .expect("retrieve")
+                .is_empty()
+        );
         assert_eq!(store.verify().expect("verify").record_count, 2);
         drop(store);
 
         let reopened = MemoryStore::open_existing(&path).expect("reopen");
-        assert!(reopened.get(&memory.id).expect("persisted tombstone").deleted);
+        assert!(
+            reopened
+                .get(&memory.id)
+                .expect("persisted tombstone")
+                .deleted
+        );
         drop(reopened);
         let _ = fs::remove_file(path);
     }
