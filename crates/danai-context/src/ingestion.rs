@@ -23,7 +23,7 @@ use crate::{
 const MAX_REPOSITORY_URI_BYTES: usize = 1_024;
 const MAX_REVISION_BYTES: usize = 180;
 
-/// Explicit source visibility. Private sources require a separate authorization flag.
+/// Explicit source visibility. Private sources require a policy-issued capability.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceVisibility {
     Public,
