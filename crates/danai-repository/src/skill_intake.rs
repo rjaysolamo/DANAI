@@ -69,7 +69,9 @@ impl SkillIntakeRecord {
         let record = Self {
             source: manifest.source().to_owned(),
             revision: manifest.revision().to_owned(),
-            manifest_digest: manifest.digest().map_err(|_| SkillIntakeError::InvalidManifest)?,
+            manifest_digest: manifest
+                .digest()
+                .map_err(|_| SkillIntakeError::InvalidManifest)?,
             publisher: publisher.into(),
             license,
             scan_status,
@@ -85,7 +87,9 @@ impl SkillIntakeRecord {
 
     /// Rechecks the record against the exact manifest before relying on it.
     pub fn validate(&self, manifest: &SkillManifest) -> Result<(), SkillIntakeError> {
-        let digest = manifest.digest().map_err(|_| SkillIntakeError::InvalidManifest)?;
+        let digest = manifest
+            .digest()
+            .map_err(|_| SkillIntakeError::InvalidManifest)?;
         if self.source != manifest.source()
             || self.revision != manifest.revision()
             || self.manifest_digest != digest
@@ -97,12 +101,20 @@ impl SkillIntakeRecord {
             validate_text(license, MAX_LICENSE_BYTES)?;
         }
         match self.scan_status {
-            SkillScanStatus::NotRun if self.scanner.is_none() && self.scan_report_digest.is_none() => {}
+            SkillScanStatus::NotRun
+                if self.scanner.is_none() && self.scan_report_digest.is_none() => {}
             SkillScanStatus::NotRun => return Err(SkillIntakeError::InvalidScanEvidence),
             _ => {
-                let scanner = self.scanner.as_deref().ok_or(SkillIntakeError::InvalidScanEvidence)?;
+                let scanner = self
+                    .scanner
+                    .as_deref()
+                    .ok_or(SkillIntakeError::InvalidScanEvidence)?;
                 validate_text(scanner, MAX_SCANNER_BYTES)?;
-                if self.scan_report_digest.as_deref().is_some_and(|value| !is_sha256(value)) {
+                if self
+                    .scan_report_digest
+                    .as_deref()
+                    .is_some_and(|value| !is_sha256(value))
+                {
                     return Err(SkillIntakeError::InvalidScanEvidence);
                 }
             }
@@ -112,7 +124,10 @@ impl SkillIntakeRecord {
                 if self.reviewer.is_none() && self.reviewed_manifest_digest.is_none() => {}
             SkillReviewStatus::Pending => return Err(SkillIntakeError::InvalidReviewEvidence),
             SkillReviewStatus::Reviewed | SkillReviewStatus::Rejected => {
-                let reviewer = self.reviewer.as_deref().ok_or(SkillIntakeError::InvalidReviewEvidence)?;
+                let reviewer = self
+                    .reviewer
+                    .as_deref()
+                    .ok_or(SkillIntakeError::InvalidReviewEvidence)?;
                 validate_text(reviewer, MAX_REVIEWER_BYTES)?;
                 if self.reviewed_manifest_digest.as_deref() != Some(digest.as_str()) {
                     return Err(SkillIntakeError::ManifestMismatch);
@@ -161,10 +176,7 @@ impl Display for SkillIntakeError {
 impl Error for SkillIntakeError {}
 
 fn validate_text(value: &str, max_bytes: usize) -> Result<(), SkillIntakeError> {
-    if value.trim().is_empty()
-        || value.len() > max_bytes
-        || value.chars().any(char::is_control)
-    {
+    if value.trim().is_empty() || value.len() > max_bytes || value.chars().any(char::is_control) {
         return Err(SkillIntakeError::InvalidText);
     }
     Ok(())
