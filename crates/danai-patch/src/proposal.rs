@@ -705,6 +705,32 @@ mod tests {
     }
 
     #[test]
+    fn repository_backed_proposals_require_source_capabilities() {
+        use std::fs;
+        use uuid::Uuid;
+
+        let root = std::env::temp_dir().join(format!("danai-source-auth-{}", Uuid::new_v4()));
+        fs::create_dir_all(root.join("src")).expect("create source directory");
+        fs::write(root.join("src/lib.rs"), "pub fn source() {}\n").expect("write source");
+
+        let client = client(&patch(), FinishReason::Stop, usage(50));
+        let plan_step = step(RiskLevel::Low);
+        let mut policy = PolicySession::new(Policy::default()).expect("default policy");
+        let error = propose_patch_from_repository(
+            &client,
+            proposal_request(&plan_step, "Add a helper", "", false),
+            &root,
+            ContextOptions::default(),
+            &mut policy,
+        )
+        .expect_err("source capability must be denied by default");
+
+        assert!(matches!(error, PatchProposalError::InvalidInput(_)));
+        assert!(error.to_string().contains("repository source authorization denied"));
+        fs::remove_dir_all(root).expect("remove temporary repository");
+    }
+
+    #[test]
     fn proposes_patch_from_bounded_repository_context() {
         use std::fs;
         use uuid::Uuid;
