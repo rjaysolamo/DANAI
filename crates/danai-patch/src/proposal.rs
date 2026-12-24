@@ -385,7 +385,10 @@ fn authorize_repository_sources(
         ));
     }
 
-    let repository_id = format!("{:x}", Sha256::digest(context.root.to_string_lossy().as_bytes()));
+    let repository_id = format!(
+        "{:x}",
+        Sha256::digest(context.root.to_string_lossy().as_bytes())
+    );
 
     for file in &context.files {
         let source_uri = format!("repo://local/{repository_id}/{}", file.path);
@@ -724,7 +727,8 @@ mod tests {
 
         let root = std::env::temp_dir().join(format!("danai-source-auth-{}", Uuid::new_v4()));
         fs::create_dir_all(root.join("src")).expect("create source directory");
-        fs::write(root.join("src/lib.rs"), "pub fn source() {}\n").expect("write source");
+        fs::write(root.join("src/lib.rs"), "pub fn source() {}\n")
+            .expect("write source");
 
         let client = client(&patch(), FinishReason::Stop, usage(50));
         let plan_step = step(RiskLevel::Low);
@@ -739,7 +743,7 @@ mod tests {
         .expect_err("source capability must be denied by default");
 
         assert!(matches!(error, PatchProposalError::InvalidInput(_)));
-        assert!(error.to_string().contains("repository source authorization denied"));
+        assert!(error.to_string().contains("external model processing authorization denied"));
         fs::remove_dir_all(root).expect("remove temporary repository");
     }
 
