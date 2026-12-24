@@ -42,7 +42,18 @@ One grant must not imply another.
 
 ## 6. Secrets and privacy
 
-Never put secrets in model prompts unless a documented and approved design requires it. Prefer short-lived credentials. Keep secret values out of logs, traces, crash reports, and artifacts. Redact before persistence. Define retention, deletion, and access controls. Do not transmit private source code to a provider without applicable authorization. OpenAI adapters require a provider-scoped policy capability before sending requests. Repository-backed patch proposals also require an operator-supplied source classification and deny non-public context before model-request construction. The repository-backed patch proposal path now issues and validates a revision-bound capability for each included file and for non-empty caller-added context before request construction, using the current repository-wide operator classification. The goal and generated task/developer instructions remain covered only by the coarse classification, and provider adapters still require only the separate provider-scoped capability.
+Never put secrets in model prompts unless a documented and approved design requires it.
+Prefer short-lived credentials. Keep secret values out of logs, traces, crash reports, and
+artifacts. Redact before persistence. Define retention, deletion, and access controls. Do not
+transmit private source code to a provider without applicable authorization. OpenAI adapters
+require a provider-scoped policy capability before sending requests. Repository-backed patch
+proposals also require an operator-supplied source classification and deny non-public context
+before model-request construction. The repository-backed patch proposal path now issues and
+validates revision-bound capabilities for each included file, non-empty caller-added context,
+the caller goal, and generated task/developer instructions before request construction, using
+the current repository-wide operator classification. Goal and instruction capabilities use
+separate source URIs and hashes. Provider adapters still require only the separate
+provider-scoped capability and do not consume per-source capabilities at the outbound boundary.
 
 ## 7. Data lifecycle governance
 
