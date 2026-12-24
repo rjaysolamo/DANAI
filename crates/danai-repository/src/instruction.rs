@@ -103,7 +103,10 @@ pub enum InstructionError {
 
 impl Display for InstructionError {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "repository instruction validation failed: {self:?}")
+        write!(
+            formatter,
+            "repository instruction validation failed: {self:?}"
+        )
     }
 }
 
@@ -191,8 +194,7 @@ mod tests {
 
     #[test]
     fn validation_detects_tampered_persisted_content() {
-        let mut record =
-            RepositoryInstruction::new("README.md", "documentation").expect("record");
+        let mut record = RepositoryInstruction::new("README.md", "documentation").expect("record");
         record.content.push_str(" changed");
         assert_eq!(record.validate(), Err(InstructionError::DigestMismatch));
     }
