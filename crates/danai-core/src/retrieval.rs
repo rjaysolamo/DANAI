@@ -221,7 +221,13 @@ pub fn retrieve(
     let average_length = average_document_length(&candidates);
     let mut ranked = Vec::new();
     for chunk in &candidates {
-        let score = lexical_score(\n            chunk,\n            &terms,\n            &document_frequency,\n            candidates.len(),\n            average_length,\n        );
+        let score = lexical_score(
+            chunk,
+            &terms,
+            &document_frequency,
+            candidates.len(),
+            average_length,
+        );
         let source = sources
             .get(chunk.source_id.as_str())
             .copied()
