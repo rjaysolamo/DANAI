@@ -71,6 +71,7 @@ impl<'a> DeletionCoordinator<'a> {
         let statuses = snapshot.request.statuses.clone();
         let mut processed_targets = 0;
         let mut blocked_targets = 0;
+        let mut event_timestamp = occurred_at_unix_ms;
 
         for (index, target) in targets.iter().enumerate() {
             let current = statuses[index];
@@ -85,12 +86,12 @@ impl<'a> DeletionCoordinator<'a> {
                 DerivedDataKind::MemoryRecord => self.memory.delete_memory_target(
                     target,
                     self.actor.clone(),
-                    occurred_at_unix_ms,
+                    event_timestamp,
                     Vec::new(),
                 )?,
                 DerivedDataKind::EvaluationExample => self
                     .evaluation
-                    .delete_evaluation_target(target, &self.reporter_id, occurred_at_unix_ms)
+                    .delete_evaluation_target(target, &self.reporter_id, event_timestamp)
                     .map_err(|error| {
                         MemoryStoreError::new(
                             MemoryStoreErrorKind::InvalidRecord,
@@ -105,9 +106,15 @@ impl<'a> DeletionCoordinator<'a> {
                 index,
                 status,
                 &self.reporter_id,
-                occurred_at_unix_ms,
+                event_timestamp,
             )?;
             processed_targets += 1;
+            event_timestamp = event_timestamp.checked_add(1).ok_or_else(|| {
+                MemoryStoreError::new(
+                    MemoryStoreErrorKind::InvalidRecord,
+                    "deletion event timestamp overflow",
+                )
+            })?;
             if status == DeletionTargetStatus::Blocked {
                 blocked_targets += 1;
             }
