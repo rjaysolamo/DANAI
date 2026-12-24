@@ -542,6 +542,8 @@ mod tests {
         assert_eq!(context.files.len(), 1);
         assert_eq!(context.total_bytes, 10);
         assert_eq!(context.omitted_files, 1);
+        assert_eq!(context.file_outcomes[0].path, "b.rs");
+        assert_eq!(context.file_outcomes[0].reason, ContextSkipReason::BudgetExceeded);
         assert!(context.truncated);
     }
 
@@ -565,6 +567,12 @@ mod tests {
 
         assert!(context.files.is_empty());
         assert_eq!(context.omitted_files, 2);
+        assert!(context.file_outcomes.iter().any(|outcome| {
+            outcome.path == "binary.rs" && outcome.reason == ContextSkipReason::Binary
+        }));
+        assert!(context.file_outcomes.iter().any(|outcome| {
+            outcome.path == "large.rs" && outcome.reason == ContextSkipReason::Oversized
+        }));
         assert!(context.truncated);
     }
 
