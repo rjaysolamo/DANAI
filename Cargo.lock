@@ -367,6 +367,8 @@ name = "danai-context"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "danai-core",
+ "danai-policy",
  "danai-repository",
  "libc",
  "serde",

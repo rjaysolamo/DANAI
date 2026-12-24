@@ -494,6 +494,7 @@ fn main() -> Result<()> {
                     ScanOptions {
                         max_files,
                         max_depth,
+                        max_elapsed_ms: 10_000,
                     },
                 )?;
 
@@ -588,6 +589,7 @@ fn main() -> Result<()> {
                         max_file_bytes,
                         max_total_bytes,
                         max_depth,
+                        max_elapsed_ms: 10_000,
                     },
                 )?;
                 println!("{}", serde_json::to_string_pretty(&context)?);

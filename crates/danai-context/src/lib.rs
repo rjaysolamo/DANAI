@@ -6,13 +6,17 @@
 
 #![forbid(unsafe_code)]
 
+pub mod ingestion;
+
 use anyhow::{Context, Result, bail};
 use danai_repository::{FileRecord, RepositoryScanner, ScanOptions};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 use std::fs::{self, OpenOptions};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, Instant};
 
 pub const DEFAULT_MAX_CONTEXT_FILES: usize = 64;
 pub const DEFAULT_MAX_FILE_BYTES: usize = 16 * 1024;
@@ -27,6 +31,7 @@ pub struct ContextOptions {
     pub max_file_bytes: usize,
     pub max_total_bytes: usize,
     pub max_depth: usize,
+    pub max_elapsed_ms: u64,
 }
 
 impl Default for ContextOptions {
@@ -36,6 +41,7 @@ impl Default for ContextOptions {
             max_file_bytes: DEFAULT_MAX_FILE_BYTES,
             max_total_bytes: DEFAULT_MAX_CONTEXT_BYTES,
             max_depth: 64,
+            max_elapsed_ms: 10_000,
         }
     }
 }
@@ -50,10 +56,26 @@ pub struct ContextFile {
     pub redacted: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContextSkipReason {
+    Oversized,
+    Unreadable,
+    Binary,
+    BudgetExceeded,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextFileOutcome {
+    pub path: String,
+    pub reason: ContextSkipReason,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RepositoryContext {
     pub root: PathBuf,
     pub files: Vec<ContextFile>,
+    pub file_outcomes: Vec<ContextFileOutcome>,
     pub total_bytes: usize,
     pub omitted_files: usize,
     pub truncated: bool,
@@ -67,41 +89,102 @@ pub fn build_repository_context(
     root: impl AsRef<Path>,
     options: ContextOptions,
 ) -> Result<RepositoryContext> {
+    build_repository_context_inner(root, options, None)
+}
+
+/// Builds context only from repository-relative paths supplied by a trusted
+/// source-control metadata adapter.
+pub fn build_repository_context_for_paths(
+    root: impl AsRef<Path>,
+    options: ContextOptions,
+    allowed_paths: &BTreeSet<String>,
+) -> Result<RepositoryContext> {
+    build_repository_context_inner(root, options, Some(allowed_paths))
+}
+
+fn build_repository_context_inner(
+    root: impl AsRef<Path>,
+    options: ContextOptions,
+    allowed_paths: Option<&BTreeSet<String>>,
+) -> Result<RepositoryContext> {
     validate_options(options)?;
-    let inventory = RepositoryScanner::scan(
-        root,
-        ScanOptions {
-            max_files: options.max_files,
-            max_depth: options.max_depth,
-        },
-    )?;
+    let started = Instant::now();
+    let scan_options = ScanOptions {
+        max_files: options.max_files,
+        max_depth: options.max_depth,
+        max_elapsed_ms: options.max_elapsed_ms,
+    };
+    let inventory = match allowed_paths {
+        Some(paths) => RepositoryScanner::scan_paths(root, scan_options, paths)?,
+        None => RepositoryScanner::scan(root, scan_options)?,
+    };
     let mut files = Vec::new();
+    let mut file_outcomes = Vec::new();
     let mut total_bytes = 0_usize;
     let mut omitted_files = 0_usize;
     let mut truncated = inventory.truncated;
 
-    for record in &inventory.files {
+    for (index, record) in inventory.files.iter().enumerate() {
+        if started.elapsed() >= Duration::from_millis(options.max_elapsed_ms) {
+            truncated = true;
+            for pending in &inventory.files[index..] {
+                omitted_files = omitted_files.saturating_add(1);
+                file_outcomes.push(ContextFileOutcome {
+                    path: pending.path.clone(),
+                    reason: ContextSkipReason::BudgetExceeded,
+                });
+            }
+            break;
+        }
+
         if record.size_bytes > options.max_file_bytes as u64 {
             omitted_files = omitted_files.saturating_add(1);
             truncated = true;
+            file_outcomes.push(ContextFileOutcome {
+                path: record.path.clone(),
+                reason: ContextSkipReason::Oversized,
+            });
             continue;
         }
 
         let Some(source) = read_inventoried_file(&inventory.root, record, options.max_file_bytes)?
         else {
             omitted_files = omitted_files.saturating_add(1);
+            file_outcomes.push(ContextFileOutcome {
+                path: record.path.clone(),
+                reason: ContextSkipReason::Unreadable,
+            });
             continue;
         };
         let Ok(source_text) = String::from_utf8(source.clone()) else {
             omitted_files = omitted_files.saturating_add(1);
+            file_outcomes.push(ContextFileOutcome {
+                path: record.path.clone(),
+                reason: ContextSkipReason::Binary,
+            });
             continue;
         };
+        if source_text.chars().any(|character| {
+            character == '\0'
+                || (character.is_control() && !matches!(character, '\n' | '\r' | '\t'))
+        }) {
+            omitted_files = omitted_files.saturating_add(1);
+            file_outcomes.push(ContextFileOutcome {
+                path: record.path.clone(),
+                reason: ContextSkipReason::Binary,
+            });
+            continue;
+        }
 
         let content = redact_sensitive_content(&source_text);
         let content_bytes = content.len();
         if total_bytes.saturating_add(content_bytes) > options.max_total_bytes {
             omitted_files = omitted_files.saturating_add(1);
             truncated = true;
+            file_outcomes.push(ContextFileOutcome {
+                path: record.path.clone(),
+                reason: ContextSkipReason::BudgetExceeded,
+            });
             continue;
         }
 
@@ -120,10 +203,32 @@ pub fn build_repository_context(
     Ok(RepositoryContext {
         root: inventory.root,
         files,
+        file_outcomes,
         total_bytes,
         omitted_files,
         truncated,
     })
+}
+
+#[cfg(test)]
+mod explicit_path_tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn context_reads_only_paths_from_the_trusted_allowlist() {
+        let root = tempfile::tempdir().expect("temporary repository");
+        fs::write(root.path().join("tracked.rs"), "fn tracked() {}").expect("tracked source");
+        fs::write(root.path().join("untracked.rs"), "fn untracked() {}").expect("untracked source");
+        let allowed = BTreeSet::from(["tracked.rs".to_owned()]);
+
+        let context =
+            build_repository_context_for_paths(root.path(), ContextOptions::default(), &allowed)
+                .expect("allowlisted context");
+
+        assert_eq!(context.files.len(), 1);
+        assert_eq!(context.files[0].path, "tracked.rs");
+    }
 }
 
 fn validate_options(options: ContextOptions) -> Result<()> {
@@ -135,6 +240,8 @@ fn validate_options(options: ContextOptions) -> Result<()> {
         || options.max_total_bytes > HARD_MAX_CONTEXT_BYTES
         || options.max_depth == 0
         || options.max_depth > 128
+        || options.max_elapsed_ms == 0
+        || options.max_elapsed_ms > 30_000
     {
         bail!("repository context limits are outside the supported range");
     }
@@ -159,14 +266,34 @@ fn read_inventoried_file(
     let before = match fs::symlink_metadata(&candidate) {
         Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => metadata,
         Ok(_) => return Ok(None),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
+            ) =>
+        {
+            return Ok(None);
+        }
         Err(error) => return Err(error).context("failed to inspect inventoried file"),
     };
     if before.len() > max_file_bytes as u64 {
         return Ok(None);
     }
-    let canonical = fs::canonicalize(&candidate)
-        .with_context(|| format!("failed to resolve inventoried file {}", record.path))?;
+    let canonical = match fs::canonicalize(&candidate) {
+        Ok(canonical) => canonical,
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
+            ) =>
+        {
+            return Ok(None);
+        }
+        Err(error) => {
+            return Err(error)
+                .with_context(|| format!("failed to resolve inventoried file {}", record.path));
+        }
+    };
     if !canonical.starts_with(root) {
         return Ok(None);
     }
@@ -190,7 +317,18 @@ fn read_inventoried_file(
         }
         Err(error) => return Err(error).context("failed to open inventoried file"),
     };
-    let opened = file.metadata()?;
+    let opened = match file.metadata() {
+        Ok(metadata) => metadata,
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
+            ) =>
+        {
+            return Ok(None);
+        }
+        Err(error) => return Err(error).context("failed to inspect opened repository file"),
+    };
     if !opened.is_file() || opened.len() != before.len() {
         return Ok(None);
     }
@@ -201,14 +339,35 @@ fn read_inventoried_file(
             return Ok(None);
         }
     }
-    let canonical_after = fs::canonicalize(&candidate)?;
+    let canonical_after = match fs::canonicalize(&candidate) {
+        Ok(canonical) => canonical,
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
+            ) =>
+        {
+            return Ok(None);
+        }
+        Err(error) => return Err(error).context("failed to revalidate inventoried file path"),
+    };
     if canonical_after != canonical || !canonical_after.starts_with(root) {
         return Ok(None);
     }
 
     let mut bytes = Vec::with_capacity(opened.len().min(max_file_bytes as u64) as usize);
-    file.take(max_file_bytes.saturating_add(1) as u64)
-        .read_to_end(&mut bytes)?;
+    if let Err(error) = file
+        .take(max_file_bytes.saturating_add(1) as u64)
+        .read_to_end(&mut bytes)
+    {
+        if matches!(
+            error.kind(),
+            std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
+        ) {
+            return Ok(None);
+        }
+        return Err(error).context("failed to read inventoried repository file");
+    }
     if bytes.len() > max_file_bytes || bytes.len() as u64 != opened.len() {
         return Ok(None);
     }
@@ -493,6 +652,7 @@ mod tests {
                 max_file_bytes: 10,
                 max_total_bytes: 10,
                 max_depth: 8,
+                max_elapsed_ms: 10_000,
             },
         )
         .expect("bounded context");
@@ -500,6 +660,11 @@ mod tests {
         assert_eq!(context.files.len(), 1);
         assert_eq!(context.total_bytes, 10);
         assert_eq!(context.omitted_files, 1);
+        assert_eq!(context.file_outcomes[0].path, "b.rs");
+        assert_eq!(
+            context.file_outcomes[0].reason,
+            ContextSkipReason::BudgetExceeded
+        );
         assert!(context.truncated);
     }
 
@@ -516,13 +681,34 @@ mod tests {
                 max_file_bytes: 16,
                 max_total_bytes: 64,
                 max_depth: 8,
+                max_elapsed_ms: 10_000,
             },
         )
         .expect("bounded context");
 
         assert!(context.files.is_empty());
         assert_eq!(context.omitted_files, 2);
+        assert!(context.file_outcomes.iter().any(|outcome| {
+            outcome.path == "binary.rs" && outcome.reason == ContextSkipReason::Binary
+        }));
+        assert!(context.file_outcomes.iter().any(|outcome| {
+            outcome.path == "large.rs" && outcome.reason == ContextSkipReason::Oversized
+        }));
         assert!(context.truncated);
+    }
+
+    #[test]
+    fn skips_utf8_files_with_binary_control_bytes() {
+        let root = tempfile::tempdir().expect("temporary repository");
+        fs::write(root.path().join("binary.rs"), "valid text\0binary control")
+            .expect("binary-like UTF-8 file");
+
+        let context = build_repository_context(root.path(), ContextOptions::default())
+            .expect("context assembly");
+
+        assert!(context.files.is_empty());
+        assert_eq!(context.file_outcomes.len(), 1);
+        assert_eq!(context.file_outcomes[0].reason, ContextSkipReason::Binary);
     }
 
     #[cfg(unix)]
