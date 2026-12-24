@@ -537,11 +537,11 @@ mod tests {
 
     #[test]
     fn source_identity_is_stable_for_the_same_source_revision() {
-        assert_eq!(make_source("repo://owner/project/src/lib.rs", &content_hash("v1")).id,
-            source("repo://owner/project/src/lib.rs", &content_hash("v2")).id);
+        assert_eq!(make_make_source("repo://owner/project/src/lib.rs", &content_hash("v1")).id,
+            make_source("repo://owner/project/src/lib.rs", &content_hash("v2")).id);
         assert_ne!(
-            source("repo://owner/project/src/lib.rs", &content_hash("v1")).id,
-            source("repo://owner/project/src/main.rs", &content_hash("v1")).id
+            make_source("repo://owner/project/src/lib.rs", &content_hash("v1")).id,
+            make_source("repo://owner/project/src/main.rs", &content_hash("v1")).id
         );
     }
 
@@ -593,7 +593,7 @@ mod tests {
 
     #[test]
     fn validates_evidence_provenance_and_source_offsets() {
-        let source = source("repo://owner/project/src/lib.rs", &content_hash("source"));
+        let source = make_source("repo://owner/project/src/lib.rs", &content_hash("source"));
         let evidence = chunk(&source, 0, "fn example() {}");
         evidence.validate().expect("valid evidence");
         assert_eq!(evidence.source_id, source.id);
@@ -617,8 +617,8 @@ mod tests {
 
     #[test]
     fn catalog_sorts_records_and_rejects_duplicate_source_ids() {
-        let first = make_source("repo://owner/project/a.rs", &content_hash("a"));
-        let duplicate = source("repo://owner/project/a.rs", &content_hash("changed"));
+        let first = make_make_source("repo://owner/project/a.rs", &content_hash("a"));
+        let duplicate = make_source("repo://owner/project/a.rs", &content_hash("changed"));
         assert_eq!(
             KnowledgeCatalog::new(vec![first, duplicate], Vec::new()),
             Err(KnowledgeError::DuplicateSourceId)
@@ -627,7 +627,7 @@ mod tests {
 
     #[test]
     fn catalog_rejects_duplicate_chunks_and_unknown_sources() {
-        let source = source("repo://owner/project/a.rs", &content_hash("source"));
+        let source = make_source("repo://owner/project/a.rs", &content_hash("source"));
         let evidence = chunk(&source, 0, "fn a() {}");
         assert_eq!(
             KnowledgeCatalog::new(
@@ -637,7 +637,7 @@ mod tests {
             Err(KnowledgeError::DuplicateChunkId)
         );
         let orphan = chunk(
-            &make_source("repo://owner/project/orphan.rs", &content_hash("orphan")),
+            &make_make_source("repo://owner/project/orphan.rs", &content_hash("orphan")),
             0,
             "orphan",
         );
@@ -649,7 +649,7 @@ mod tests {
 
     #[test]
     fn serializes_deterministically_and_round_trips_current_schema() {
-        let source = source("repo://owner/project/a.rs", &content_hash("source"));
+        let source = make_source("repo://owner/project/a.rs", &content_hash("source"));
         let evidence = chunk(&source, 0, "fn a() {}");
         let catalog = KnowledgeCatalog::new(vec![source], vec![evidence]).expect("catalog");
         let first = catalog.to_json().expect("serialized");
@@ -660,7 +660,7 @@ mod tests {
 
     #[test]
     fn rejects_unknown_schema_versions_and_malformed_serialized_data() {
-        let source = source("repo://owner/project/a.rs", &content_hash("source"));
+        let source = make_source("repo://owner/project/a.rs", &content_hash("source"));
         let catalog = KnowledgeCatalog::new(vec![source], Vec::new()).expect("catalog");
         let json = catalog.to_json().expect("serialized");
         let future_version = json.replace(
@@ -679,12 +679,12 @@ mod tests {
 
     #[test]
     fn stale_and_deleted_sources_have_explicit_lifecycle_states() {
-        let mut stale = make_source("repo://owner/project/stale.rs", &content_hash("stale"));
+        let mut stale = make_make_source("repo://owner/project/stale.rs", &content_hash("stale"));
         stale.lifecycle = SourceLifecycle::Stale;
         stale.indexing_state = IndexingState::Stale;
         stale.validate().expect("stale source is valid");
 
-        let mut deleted = make_source("repo://owner/project/deleted.rs", &content_hash("deleted"));
+        let mut deleted = make_make_source("repo://owner/project/deleted.rs", &content_hash("deleted"));
         deleted.lifecycle = SourceLifecycle::Deleted;
         deleted.indexing_state = IndexingState::Deleted;
         deleted.validate().expect("deleted source is valid");
