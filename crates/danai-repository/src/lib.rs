@@ -454,6 +454,23 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn excludes_symbolic_linked_instruction_files() {
+        let root = tempfile::tempdir().expect("temporary directory");
+        let outside = tempfile::tempdir().expect("outside directory");
+        let outside_instruction = outside.path().join("AGENTS.md");
+        fs::write(&outside_instruction, "untrusted external instructions")
+            .expect("outside instruction file");
+        symlink(&outside_instruction, root.path().join("AGENTS.md")).expect("instruction symlink");
+
+        let inventory = RepositoryScanner::scan(root.path(), ScanOptions::default())
+            .expect("repository scan succeeds");
+
+        assert!(!inventory.files.iter().any(|file| file.path == "AGENTS.md"));
+        assert_eq!(inventory.total_files, 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn does_not_follow_symbolic_links() {
         let root = tempfile::tempdir().expect("temporary directory");
         let outside = tempfile::tempdir().expect("outside directory");
