@@ -11,6 +11,7 @@ use danai_audit::{AuditEvent, AuditEventKind, AuditLog, AuditOutcome};
 use danai_planner::{PlanStep, VerificationCheck};
 use danai_policy::{ActionKind, AuthorizationDecision, AuthorizationRequest, PolicySession};
 use danai_repository::skill::{SkillArtifactFile, SkillManifest, SkillManifestError};
+use danai_repository::skill_intake::{SkillIntakeError, SkillIntakeRecord};
 use serde::{Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -493,6 +494,7 @@ pub struct ToolApproval {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifiedSkillContext {
     manifest_digest: String,
+    approval_digest: String,
 }
 
 impl VerifiedSkillContext {
@@ -501,14 +503,48 @@ impl VerifiedSkillContext {
         files: &[SkillArtifactFile<'_>],
     ) -> Result<Self, SkillManifestError> {
         manifest.verify(files)?;
+        let manifest_digest = manifest.digest()?;
         Ok(Self {
-            manifest_digest: manifest.digest()?,
+            approval_digest: manifest_digest.clone(),
+            manifest_digest,
+        })
+    }
+
+    /// Requires a reviewed intake record and binds its exact contents to approval.
+    pub fn verify_reviewed(
+        manifest: &SkillManifest,
+        files: &[SkillArtifactFile<'_>],
+        intake: &SkillIntakeRecord,
+    ) -> Result<Self, SkillIntakeError> {
+        manifest
+            .verify(files)
+            .map_err(|_| SkillIntakeError::InvalidManifest)?;
+        intake.validate_reviewed(manifest)?;
+        let manifest_digest = manifest
+            .digest()
+            .map_err(|_| SkillIntakeError::InvalidManifest)?;
+        let record =
+            serde_json::to_vec(intake).map_err(|_| SkillIntakeError::InvalidReviewEvidence)?;
+        let mut hasher = Sha256::new();
+        hasher.update(b"DANAI-REVIEWED-SKILL-CONTEXT-V1");
+        hasher.update(manifest_digest.as_bytes());
+        hasher.update([0]);
+        hasher.update(record);
+        let approval_digest = format!("{:x}", hasher.finalize());
+        Ok(Self {
+            manifest_digest,
+            approval_digest,
         })
     }
 
     #[must_use]
     pub fn manifest_digest(&self) -> &str {
         &self.manifest_digest
+    }
+
+    #[must_use]
+    pub fn approval_digest(&self) -> &str {
+        &self.approval_digest
     }
 }
 
@@ -556,7 +592,7 @@ impl ToolApprovalIssuer {
             descriptor,
             target_path,
             input,
-            Some(context.manifest_digest.as_bytes()),
+            Some(context.approval_digest.as_bytes()),
             lifetime,
         )
     }
@@ -642,7 +678,19 @@ impl ToolInvocation {
         files: &[SkillArtifactFile<'_>],
     ) -> Result<Self, SkillManifestError> {
         let context = VerifiedSkillContext::verify(manifest, files)?;
-        self.approval_context = Some(context.manifest_digest.as_bytes().to_vec());
+        self.approval_context = Some(context.approval_digest.as_bytes().to_vec());
+        Ok(self)
+    }
+
+    /// Rechecks the artifact and reviewed intake before binding approval context.
+    pub fn with_reviewed_skill_artifact(
+        mut self,
+        manifest: &SkillManifest,
+        files: &[SkillArtifactFile<'_>],
+        intake: &SkillIntakeRecord,
+    ) -> Result<Self, SkillIntakeError> {
+        let context = VerifiedSkillContext::verify_reviewed(manifest, files, intake)?;
+        self.approval_context = Some(context.approval_digest.as_bytes().to_vec());
         Ok(self)
     }
 }
@@ -1238,6 +1286,94 @@ mod tests {
             .expect("verified context matches approval");
         drop(audit);
         fs::remove_file(path).expect("cleanup");
+    }
+
+    #[test]
+    fn reviewed_skill_context_requires_review_and_binds_intake_record() {
+        use danai_repository::skill::{SkillFileDigest, SkillManifest};
+        use danai_repository::skill_intake::{
+            SkillIntakeRecord, SkillReviewStatus, SkillScanStatus,
+        };
+
+        let manifest = SkillManifest::new(
+            "https://example.test/skill",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            vec![
+                SkillFileDigest::new(
+                    "SKILL.md",
+                    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                )
+                .expect("file digest"),
+            ],
+        )
+        .expect("manifest");
+        let files = [SkillArtifactFile {
+            path: "SKILL.md",
+            contents: b"",
+        }];
+        let pending = SkillIntakeRecord::new(
+            &manifest,
+            "publisher/example",
+            None,
+            SkillScanStatus::NotRun,
+            None,
+            None,
+            SkillReviewStatus::Pending,
+            None,
+            None,
+        )
+        .expect("pending intake");
+        assert_eq!(
+            VerifiedSkillContext::verify_reviewed(&manifest, &files, &pending)
+                .expect_err("pending review must not qualify"),
+            SkillIntakeError::ReviewNotApproved
+        );
+
+        let reviewed = SkillIntakeRecord::new(
+            &manifest,
+            "publisher/example",
+            Some("MIT".to_owned()),
+            SkillScanStatus::NotRun,
+            None,
+            None,
+            SkillReviewStatus::Reviewed,
+            Some("trusted-reviewer".to_owned()),
+            Some(manifest.digest().expect("manifest digest")),
+        )
+        .expect("reviewed intake");
+        let context = VerifiedSkillContext::verify_reviewed(&manifest, &files, &reviewed)
+            .expect("reviewed artifact");
+        assert_ne!(context.approval_digest(), context.manifest_digest());
+
+        let changed_record = SkillIntakeRecord::new(
+            &manifest,
+            "publisher/changed",
+            Some("MIT".to_owned()),
+            SkillScanStatus::NotRun,
+            None,
+            None,
+            SkillReviewStatus::Reviewed,
+            Some("trusted-reviewer".to_owned()),
+            Some(manifest.digest().expect("manifest digest")),
+        )
+        .expect("changed intake");
+        let changed_context =
+            VerifiedSkillContext::verify_reviewed(&manifest, &files, &changed_record)
+                .expect("valid changed intake");
+        assert_ne!(context.approval_digest(), changed_context.approval_digest());
+
+        assert!(
+            invocation("high-risk", r#"{"value":"reviewed skill"}"#)
+                .with_reviewed_skill_artifact(&manifest, &files, &pending)
+                .is_err()
+        );
+        let invocation = invocation("high-risk", r#"{"value":"reviewed skill"}"#)
+            .with_reviewed_skill_artifact(&manifest, &files, &reviewed)
+            .expect("bind reviewed intake");
+        assert_eq!(
+            invocation.approval_context.as_deref(),
+            Some(context.approval_digest().as_bytes())
+        );
     }
 
     #[test]
