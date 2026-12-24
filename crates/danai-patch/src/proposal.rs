@@ -480,8 +480,8 @@ mod tests {
         ] {
             let client = client(&patch(), FinishReason::Stop, usage(50));
             let mut policy = PolicySession::new(Policy::default()).expect("policy");
-            let mut request =
-                proposal_request(&step(RiskLevel::Low), "Add helper", "source", false);
+            let plan_step = step(RiskLevel::Low);
+            let mut request = proposal_request(&plan_step, "Add helper", "source", false);
             request.source_classification = classification;
 
             let error = propose_patch(&client, request, &mut policy)
