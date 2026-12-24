@@ -571,12 +571,9 @@ mod tests {
         #[cfg(unix)]
         allowed.insert("linked.rs".to_owned());
 
-        let inventory = RepositoryScanner::scan_paths(
-            root.path(),
-            ScanOptions::default(),
-            &allowed,
-        )
-        .expect("explicit tracked scan");
+        let inventory =
+            RepositoryScanner::scan_paths(root.path(), ScanOptions::default(), &allowed)
+                .expect("explicit tracked scan");
 
         assert_eq!(inventory.total_files, 1);
         assert_eq!(inventory.files[0].path, "inside.rs");
