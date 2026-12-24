@@ -73,6 +73,9 @@ pub struct SegmentationResult {
     pub parser_status: ParserStatus,
     pub parser_name: String,
     pub diagnostics: Vec<String>,
+    pub symbols: Vec<crate::Symbol>,
+    pub imports: Vec<String>,
+    pub doc_comments: Vec<String>,
     pub segments: Vec<SourceSegment>,
     pub truncated: bool,
 }
@@ -196,7 +199,24 @@ fn segment_rust(
     max_segments: usize,
     max_segment_bytes: usize,
 ) -> Result<SegmentationResult> {
-    let analysis = analyze_rust_source(path, source, max_source_bytes)?;
+    let analysis = match analyze_rust_source(path, source, max_source_bytes) {
+        Ok(analysis) => analysis,
+        Err(error) => {
+            return Ok(raw_result(
+                path.to_owned(),
+                SourceLanguage::Rust,
+                ParserStatus::Partial,
+                "syn",
+                &format!("Rust parser failed; retained bounded raw evidence: {error}"),
+                source,
+                max_segments,
+                max_segment_bytes,
+            ));
+        }
+    };
+    let symbols = analysis.symbols.clone();
+    let imports = analysis.imports.clone();
+    let doc_comments = extract_doc_comments(source);
     let mut boundaries: Vec<(usize, Option<String>)> = analysis
         .symbols
         .iter()
@@ -243,6 +263,9 @@ fn segment_rust(
         parser_status: ParserStatus::Parsed,
         parser_name: "syn".to_owned(),
         diagnostics: Vec::new(),
+        symbols,
+        imports,
+        doc_comments,
         segments,
         truncated,
     })
@@ -285,6 +308,9 @@ fn segment_markdown(
         parser_status: ParserStatus::Parsed,
         parser_name: "pulldown-cmark".to_owned(),
         diagnostics: Vec::new(),
+        symbols: Vec::new(),
+        imports: Vec::new(),
+        doc_comments: Vec::new(),
         segments,
         truncated,
     })
@@ -314,6 +340,9 @@ fn segment_validated_config(
         parser_status: status,
         parser_name: parser_name.to_owned(),
         diagnostics,
+        symbols: Vec::new(),
+        imports: extract_imports(source, language),
+        doc_comments: extract_doc_comments(source),
         segments,
         truncated,
     })
@@ -442,6 +471,9 @@ fn segment_lexical(
         diagnostics: vec![
             "No grammar parser is configured for this language; boundaries are heuristic and must not be treated as compiler-validated syntax.".to_owned(),
         ],
+        symbols: Vec::new(),
+        imports: extract_imports(source, language),
+        doc_comments: extract_doc_comments(source),
         segments,
         truncated,
     }
@@ -537,6 +569,9 @@ fn raw_result(
         parser_status,
         parser_name: parser_name.to_owned(),
         diagnostics: vec![diagnostic.to_owned()],
+        symbols: Vec::new(),
+        imports: Vec::new(),
+        doc_comments: extract_doc_comments(source),
         segments,
         truncated,
     }
@@ -578,6 +613,44 @@ fn line_offset(source: &str, line: usize) -> usize {
         .match_indices('\n')
         .nth(line.saturating_sub(2))
         .map_or(source.len(), |(offset, _)| offset + 1)
+}
+
+
+fn extract_imports(source: &str, language: SourceLanguage) -> Vec<String> {
+    let mut imports = std::collections::BTreeSet::new();
+    for line in source.lines() {
+        let trimmed = line.trim();
+        let candidate = match language {
+            SourceLanguage::TypeScript | SourceLanguage::JavaScript
+                if trimmed.starts_with("import ") || trimmed.starts_with("export ") =>
+            {
+                Some(trimmed)
+            }
+            SourceLanguage::Go if trimmed.starts_with("import ") => Some(trimmed),
+            SourceLanguage::CSharp if trimmed.starts_with("using ") => Some(trimmed),
+            SourceLanguage::Cpp if trimmed.starts_with("#include ") => Some(trimmed),
+            _ => None,
+        };
+        if let Some(candidate) = candidate {
+            imports.insert(candidate.to_owned());
+        }
+    }
+    imports.into_iter().collect()
+}
+
+fn extract_doc_comments(source: &str) -> Vec<String> {
+    source
+        .lines()
+        .map(str::trim)
+        .filter(|line| {
+            line.starts_with("///")
+                || line.starts_with("//!")
+                || line.starts_with("/**")
+                || line.starts_with(" *")
+                || line.starts_with("*/")
+        })
+        .map(str::to_owned)
+        .collect()
 }
 
 fn make_segment(
