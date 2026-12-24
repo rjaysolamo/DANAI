@@ -566,8 +566,9 @@ mod tests {
     #[test]
     fn rejects_serialized_request_over_byte_limit_before_transport() {
         let transport = transport(200, response());
-        let provider = OpenAiResponsesProvider::new("k", descriptor(), transport.clone(), authorization())
-            .expect("provider");
+        let provider =
+            OpenAiResponsesProvider::new("k", descriptor(), transport.clone(), authorization())
+                .expect("provider");
         let mut request = request();
         request.messages = (0..64)
             .map(|index| ModelMessage {
