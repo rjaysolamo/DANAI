@@ -453,6 +453,7 @@ dependencies = [
 name = "danai-policy"
 version = "0.1.0"
 dependencies = [
+ "danai-core",
  "danai-planner",
  "serde",
 ]
