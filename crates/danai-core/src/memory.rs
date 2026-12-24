@@ -368,7 +368,7 @@ impl EngineeringMemory {
     /// Marks an old record as superseded and returns derived data to refresh.
     pub fn mark_superseded(
         &mut self,
-        replacement_id: String,
+        replacement: &EngineeringMemory,
         actor: MemoryActor,
         occurred_at_unix_ms: u64,
         derived_artifact_ids: Vec<String>,
@@ -378,7 +378,14 @@ impl EngineeringMemory {
             return Err(MemoryError::HumanFeedbackRequired);
         }
         self.ensure_mutable(occurred_at_unix_ms)?;
-        validate_hash(&replacement_id)?;
+        replacement.validate()?;
+        if replacement.scope != self.scope
+            || replacement.task_id != self.task_id
+            || replacement.supersedes.as_deref() != Some(self.id.as_str())
+        {
+            return Err(MemoryError::EvidenceScopeMismatch);
+        }
+        let replacement_id = replacement.id.clone();
         if derived_artifact_ids.len() > MAX_MEMORY_ARTIFACTS {
             return Err(MemoryError::TooManyArtifacts);
         }
@@ -1222,7 +1229,7 @@ mod tests {
             .expect("replacement");
         let directive = original
             .mark_superseded(
-                replacement.id.clone(),
+                &replacement,
                 human(),
                 160,
                 vec![
