@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 pub mod knowledge;
+pub mod memory;
 pub mod retrieval;
 
 use serde::{Deserialize, Serialize};
