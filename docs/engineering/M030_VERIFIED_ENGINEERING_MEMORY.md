@@ -31,6 +31,13 @@ hash-linked audit sequence.
   superseded, excluded from retrieval, and paired with a correction directive
   that names derived indexes/datasets to refresh.
 
+The durable adapter exposes `MemoryStore::persist_correction`, which stores the
+superseded snapshot, replacement, and `MemoryCorrectionDirective` in one
+hash-chained ledger event. Replay validates the pair and restores both records
+together; scoped retrieval excludes the superseded record. The ordinary `put`
+path cannot independently mark an existing record superseded. Derived index and
+dataset refresh still requires separate execution by each owning adapter.
+
 The actor identity and actor kind are supplied by the trusted application
 boundary. This crate validates their shape and authority class; authentication
 and authorization of the human reviewer belong to the host application.
