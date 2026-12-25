@@ -9,9 +9,11 @@
 mod correction;
 mod deletion;
 mod deletion_coordinator;
+mod knowledge;
 pub use correction::register_correction_propagation;
 pub use deletion::{DeletionProgressSnapshot, DeletionStore, DeletionStoreVerification};
 pub use deletion_coordinator::{DeletionCoordinator, DeletionExecutionReport};
+pub use knowledge::KnowledgeCatalogStore;
 
 use danai_core::TaskId;
 use danai_core::memory::{EngineeringMemory, MemoryCorrectionDirective, MemoryError, MemoryScope};
