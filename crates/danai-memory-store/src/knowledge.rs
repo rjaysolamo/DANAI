@@ -131,7 +131,7 @@ impl KnowledgeCatalogStore {
     pub fn delete_source(&self, source_id: &str, occurred_at_unix_ms: u64) -> Result<bool, MemoryStoreError> {
         self.with_exclusive(|file| {
             let state = load_state(file)?;
-            let mut catalog = state.catalog.ok_or_else(|| MemoryStoreError::new(MemoryStoreErrorKind::NotFound, "knowledge catalog does not exist"))?;
+            let mut catalog = state.catalog.clone().ok_or_else(|| MemoryStoreError::new(MemoryStoreErrorKind::NotFound, "knowledge catalog does not exist"))?;
             let changed = catalog.delete_source(source_id, occurred_at_unix_ms).map_err(|e| invalid(e.to_string()))?;
             if changed { append_catalog(file, &state, catalog)?; }
             Ok(changed)
