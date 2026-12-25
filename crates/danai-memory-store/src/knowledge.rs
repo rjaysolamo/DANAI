@@ -80,7 +80,7 @@ impl KnowledgeCatalogStore {
                 ));
             }
             #[cfg(unix)]
-        {
+            {
                 use std::os::unix::fs::MetadataExt;
                 if metadata.nlink() > 1 || metadata.mode() & 0o077 != 0 {
                     return Err(MemoryStoreError::new(
@@ -97,7 +97,9 @@ impl KnowledgeCatalogStore {
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
         }
-        let file = options.open(&path).map_err(|e| MemoryStoreError::new(MemoryStoreErrorKind::InvalidPath, e.to_string()))?;
+        let file = options
+            .open(&path)
+            .map_err(|e| MemoryStoreError::new(MemoryStoreErrorKind::InvalidPath, e.to_string()))?;
         if !file.metadata()?.is_file() || file.metadata()?.len() > MAX_CATALOG_LEDGER_BYTES {
             return Err(MemoryStoreError::new(
                 MemoryStoreErrorKind::InvalidPath,
