@@ -1,7 +1,8 @@
 //! Coordinates registered deletion adapters and records their outcomes.
 
 use crate::{
-    DeletionProgressSnapshot, DeletionStore, KnowledgeCatalogStore, MemoryStore, MemoryStoreError, MemoryStoreErrorKind,
+    DeletionProgressSnapshot, DeletionStore, KnowledgeCatalogStore, MemoryStore, MemoryStoreError,
+    MemoryStoreErrorKind,
 };
 use danai_core::memory::{MemoryActor, MemoryActorKind, MemoryError};
 use danai_core::privacy::{DeletionTargetStatus, DerivedDataKind};
