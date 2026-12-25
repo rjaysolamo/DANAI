@@ -70,9 +70,7 @@ impl KnowledgeCatalogStore {
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(Path::new("."))
             .canonicalize()
-            .map_err(|e| {
-                MemoryStoreError::new(MemoryStoreErrorKind::InvalidPath, e.to_string())
-            })?;
+            .map_err(|e| MemoryStoreError::new(MemoryStoreErrorKind::InvalidPath, e.to_string()))?;
         let path = parent.join(file_name);
         if let Ok(metadata) = fs::symlink_metadata(&path) {
             if metadata.file_type().is_symlink() || !metadata.is_file() {
@@ -81,7 +79,8 @@ impl KnowledgeCatalogStore {
                     "ledger must be a regular non-symlink file",
                 ));
             }
-            #[cfg(unix)] {
+            #[cfg(unix)]
+        {
                 use std::os::unix::fs::MetadataExt;
                 if metadata.nlink() > 1 || metadata.mode() & 0o077 != 0 {
                     return Err(MemoryStoreError::new(
@@ -93,20 +92,20 @@ impl KnowledgeCatalogStore {
         }
         let mut options = OpenOptions::new();
         options.read(true).write(true).create(create);
-        #[cfg(unix)] {
+        #[cfg(unix)]
+        {
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
         }
-        let file = options.open(&path).map_err(|e| {
-            MemoryStoreError::new(MemoryStoreErrorKind::InvalidPath, e.to_string())
-        })?;
+        let file = options.open(&path).map_err(|e| MemoryStoreError::new(MemoryStoreErrorKind::InvalidPath, e.to_string()))?;
         if !file.metadata()?.is_file() || file.metadata()?.len() > MAX_CATALOG_LEDGER_BYTES {
             return Err(MemoryStoreError::new(
                 MemoryStoreErrorKind::InvalidPath,
                 "ledger is not a regular file or exceeds the size limit",
             ));
         }
-        #[cfg(unix)] {
+        #[cfg(unix)]
+        {
             use std::os::unix::fs::MetadataExt;
             let metadata = file.metadata()?;
             if metadata.nlink() > 1 || metadata.mode() & 0o077 != 0 {
@@ -124,7 +123,10 @@ impl KnowledgeCatalogStore {
             .map_err(|e| MemoryStoreError::new(MemoryStoreErrorKind::Lock, e.to_string()));
         verified?;
         unlocked?;
-        Ok(Self { file: Mutex::new(locked), path })
+        Ok(Self {
+            file: Mutex::new(locked),
+            path,
+        })
     }
 
     pub fn insert(&self, catalog: KnowledgeCatalog) -> Result<(), MemoryStoreError> {
@@ -184,7 +186,12 @@ impl KnowledgeCatalogStore {
     pub fn delete_chunk(&self, chunk_id: &str) -> Result<bool, MemoryStoreError> {
         self.with_exclusive(|file| {
             let state = load_state(file)?;
-            let mut catalog = state.catalog.clone().ok_or_else(|| MemoryStoreError::new(MemoryStoreErrorKind::NotFound, "knowledge catalog does not exist"))?;
+            let mut catalog = state.catalog.clone().ok_or_else(|| {
+                MemoryStoreError::new(
+                    MemoryStoreErrorKind::NotFound,
+                    "knowledge catalog does not exist",
+                )
+            })?;
             let changed = catalog.delete_chunk(chunk_id);
             if changed {
                 append_catalog(file, &state, catalog)?;
@@ -231,12 +238,22 @@ impl KnowledgeCatalogStore {
         &self,
         operation: impl FnOnce(&mut File) -> Result<T, MemoryStoreError>,
     ) -> Result<T, MemoryStoreError> {
-        let mut file = self.file.lock().map_err(|_| MemoryStoreError::new(MemoryStoreErrorKind::Lock, "knowledge catalog mutex poisoned"))?;
+        let mut file = self.file.lock().map_err(|_| {
+            MemoryStoreError::new(
+                MemoryStoreErrorKind::Lock,
+                "knowledge catalog mutex poisoned",
+            )
+        })?;
         FileExt::lock_shared(&*file)
             .map_err(|e| MemoryStoreError::new(MemoryStoreErrorKind::Lock, e.to_string()))?;
         let result = operation(&mut file);
-        let unlock = FileExt::unlock(&*file).map_err(|e| MemoryStoreError::new(MemoryStoreErrorKind::Lock, e.to_string()));
-        match (result, unlock) { (Ok(v), Ok(())) => Ok(v), (Err(e), _) => Err(e), (Ok(_), Err(e)) => Err(e) }
+        let unlock = FileExt::unlock(&*file)
+            .map_err(|e| MemoryStoreError::new(MemoryStoreErrorKind::Lock, e.to_string()));
+        match (result, unlock) {
+            (Ok(v), Ok(())) => Ok(v),
+            (Err(e), _) => Err(e),
+            (Ok(_), Err(e)) => Err(e),
+        }
     }
 }
 
@@ -250,7 +267,10 @@ fn append_catalog(
     catalog: KnowledgeCatalog,
 ) -> Result<(), MemoryStoreError> {
     if state.record_count >= MAX_CATALOG_RECORDS {
-        return Err(MemoryStoreError::new(MemoryStoreErrorKind::LedgerFull, "knowledge catalog ledger record limit reached"));
+        return Err(MemoryStoreError::new(
+            MemoryStoreErrorKind::LedgerFull,
+            "knowledge catalog ledger record limit reached",
+        ));
     }
     let sequence = state.record_count + 1;
     let payload = HashPayload {
@@ -259,7 +279,12 @@ fn append_catalog(
         previous_hash: &state.head_hash,
     };
     let hash = digest(&serde_json::to_vec(&payload)?);
-    let record = CatalogRecord { sequence, catalog, previous_hash: state.head_hash.clone(), hash };
+    let record = CatalogRecord {
+        sequence,
+        catalog,
+        previous_hash: state.head_hash.clone(),
+        hash,
+    };
     let mut bytes = serde_json::to_vec(&record)?;
     if bytes.len() > MAX_CATALOG_RECORD_BYTES {
         return Err(MemoryStoreError::new(
@@ -291,15 +316,23 @@ fn load_state(file: &mut File) -> Result<CatalogState, MemoryStoreError> {
     }
     file.seek(SeekFrom::Start(0))?;
     let mut bytes = Vec::with_capacity(size as usize);
-    (&mut *file).take(MAX_CATALOG_LEDGER_BYTES + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 != size || ( !bytes.is_empty() && !bytes.ends_with(b"\n")) {
+    (&mut *file)
+        .take(MAX_CATALOG_LEDGER_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 != size || (!bytes.is_empty() && !bytes.ends_with(b"\n")) {
         return Err(MemoryStoreError::new(
             MemoryStoreErrorKind::CorruptLedger,
             "knowledge catalog ledger is truncated",
         ));
     }
-    let mut state = CatalogState { head_hash: GENESIS_HASH.to_owned(), ..CatalogState::default() };
-    for line in bytes.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
+    let mut state = CatalogState {
+        head_hash: GENESIS_HASH.to_owned(),
+        ..CatalogState::default()
+    };
+    for line in bytes
+        .split(|byte| *byte == b'\n')
+        .filter(|line| !line.is_empty())
+    {
         if line.len() > MAX_CATALOG_RECORD_BYTES {
             return Err(MemoryStoreError::new(
                 MemoryStoreErrorKind::CorruptLedger,
