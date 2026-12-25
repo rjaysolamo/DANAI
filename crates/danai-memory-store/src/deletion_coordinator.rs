@@ -1,7 +1,8 @@
 //! Coordinates registered deletion adapters and records their outcomes.
 
 use crate::{
-    DeletionProgressSnapshot, DeletionStore, MemoryStore, MemoryStoreError, MemoryStoreErrorKind,
+    DeletionProgressSnapshot, DeletionStore, KnowledgeCatalogStore, MemoryStore, MemoryStoreError,
+    MemoryStoreErrorKind,
 };
 use danai_core::memory::{MemoryActor, MemoryActorKind, MemoryError};
 use danai_core::privacy::{DeletionTargetStatus, DerivedDataKind};
@@ -26,6 +27,7 @@ pub struct DeletionCoordinator<'a> {
     progress: &'a DeletionStore,
     memory: &'a MemoryStore,
     evaluation: &'a danai_evaluation_store::EvaluationStore,
+    knowledge: Option<&'a KnowledgeCatalogStore>,
     actor: MemoryActor,
     reporter_id: String,
 }
@@ -46,9 +48,17 @@ impl<'a> DeletionCoordinator<'a> {
             progress,
             memory,
             evaluation,
+            knowledge: None,
             actor,
             reporter_id,
         })
+    }
+
+    /// Registers the durable catalog adapter for exact evidence-chunk deletion.
+    #[must_use]
+    pub fn with_knowledge_store(mut self, knowledge: &'a KnowledgeCatalogStore) -> Self {
+        self.knowledge = Some(knowledge);
+        self
     }
 
     /// Executes pending or blocked targets once, persisting each adapter result.
@@ -95,6 +105,18 @@ impl<'a> DeletionCoordinator<'a> {
                         event_timestamp,
                         Vec::new(),
                     )?
+                }
+                DerivedDataKind::EvidenceChunk => {
+                    let Some(knowledge) = self.knowledge else {
+                        blocked_targets += 1;
+                        continue;
+                    };
+                    processed_targets += 1;
+                    if knowledge.delete_chunk(&target.id)? {
+                        DeletionTargetStatus::Deleted
+                    } else {
+                        DeletionTargetStatus::NotFound
+                    }
                 }
                 DerivedDataKind::EvaluationExample => {
                     processed_targets += 1;
