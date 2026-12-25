@@ -141,7 +141,7 @@ impl KnowledgeCatalogStore {
     pub fn delete_chunk(&self, chunk_id: &str) -> Result<bool, MemoryStoreError> {
         self.with_exclusive(|file| {
             let state = load_state(file)?;
-            let mut catalog = state.catalog.ok_or_else(|| MemoryStoreError::new(MemoryStoreErrorKind::NotFound, "knowledge catalog does not exist"))?;
+            let mut catalog = state.catalog.clone().ok_or_else(|| MemoryStoreError::new(MemoryStoreErrorKind::NotFound, "knowledge catalog does not exist"))?;
             let changed = catalog.delete_chunk(chunk_id);
             if changed { append_catalog(file, &state, catalog)?; }
             Ok(changed)
