@@ -49,7 +49,9 @@ impl Display for GitWorktreeError {
                 "worktree identity or base revision no longer matches its binding"
             ),
             Self::Audit(message) => write!(f, "workspace audit failed: {message}"),
-            Self::ApprovalStore(message) => write!(f, "workspace commit approval store failed: {message}"),
+            Self::ApprovalStore(message) => {
+                write!(f, "workspace commit approval store failed: {message}")
+            }
             Self::Git(message) | Self::Io(message) => f.write_str(message),
         }
     }
@@ -455,6 +457,7 @@ impl GitWorktree {
     }
 
 
+
     /// Consumes a durable, explicitly confirmed approval before attempting the
     /// local commit. If validation or commit fails, the approval stays consumed
     /// and the operator must confirm again; no restart path restores authority.
@@ -857,6 +860,7 @@ mod tests {
     }
 
 
+
     #[test]
     fn commits_from_single_use_durable_approval() {
         let (_temp, repository, parent, binding) = fixture();
@@ -883,8 +887,14 @@ mod tests {
             .expect("commit using durable approval");
 
         assert_eq!(commit.parent_revision, binding.base_revision);
-        assert_eq!(git(worktree.path(), &["rev-parse", "HEAD"]), commit.commit_id);
-        assert!(!approval_path.exists(), "approval is consumed before commit");
+        assert_eq!(
+            git(worktree.path(), &["rev-parse", "HEAD"]),
+            commit.commit_id
+        );
+        assert!(
+            !approval_path.exists(),
+            "approval is consumed before commit"
+        );
         assert_eq!(
             approvals.take().expect_err("approval cannot be replayed"),
             super::super::CommitApprovalStoreError::NotFound
