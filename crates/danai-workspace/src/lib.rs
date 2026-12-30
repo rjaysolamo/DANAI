@@ -1164,6 +1164,110 @@ mod tests {
     }
 
     #[test]
+    fn preflights_every_changed_target_before_mutating_any_file() {
+        use danai_patch::{
+            PatchApplicationRequest, apply_reviewed_patch_to_snapshot, confirm_patch_application,
+        };
+        use danai_planner::{PathScope, PlanStep, RiskLevel};
+        use danai_policy::{Policy, PolicySession};
+
+        let temp = TempDir::new();
+        let original_a = "pub fn first() {}\n";
+        let original_b = "pub fn second() {}\n";
+        let outside = temp.0.join("outside.txt");
+        fs::write(&outside, original_b).expect("write outside target");
+        fs::create_dir(temp.0.join("src")).expect("create source directory");
+        fs::write(temp.0.join("src/a.rs"), original_a).expect("write first target");
+        symlink(&outside, temp.0.join("src/b.rs")).expect("create second target symlink");
+
+        let mut source = std::collections::BTreeMap::new();
+        source.insert("src/a.rs".to_owned(), original_a.to_owned());
+        source.insert("src/b.rs".to_owned(), original_b.to_owned());
+        let binding = PatchApplicationBinding {
+            task_id: "task-1".to_owned(),
+            base_revision: "base-1".to_owned(),
+            workspace_id: "workspace-1".to_owned(),
+        };
+        let step = PlanStep {
+            id: "edit-source".to_owned(),
+            title: "Edit source".to_owned(),
+            description: "Apply a reviewed multi-file source change.".to_owned(),
+            dependencies: Vec::new(),
+            path_scopes: vec![PathScope {
+                path: "src".to_owned(),
+                include_descendants: true,
+            }],
+            verification: Vec::new(),
+            risk: RiskLevel::Low,
+        };
+        let patch = concat!(
+            "diff --git a/src/a.rs b/src/a.rs\n",
+            "index 1234567..abcdef0 100644\n",
+            "--- a/src/a.rs\n",
+            "+++ b/src/a.rs\n",
+            "@@ -1 +1,2 @@\n",
+            " pub fn first() {}\n",
+            "+// approved first change\n",
+            "diff --git a/src/b.rs b/src/b.rs\n",
+            "index 1234567..abcdef0 100644\n",
+            "--- a/src/b.rs\n",
+            "+++ b/src/b.rs\n",
+            "@@ -1 +1,2 @@\n",
+            " pub fn second() {}\n",
+            "+// approved second change\n",
+        );
+        let approval =
+            confirm_patch_application(patch, &binding, &step, &source).expect("confirm patch");
+        let mut review_policy = PolicySession::new(Policy::default()).expect("review policy");
+        let mut application_policy = PolicySession::new(Policy {
+            allow_patch_application: true,
+            ..Policy::default()
+        })
+        .expect("application policy");
+        let result = apply_reviewed_patch_to_snapshot(
+            PatchApplicationRequest {
+                patch,
+                step: &step,
+                high_risk_approved: false,
+                binding: &binding,
+                approval: &approval,
+                source_files: &source,
+            },
+            &mut review_policy,
+            &mut application_policy,
+        )
+        .expect("approved multi-file snapshot");
+        let mut root = WorkspaceRoot::open(&temp.0, binding()).expect("open workspace");
+
+        assert_eq!(
+            root.apply_patch_result(&source, &result, &binding)
+                .expect_err("reject symlinked second target")
+                .kind,
+            WorkspaceErrorKind::Io
+        );
+        assert_eq!(
+            fs::read(temp.0.join("src/a.rs")).expect("read first target"),
+            original_a.as_bytes()
+        );
+        assert_eq!(
+            fs::read(&outside).expect("read outside target"),
+            original_b.as_bytes()
+        );
+        assert!(
+            fs::read_dir(temp.0.join("src"))
+                .expect("read source directory")
+                .all(|entry| {
+                    entry
+                        .expect("read directory entry")
+                        .file_name()
+                        .to_str()
+                        .is_some_and(|name| name == "a.rs" || name == "b.rs")
+                }),
+            "failed preflight must clean every staged artifact"
+        );
+    }
+
+    #[test]
     fn refuses_to_apply_when_workspace_changed_after_approval() {
         let temp = TempDir::new();
         let mut source = std::collections::BTreeMap::new();
