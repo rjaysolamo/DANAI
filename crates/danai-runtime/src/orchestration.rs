@@ -833,7 +833,10 @@ mod tests {
         let root = std::env::temp_dir().join(format!(
             "danai-orchestration-not-running-{}-{}",
             std::process::id(),
-            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
         ));
         fs::create_dir_all(&root).unwrap();
         let task_store = TaskStore::open(root.join("tasks.jsonl")).unwrap();
