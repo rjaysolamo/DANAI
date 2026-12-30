@@ -679,28 +679,31 @@ fn validate_private_directory(path: &Path) -> Result<(), GitWorktreeError> {
     Ok(())
 }
 
+#[cfg(windows)]
+fn windows_git_path(path: &Path) -> Result<PathBuf, String> {
+    use std::path::Prefix;
+
+    let mut components = path.components();
+    let Some(std::path::Component::Prefix(prefix)) = components.next() else {
+        return Ok(path.to_path_buf());
+    };
+    if !matches!(prefix.kind(), Prefix::Disk(_)) {
+        return Ok(path.to_path_buf());
+    }
+    let mut normal = PathBuf::from(prefix.as_os_str());
+    for component in components {
+        normal.push(component.as_os_str());
+    }
+    Ok(normal)
+}
+
 fn git_output<I, S>(repository: &Path, args: I) -> Result<String, String>
 where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    // Git for Windows mishandles Rust's extended-length UNC spelling (\\?\\)
-    // when it needs to derive linked worktree metadata paths. Pass a normal
-    // drive-letter path to Git while retaining canonical paths for Rust-side
-    // filesystem validation.
     #[cfg(windows)]
-    let repository = {
-        use std::path::Prefix;
-
-        match repository.components().next() {
-            Some(std::path::Component::Prefix(prefix))
-                if matches!(prefix.kind(), Prefix::Disk(_)) =>
-            {
-                repository.to_path_buf()
-            }
-            _ => repository.to_path_buf(),
-        }
-    };
+    let repository = windows_git_path(repository)?;
     let output: Output = Command::new("git")
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
