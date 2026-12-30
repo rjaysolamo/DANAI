@@ -32,7 +32,7 @@ This change hardens the existing task-scoped worktree boundary without adding an
 
 ## Remaining M040 work
 
-This slice does not claim the entire milestone complete. Remaining work includes deterministic interruption and concurrent-modification tests around transaction rollback, a separately authorized commit capability with recorded commit/tree identity, and audit coverage for commit proposals. Remote Git operations must remain independently gated.
+This slice now includes a separately approved local commit capability. Commit approval is bound to the task, workspace, base revision, patch digest, and changed-path set. Before committing, the worktree must still be at its approved base revision, contain only the approved changed paths, and match the exact computed patch result. The commit is local-only and records its commit ID, tree ID, and parent revision in the returned result; the append-only audit records start, success, or failure. No push, PR creation, merge, release, or deployment is performed. Remaining work includes deterministic interruption and concurrent-modification tests around patch transaction rollback, durable operator approval persistence, and stronger end-to-end CLI orchestration. Remote Git operations must remain independently gated.
 
 ## Validation
 
