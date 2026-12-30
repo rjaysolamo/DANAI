@@ -357,6 +357,38 @@ mod tests {
     }
 
     #[test]
+    fn concurrent_consumers_can_take_an_approval_only_once() {
+        let temp = TempDir::new();
+        let store = WorkspaceCommitApprovalStore::open(temp.0.join("approval.json"))
+            .expect("open store");
+        let expected = approval();
+        store.save(&expected).expect("save approval");
+
+        let store = std::sync::Arc::new(store);
+        let first_store = std::sync::Arc::clone(&store);
+        let second_store = std::sync::Arc::clone(&store);
+        let first = std::thread::spawn(move || first_store.take());
+        let second = std::thread::spawn(move || second_store.take());
+
+        let results = [
+            first.join().expect("join first consumer"),
+            second.join().expect("join second consumer"),
+        ];
+        let successes = results.iter().filter(|result| result.is_ok()).count();
+        let missing = results
+            .iter()
+            .filter(|result| matches!(result, Err(CommitApprovalStoreError::NotFound)))
+            .count();
+
+        assert_eq!(successes, 1, "exactly one consumer receives approval");
+        assert_eq!(missing, 1, "the competing consumer observes consumption");
+        assert!(
+            results.iter().any(|result| result.as_ref().is_ok_and(|value| value == &expected)),
+            "the consumed approval must be the originally saved approval"
+        );
+    }
+
+    #[test]
     fn refuses_to_overwrite_unconsumed_approval() {
         let temp = TempDir::new();
         let store =
