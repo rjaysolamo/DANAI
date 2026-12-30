@@ -869,7 +869,10 @@ mod tests {
         let mut root = worktree.open_workspace_root().expect("open workspace");
         root.apply_patch_result(&source, &result, &patch_binding)
             .expect("apply patch");
-        drop(root);
+        // End the workspace capability's lifetime before Git inspects the worktree.
+        {
+            let _root = root;
+        }
 
         assert!(matches!(
             worktree.confirm_commit(&result, false),
@@ -915,7 +918,10 @@ mod tests {
         let mut root = worktree.open_workspace_root().expect("open workspace");
         root.apply_patch_result(&source, &result, &patch_binding)
             .expect("apply patch");
-        drop(root);
+        // End the workspace capability's lifetime before Git inspects the worktree.
+        {
+            let _root = root;
+        }
 
         let approval = worktree
             .confirm_commit(&result, true)
