@@ -91,9 +91,15 @@ impl TaskCheckpointStore {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, CheckpointStoreError> {
         let path = path.as_ref();
         let file_name = path.file_name().ok_or_else(|| {
-            CheckpointStoreError::new(CheckpointStoreErrorKind::InvalidPath, "checkpoint path has no file name")
+            CheckpointStoreError::new(
+                CheckpointStoreErrorKind::InvalidPath,
+                "checkpoint path has no file name",
+            )
         })?;
-        let parent = path.parent().filter(|value| !value.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        let parent = path
+            .parent()
+            .filter(|value| !value.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
         let parent = parent.canonicalize().map_err(|error| {
             CheckpointStoreError::new(CheckpointStoreErrorKind::InvalidPath, error.to_string())
         })?;
@@ -114,7 +120,10 @@ impl TaskCheckpointStore {
         let store = Self { path, lock: Mutex::new(lock) };
         {
             let guard = store.lock.lock().map_err(|_| {
-                CheckpointStoreError::new(CheckpointStoreErrorKind::Lock, "checkpoint lock mutex poisoned")
+                CheckpointStoreError::new(
+                    CheckpointStoreErrorKind::Lock,
+                    "checkpoint lock mutex poisoned",
+                )
             })?;
             FileExt::lock_shared(&*guard).map_err(|error| {
                 CheckpointStoreError::new(CheckpointStoreErrorKind::Lock, error.to_string())
@@ -138,10 +147,16 @@ impl TaskCheckpointStore {
             ));
         }
         let payload = std::str::from_utf8(checkpoint).map_err(|_| {
-            CheckpointStoreError::new(CheckpointStoreErrorKind::InvalidCheckpoint, "checkpoint must be UTF-8 JSON")
+            CheckpointStoreError::new(
+                CheckpointStoreErrorKind::InvalidCheckpoint,
+                "checkpoint must be UTF-8 JSON",
+            )
         })?;
         serde_json::from_slice::<serde_json::Value>(checkpoint).map_err(|_| {
-            CheckpointStoreError::new(CheckpointStoreErrorKind::InvalidCheckpoint, "checkpoint must contain valid JSON")
+            CheckpointStoreError::new(
+                CheckpointStoreErrorKind::InvalidCheckpoint,
+                "checkpoint must contain valid JSON",
+            )
         })?;
         let digest = Sha256::digest(checkpoint);
         let entry = CheckpointEntry { sha256: format!("{digest:x}"), payload: payload.to_owned() };
@@ -252,7 +267,10 @@ impl TaskCheckpointStore {
             return Ok(CheckpointDocument::default());
         }
         let document: CheckpointDocument = serde_json::from_slice(&bytes).map_err(|_| {
-            CheckpointStoreError::new(CheckpointStoreErrorKind::CorruptStore, "checkpoint store JSON is invalid")
+            CheckpointStoreError::new(
+                CheckpointStoreErrorKind::CorruptStore,
+                "checkpoint store JSON is invalid",
+            )
         })?;
         if document.schema_version != CHECKPOINT_SCHEMA_VERSION
             || serde_json::to_vec(&document).map_err(|error| {
@@ -282,7 +300,10 @@ impl TaskCheckpointStore {
 
     fn write_document(&self, document: &CheckpointDocument) -> Result<(), CheckpointStoreError> {
         let bytes = serde_json::to_vec(document).map_err(|error| {
-            CheckpointStoreError::new(CheckpointStoreErrorKind::InvalidCheckpoint, error.to_string())
+            CheckpointStoreError::new(
+                CheckpointStoreErrorKind::InvalidCheckpoint,
+                error.to_string(),
+            )
         })?;
         if bytes.len() as u64 > MAX_CHECKPOINT_STORE_BYTES {
             return Err(CheckpointStoreError::new(
@@ -292,7 +313,10 @@ impl TaskCheckpointStore {
         }
         validate_existing_file(&self.path)?;
         let timestamp = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| {
-            CheckpointStoreError::new(CheckpointStoreErrorKind::Io, "system clock is before Unix epoch")
+            CheckpointStoreError::new(
+                CheckpointStoreErrorKind::Io,
+                "system clock is before Unix epoch",
+            )
         })?.as_nanos();
         let temp_path = self.path.with_extension(format!("tmp-{}-{timestamp}", std::process::id()));
         let mut options = OpenOptions::new();
@@ -382,7 +406,8 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).expect("private directory");
+            fs::set_permissions(&root, fs::Permissions::from_mode(0o700))
+                .expect("private directory");
         }
         (root.join("checkpoints.json"), root)
     }
@@ -416,7 +441,9 @@ mod tests {
     fn rejects_oversized_checkpoint_before_write() {
         let (path, root) = paths("oversized");
         let store = TaskCheckpointStore::open(&path).expect("open checkpoint store");
-        let error = store.save(TaskId::new(), &vec![b'x'; MAX_CHECKPOINT_BYTES + 1]).expect_err("oversized");
+        let error = store
+            .save(TaskId::new(), &[b'x'; MAX_CHECKPOINT_BYTES + 1])
+            .expect_err("oversized");
         assert_eq!(error.kind, CheckpointStoreErrorKind::CheckpointTooLarge);
         drop(store);
         fs::remove_dir_all(root).expect("remove test directory");
@@ -431,7 +458,12 @@ mod tests {
         fs::write(&target, b"{}").expect("target");
         fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).expect("private target");
         symlink(&target, &path).expect("create symlink");
-        assert_eq!(TaskCheckpointStore::open(&path).expect_err("symlink").kind, CheckpointStoreErrorKind::InvalidPath);
+        assert_eq!(
+            TaskCheckpointStore::open(&path)
+                .expect_err("symlink")
+                .kind,
+            CheckpointStoreErrorKind::InvalidPath
+        );
         fs::remove_dir_all(root).expect("remove test directory");
     }
 }
