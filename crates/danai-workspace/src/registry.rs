@@ -5,7 +5,7 @@
 
 #![forbid(unsafe_code)]
 
-use super::{WorkspaceBinding, MAX_WORKSPACE_BINDING_BYTES};
+use super::{MAX_WORKSPACE_BINDING_BYTES, WorkspaceBinding};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -37,9 +37,7 @@ impl Display for WorkspaceRegistryError {
             Self::InvalidRecord => {
                 formatter.write_str("workspace registry is corrupt or unsupported")
             }
-            Self::AlreadyRegistered => {
-                formatter.write_str("task already has a workspace binding")
-            }
+            Self::AlreadyRegistered => formatter.write_str("task already has a workspace binding"),
             Self::NotFound => formatter.write_str("task has no registered workspace"),
             Self::TooLarge => formatter.write_str("workspace registry exceeds its size limit"),
             Self::Io(message) | Self::Serialization(message) | Self::Lock(message) => {
@@ -236,8 +234,7 @@ impl WorkspaceRegistry {
                 return Err(WorkspaceRegistryError::InvalidPath);
             }
         }
-        FileExt::lock_exclusive(&lock)
-            .map_err(|e| WorkspaceRegistryError::Lock(e.to_string()))?;
+        FileExt::lock_exclusive(&lock).map_err(|e| WorkspaceRegistryError::Lock(e.to_string()))?;
         let result = operation();
         let unlock =
             FileExt::unlock(&lock).map_err(|e| WorkspaceRegistryError::Lock(e.to_string()));
