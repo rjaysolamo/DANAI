@@ -44,6 +44,9 @@ pub enum AuditEventKind {
     WorkspaceRemovalStarted,
     WorkspaceRemovalFailed,
     WorkspaceRemoved,
+    CommitStarted,
+    CommitCreated,
+    CommitFailed,
     VerificationCompleted,
     RuntimeFailed,
 }
