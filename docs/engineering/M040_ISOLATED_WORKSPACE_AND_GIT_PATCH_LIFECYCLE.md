@@ -32,7 +32,7 @@ This change hardens the existing task-scoped worktree boundary without adding an
 
 ## Remaining M040 work
 
-This slice now includes a separately approved local commit capability. Commit approval is bound to the task, workspace, base revision, patch digest, and changed-path set. Before committing, the worktree must still be at its approved base revision, contain only the approved changed paths, and match the exact computed patch result. The commit is local-only and records its commit ID, tree ID, and parent revision in the returned result; the append-only audit records start, success, or failure. No push, PR creation, merge, release, or deployment is performed. Remaining work includes deterministic interruption and concurrent-modification tests around patch transaction rollback, durable operator approval persistence, and stronger end-to-end CLI orchestration. Remote Git operations must remain independently gated.
+This slice now includes a separately approved local commit capability. Commit approval is bound to the task, workspace, base revision, patch digest, and changed-path set. Before committing, the worktree must still be at its approved base revision, contain only the approved changed paths, and match the exact computed patch result. The commit is local-only and records its commit ID, tree ID, and parent revision in the returned result; the append-only audit records start, success, or failure. No push, PR creation, merge, release, or deployment is performed. Remaining work includes deterministic interruption and concurrent-modification tests around patch transaction rollback and stronger end-to-end CLI orchestration. Durable operator approval persistence and single-use commit execution are implemented and covered by workspace tests. Remote Git operations must remain independently gated.
 
 ## Durable operator commit approvals
 
@@ -46,7 +46,7 @@ The workspace crate now exposes `WorkspaceCommitApprovalStore` for persisting an
 - The caller must still pass the consumed approval to `GitWorktree::commit_approved`, which rechecks task, workspace, base revision, patch digest, changed paths, worktree state, and file contents before committing.
 - This API does not trigger a commit, push, PR, merge, release, or deployment by itself.
 
-The worktree API now also exposes `commit_approved_from_store`, which consumes the durable approval and immediately delegates to the existing full commit validation path. The approval is consumed before commit validation/execution; any failure requires fresh operator confirmation. A regression test verifies the stored approval is consumed and cannot be replayed after a successful local commit.
+The worktree API now also exposes `commit_approved_from_store`, which consumes the durable approval and immediately delegates to the existing full commit validation path. The approval is consumed before commit validation/execution; any failure requires fresh operator confirmation. Regression tests verify the stored approval is consumed and cannot be replayed after a successful local commit. Concurrent consumers are serialized by the store lock; exactly one consumer may receive a stored approval.
 
 
 ## Validation
