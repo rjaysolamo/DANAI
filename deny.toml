@@ -1,8 +1,5 @@
 [advisories]
-vulnerability = "deny"
-unmaintained = "workspace"
-yanked = "deny"
-notice = "warn"
+ignore = []
 
 [licenses]
 confidence-threshold = 0.8
