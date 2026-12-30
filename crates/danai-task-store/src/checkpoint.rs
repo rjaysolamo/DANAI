@@ -359,8 +359,52 @@ impl TaskCheckpointStore {
             let mut file = options.open(&temp_path)?;
             file.write_all(&bytes)?;
             file.sync_all()?;
+            drop(file);
             validate_existing_file(&self.path)?;
-            fs::rename(&temp_path, &self.path)?;
+
+            #[cfg(windows)]
+            {
+                // Windows does not replace an existing destination with std::fs::rename.
+                // Use the platform replace primitive so checkpoints remain atomic.
+                use std::os::windows::ffi::OsStrExt;
+                use std::ffi::OsStr;
+                use std::ptr;
+
+                #[link(name = "Kernel32")]
+                unsafe extern "system" {
+                    fn ReplaceFileW(
+                        replaced_file_name: *const u16,
+                        replacement_file_name: *const u16,
+                        backup_file_name: *const u16,
+                        replace_flags: u32,
+                        exclude: *mut core::ffi::c_void,
+                        reserved: *mut core::ffi::c_void,
+                    ) -> i32;
+                }
+
+                let destination: Vec<u16> = self.path.as_os_str().encode_wide().chain(Some(0)).collect();
+                let replacement: Vec<u16> = temp_path.as_os_str().encode_wide().chain(Some(0)).collect();
+                let replaced = unsafe {
+                    ReplaceFileW(
+                        destination.as_ptr(),
+                        replacement.as_ptr(),
+                        ptr::null(),
+                        0,
+                        ptr::null_mut(),
+                        ptr::null_mut(),
+                    )
+                };
+                if replaced == 0 {
+                    return Err(std::io::Error::last_os_error().into());
+                }
+            }
+
+            #[cfg(not(windows))]
+            {
+                fs::rename(&temp_path, &self.path)?;
+            }
+
+            #[cfg(unix)]
             if let Some(parent) = self.path.parent() {
                 File::open(parent)?.sync_all()?;
             }
