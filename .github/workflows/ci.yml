@@ -124,6 +124,12 @@ jobs:
           cargo run --locked -p danai -- task verify --store "$task_store"
       - name: Smoke test task-scoped verification CLI help
         run: cargo run --locked -p danai -- task run-verification --help
+      - name: Smoke test task recovery CLI
+        run: |
+          task_store="$RUNNER_TEMP/danai-task-recovery.jsonl"
+          checkpoint_store="$RUNNER_TEMP/danai-task-checkpoints.json"
+          cargo run --locked -p danai -- task create --store "$task_store" --description "CI recovery smoke task" --actor ci >/dev/null
+          cargo run --locked -p danai -- task recover --store "$task_store" --checkpoints "$checkpoint_store" | jq -e '.recovered_task_count == 0 and .dispatch_resumed == false'
       - name: Smoke test persistent task lifecycle CLI
         run: |
           task_store="$RUNNER_TEMP/danai-task-ledger.jsonl"
