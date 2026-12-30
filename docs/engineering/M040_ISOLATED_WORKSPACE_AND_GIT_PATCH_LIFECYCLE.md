@@ -46,7 +46,7 @@ The workspace crate now exposes `WorkspaceCommitApprovalStore` for persisting an
 - The caller must still pass the consumed approval to `GitWorktree::commit_approved`, which rechecks task, workspace, base revision, patch digest, changed paths, worktree state, and file contents before committing.
 - This API does not trigger a commit, push, PR, merge, release, or deployment by itself.
 
-The store is an explicit persistence primitive; CLI orchestration and interruption/concurrent-modification coverage remain follow-up work. The local commit capability continues to require a fresh operator confirmation for each commit attempt.
+The worktree API now also exposes `commit_approved_from_store`, which consumes the durable approval and immediately delegates to the existing full commit validation path. The approval is consumed before commit validation/execution; any failure requires fresh operator confirmation. A regression test verifies the stored approval is consumed and cannot be replayed after a successful local commit.
 
 
 ## Validation

@@ -15,7 +15,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use super::{MAX_WORKSPACE_BINDING_BYTES, WorkspaceBinding};
+use super::{MAX_WORKSPACE_BINDING_BYTES, WorkspaceBinding, WorkspaceCommitApprovalStore};
 use danai_audit::{AuditEvent, AuditEventKind, AuditLog, AuditOutcome};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,6 +28,7 @@ pub enum GitWorktreeError {
     EscapedWorkspace,
     IdentityMismatch,
     Audit(String),
+    ApprovalStore(String),
     Git(String),
     Io(String),
 }
@@ -48,6 +49,9 @@ impl Display for GitWorktreeError {
                 "worktree identity or base revision no longer matches its binding"
             ),
             Self::Audit(message) => write!(f, "workspace audit failed: {message}"),
+            Self::ApprovalStore(message) => {
+                write!(f, "workspace commit approval store failed: {message}")
+            }
             Self::Git(message) | Self::Io(message) => f.write_str(message),
         }
     }
@@ -452,6 +456,21 @@ impl GitWorktree {
         }
     }
 
+    /// Consumes a durable, explicitly confirmed approval before attempting the
+    /// local commit. If validation or commit fails, the approval stays consumed
+    /// and the operator must confirm again; no restart path restores authority.
+    pub fn commit_approved_from_store(
+        &self,
+        result: &danai_patch::PatchApplicationResult,
+        approvals: &WorkspaceCommitApprovalStore,
+        audit: &AuditLog,
+    ) -> Result<WorkspaceCommit, GitWorktreeError> {
+        let approval = approvals
+            .take()
+            .map_err(|error| GitWorktreeError::ApprovalStore(error.to_string()))?;
+        self.commit_approved(result, &approval, audit)
+    }
+
     /// Removes this worktree only after a durable audit start record.
     /// The operation remains non-forcing; failed removal is recorded when possible.
     pub fn remove_audited(self, audit: &AuditLog) -> Result<(), GitWorktreeError> {
@@ -829,6 +848,52 @@ mod tests {
         assert_eq!(
             fs::read_to_string(worktree.path().join("source.txt")).expect("read committed file"),
             "base\napproved\n"
+        );
+        assert_eq!(
+            AuditLog::verify(&audit_path)
+                .expect("verify audit")
+                .record_count,
+            2
+        );
+    }
+
+    #[test]
+    fn commits_from_single_use_durable_approval() {
+        let (_temp, repository, parent, binding) = fixture();
+        let worktree =
+            GitWorktree::create(&repository, &parent, binding.clone()).expect("create worktree");
+        let (source, patch_binding, result) = approved_result(&binding);
+        let mut root = worktree.open_workspace_root().expect("open workspace");
+        root.apply_patch_result(&source, &result, &patch_binding)
+            .expect("apply patch");
+        drop(root);
+
+        let approval = worktree
+            .confirm_commit(&result, true)
+            .expect("explicitly confirm commit");
+        let approval_path = parent.join("commit-approval.json");
+        let approvals =
+            WorkspaceCommitApprovalStore::open(&approval_path).expect("open approval store");
+        approvals.save(&approval).expect("persist approval");
+        let audit_path = parent.join("durable-commit-audit.jsonl");
+        let audit = AuditLog::open(&audit_path).expect("open audit");
+
+        let commit = worktree
+            .commit_approved_from_store(&result, &approvals, &audit)
+            .expect("commit using durable approval");
+
+        assert_eq!(commit.parent_revision, binding.base_revision);
+        assert_eq!(
+            git(worktree.path(), &["rev-parse", "HEAD"]),
+            commit.commit_id
+        );
+        assert!(
+            !approval_path.exists(),
+            "approval is consumed before commit"
+        );
+        assert_eq!(
+            approvals.take().expect_err("approval cannot be replayed"),
+            super::super::CommitApprovalStoreError::NotFound
         );
         assert_eq!(
             AuditLog::verify(&audit_path)
