@@ -6,6 +6,12 @@
 
 #![forbid(unsafe_code)]
 
+pub mod checkpoint;
+pub use checkpoint::{
+    CheckpointStoreError, CheckpointStoreErrorKind, TaskCheckpointStore,
+    MAX_CHECKPOINT_BYTES, MAX_CHECKPOINT_STORE_BYTES,
+};
+
 use danai_core::{AuditEventId, TaskAuditEvent, TaskEvent, TaskId, TaskStatus, TaskSummary};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
