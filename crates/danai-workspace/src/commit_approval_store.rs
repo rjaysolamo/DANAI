@@ -238,3 +238,89 @@ fn validate_private_directory(path: &Path) -> Result<(), CommitApprovalStoreErro
     }
     Ok(())
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new() -> Self {
+            let id = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!("danai-approval-store-{}-{id}", std::process::id()));
+            fs::create_dir(&path).expect("create temporary directory");
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).expect("restrict directory");
+            }
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn approval() -> WorkspaceCommitApproval {
+        WorkspaceCommitApproval {
+            task_id: "task-1".to_owned(),
+            base_revision: "a".repeat(40),
+            workspace_id: "workspace-1".to_owned(),
+            patch_digest: "b".repeat(64),
+            changed_paths: vec!["src/lib.rs".to_owned()],
+        }
+    }
+
+    #[test]
+    fn saves_and_consumes_approval_once() {
+        let temp = TempDir::new();
+        let store = WorkspaceCommitApprovalStore::open(temp.0.join("approval.json")).expect("open store");
+        let expected = approval();
+
+        store.save(&expected).expect("save approval");
+        assert_eq!(store.take().expect("take approval"), expected);
+        assert_eq!(store.take().expect_err("approval is single use"), CommitApprovalStoreError::NotFound);
+    }
+
+    #[test]
+    fn refuses_to_overwrite_unconsumed_approval() {
+        let temp = TempDir::new();
+        let store = WorkspaceCommitApprovalStore::open(temp.0.join("approval.json")).expect("open store");
+        store.save(&approval()).expect("save approval");
+
+        assert_eq!(store.save(&approval()).expect_err("do not overwrite"), CommitApprovalStoreError::AlreadyExists);
+    }
+
+    #[test]
+    fn rejects_corrupt_approval_without_consuming_it() {
+        let temp = TempDir::new();
+        let path = temp.0.join("approval.json");
+        let store = WorkspaceCommitApprovalStore::open(&path).expect("open store");
+        store.save(&approval()).expect("save approval");
+        let mut bytes = fs::read(&path).expect("read approval");
+        let last = bytes.len() - 3;
+        bytes[last] = if bytes[last] == b'0' { b'1' } else { b'0' };
+        fs::write(&path, bytes).expect("corrupt approval");
+
+        assert_eq!(store.take().expect_err("reject corruption"), CommitApprovalStoreError::InvalidRecord);
+        assert!(path.exists(), "corrupt approval remains for operator investigation");
+    }
+
+    #[test]
+    fn rejects_unsafe_approval_paths() {
+        let temp = TempDir::new();
+        let mut invalid = approval();
+        invalid.changed_paths = vec!["../outside".to_owned()];
+        let store = WorkspaceCommitApprovalStore::open(temp.0.join("approval.json")).expect("open store");
+
+        assert_eq!(store.save(&invalid).expect_err("reject traversal"), CommitApprovalStoreError::InvalidRecord);
+    }
+}
