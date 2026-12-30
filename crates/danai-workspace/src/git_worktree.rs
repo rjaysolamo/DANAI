@@ -684,6 +684,23 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
+    // Git for Windows mishandles Rust's extended-length UNC spelling (\\?\\)
+    // when it needs to derive linked worktree metadata paths. Pass a normal
+    // drive-letter path to Git while retaining canonical paths for Rust-side
+    // filesystem validation.
+    #[cfg(windows)]
+    let repository = {
+        use std::path::Prefix;
+
+        match repository.components().next() {
+            Some(std::path::Component::Prefix(prefix))
+                if matches!(prefix.kind(), Prefix::Disk(_)) =>
+            {
+                repository.to_path_buf()
+            }
+            _ => repository.to_path_buf(),
+        }
+    };
     let output: Output = Command::new("git")
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
