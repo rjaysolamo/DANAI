@@ -140,6 +140,9 @@ impl TaskCheckpointStore {
         let payload = std::str::from_utf8(checkpoint).map_err(|_| {
             CheckpointStoreError::new(CheckpointStoreErrorKind::InvalidCheckpoint, "checkpoint must be UTF-8 JSON")
         })?;
+        serde_json::from_slice::<serde_json::Value>(checkpoint).map_err(|_| {
+            CheckpointStoreError::new(CheckpointStoreErrorKind::InvalidCheckpoint, "checkpoint must contain valid JSON")
+        })?;
         let digest = Sha256::digest(checkpoint);
         let entry = CheckpointEntry { sha256: format!("{digest:x}"), payload: payload.to_owned() };
         self.with_exclusive(|document| {
