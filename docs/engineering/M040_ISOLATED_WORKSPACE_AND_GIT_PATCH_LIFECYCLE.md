@@ -34,6 +34,21 @@ This change hardens the existing task-scoped worktree boundary without adding an
 
 This slice now includes a separately approved local commit capability. Commit approval is bound to the task, workspace, base revision, patch digest, and changed-path set. Before committing, the worktree must still be at its approved base revision, contain only the approved changed paths, and match the exact computed patch result. The commit is local-only and records its commit ID, tree ID, and parent revision in the returned result; the append-only audit records start, success, or failure. No push, PR creation, merge, release, or deployment is performed. Remaining work includes deterministic interruption and concurrent-modification tests around patch transaction rollback, durable operator approval persistence, and stronger end-to-end CLI orchestration. Remote Git operations must remain independently gated.
 
+## Durable operator commit approvals
+
+The workspace crate now exposes `WorkspaceCommitApprovalStore` for persisting an approval returned by the explicit `GitWorktree::confirm_commit` operation.
+
+- The store is bound to a caller-selected file beneath an existing private directory; approval files and lock files are private on Unix.
+- Records are size-bounded, versioned, reject unknown fields, and include a SHA-256 integrity digest to detect accidental or partial corruption. The digest is not an authentication mechanism; filesystem permissions and the caller's explicit confirmation flow remain the trust boundary.
+- Saving never overwrites an existing unconsumed approval.
+- `take` verifies the record and removes it before returning the approval. This makes the stored approval single-use. If the process stops after consumption but before the local commit, the operator must confirm again; recovery never silently restores commit authority.
+- A corrupt record is rejected and retained for operator investigation.
+- The caller must still pass the consumed approval to `GitWorktree::commit_approved`, which rechecks task, workspace, base revision, patch digest, changed paths, worktree state, and file contents before committing.
+- This API does not trigger a commit, push, PR, merge, release, or deployment by itself.
+
+The store is an explicit persistence primitive; CLI orchestration and interruption/concurrent-modification coverage remain follow-up work. The local commit capability continues to require a fresh operator confirmation for each commit attempt.
+
+
 ## Validation
 
 Run in CI:
