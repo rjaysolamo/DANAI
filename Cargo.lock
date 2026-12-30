@@ -328,6 +328,7 @@ dependencies = [
  "danai-runtime",
  "danai-task-store",
  "danai-worker",
+ "danai-workspace",
  "libc",
  "serde_json",
  "sha2",

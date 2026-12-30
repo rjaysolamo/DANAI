@@ -24,6 +24,7 @@ use danai_runtime::orchestration::{PlanOrchestrator, StepState};
 use danai_runtime::{AgentRuntime, DEFAULT_MAX_OUTPUT_TOKENS, RuntimeLimits};
 use danai_task_store::{TaskCheckpointStore, TaskStore};
 use danai_worker::{SandboxConfig, VerificationWorker};
+use danai_workspace::{GitWorktree, WorkspaceBinding};
 use sha2::{Digest, Sha256};
 use std::fs::{self, OpenOptions};
 use std::io::Read;
@@ -311,11 +312,59 @@ enum TaskCommand {
     },
     /// Run the plan-declared verification checks for a running task.
     RunVerification(Box<TaskVerificationArgs>),
+    /// Create and inspect isolated task worktrees.
+    Workspace {
+        #[command(subcommand)]
+        command: TaskWorkspaceCommand,
+    },
     /// Verify the complete task ledger hash chain and lifecycle history.
     Verify {
         /// Path to the persistent task ledger.
         #[arg(long)]
         store: PathBuf,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum TaskWorkspaceCommand {
+    /// Create a detached task worktree and durably audit its creation.
+    Create {
+        /// Source Git repository.
+        #[arg(long)]
+        repository: PathBuf,
+        /// Existing private directory that will contain task worktrees.
+        #[arg(long)]
+        parent: PathBuf,
+        /// Persistent task identifier.
+        #[arg(long)]
+        task_id: String,
+        /// Full Git commit object ID to pin as the workspace base.
+        #[arg(long)]
+        base_revision: String,
+        /// Stable workspace identifier.
+        #[arg(long)]
+        workspace_id: String,
+        /// Audit log path; its parent directory must already exist.
+        #[arg(long)]
+        audit_log: PathBuf,
+    },
+    /// Reopen and inspect an existing task worktree without modifying it.
+    Inspect {
+        /// Source Git repository.
+        #[arg(long)]
+        repository: PathBuf,
+        /// Existing private directory containing task worktrees.
+        #[arg(long)]
+        parent: PathBuf,
+        /// Persistent task identifier.
+        #[arg(long)]
+        task_id: String,
+        /// Full Git commit object ID pinned when the workspace was created.
+        #[arg(long)]
+        base_revision: String,
+        /// Stable workspace identifier.
+        #[arg(long)]
+        workspace_id: String,
     },
 }
 
@@ -730,6 +779,59 @@ fn main() -> Result<()> {
                     }))?
                 );
             }
+            TaskCommand::Workspace { command } => match command {
+                TaskWorkspaceCommand::Create {
+                    repository,
+                    parent,
+                    task_id,
+                    base_revision,
+                    workspace_id,
+                    audit_log,
+                } => {
+                    let binding = WorkspaceBinding {
+                        task_id,
+                        base_revision,
+                        workspace_id,
+                    };
+                    let audit = AuditLog::open(&audit_log)?;
+                    let worktree =
+                        GitWorktree::create_audited(&repository, &parent, binding, &audit)?;
+                    let state = worktree.inspect()?;
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "path": worktree.path(),
+                            "binding": worktree.binding(),
+                            "state": state,
+                            "created": true,
+                        }))?
+                    );
+                }
+                TaskWorkspaceCommand::Inspect {
+                    repository,
+                    parent,
+                    task_id,
+                    base_revision,
+                    workspace_id,
+                } => {
+                    let binding = WorkspaceBinding {
+                        task_id,
+                        base_revision,
+                        workspace_id,
+                    };
+                    let worktree = GitWorktree::open_existing(&repository, &parent, binding)?;
+                    let state = worktree.inspect()?;
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "path": worktree.path(),
+                            "binding": worktree.binding(),
+                            "state": state,
+                            "created": false,
+                        }))?
+                    );
+                }
+            },
             TaskCommand::RunVerification(args) => {
                 let TaskVerificationArgs {
                     store: store_path,

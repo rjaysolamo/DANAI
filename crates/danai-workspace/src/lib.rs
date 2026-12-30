@@ -8,6 +8,7 @@
 
 use danai_audit::{AuditEvent, AuditEventKind, AuditLog, AuditOutcome};
 use danai_patch::{MAX_PATCH_FILES, PatchApplicationBinding, PatchApplicationResult};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::fmt::{Display, Formatter};
@@ -18,7 +19,8 @@ pub const MAX_WORKSPACE_FILE_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_WORKSPACE_SNAPSHOT_FILES: usize = 4_096;
 pub const MAX_WORKSPACE_SNAPSHOT_BYTES: usize = 64 * 1024 * 1024;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WorkspaceBinding {
     pub task_id: String,
     pub base_revision: String,
