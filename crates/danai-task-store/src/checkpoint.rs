@@ -336,7 +336,7 @@ impl TaskCheckpointStore {
         }
         validate_existing_file(&self.path)?;
         let parent = self.path.parent().unwrap_or_else(|| Path::new("."));
-        let write_result = (|| -> Result<(), CheckpointStoreError> {
+        (|| -> Result<(), CheckpointStoreError> {
             let mut temp_file = tempfile::Builder::new()
                 .prefix(".danai-checkpoint-")
                 .tempfile_in(parent)?;
@@ -354,8 +354,7 @@ impl TaskCheckpointStore {
             #[cfg(unix)]
             File::open(parent)?.sync_all()?;
             Ok(())
-        })();
-        write_result
+        })()
     }
 }
 
