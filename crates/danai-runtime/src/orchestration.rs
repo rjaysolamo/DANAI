@@ -154,9 +154,16 @@ impl Display for OrchestrationError {
             Self::StepNotRunning => write!(formatter, "plan step is not currently running"),
             Self::InvalidTimestamp => write!(formatter, "timestamp is invalid or moved backwards"),
             Self::AlreadyTerminal => write!(formatter, "orchestration run is already terminal"),
-            Self::TaskNotRunning => write!(formatter, "task must be running to persist or restore an orchestration checkpoint"),
-            Self::MissingCheckpoint => write!(formatter, "task has no persisted orchestration checkpoint"),
-            Self::Persistence(message) => write!(formatter, "orchestration checkpoint persistence failed: {message}"),
+            Self::TaskNotRunning => write!(
+                formatter,
+                "task must be running to persist or restore an orchestration checkpoint"
+            ),
+            Self::MissingCheckpoint => {
+                write!(formatter, "task has no persisted orchestration checkpoint")
+            }
+            Self::Persistence(message) => {
+                write!(formatter, "orchestration checkpoint persistence failed: {message}")
+            }
         }
     }
 }
