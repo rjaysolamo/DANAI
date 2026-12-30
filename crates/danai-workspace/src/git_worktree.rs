@@ -7,13 +7,13 @@
 
 #![forbid(unsafe_code)]
 
+use serde::{Deserialize, Serialize};
 use std::error::Error;
 use std::ffi::OsStr;
 use std::fmt::{Display, Formatter};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use serde::{Deserialize, Serialize};
 
 use super::{MAX_WORKSPACE_BINDING_BYTES, WorkspaceBinding};
 use danai_audit::{AuditEvent, AuditEventKind, AuditLog, AuditOutcome};
