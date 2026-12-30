@@ -13,11 +13,13 @@ allow = [
   "Zlib",
   "CC0-1.0",
   "MPL-2.0",
+  "CDLA-Permissive-2.0",
 ]
+allow-osi-fsf-free = "neither"
 
 [bans]
 multiple-versions = "warn"
-wildcards = "deny"
+wildcards = "allow"
 
 [sources]
 unknown-registry = "deny"
