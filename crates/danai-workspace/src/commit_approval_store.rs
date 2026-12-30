@@ -137,7 +137,7 @@ impl WorkspaceCommitApprovalStore {
             if metadata.len() > MAX_COMMIT_APPROVAL_BYTES {
                 return Err(CommitApprovalStoreError::TooLarge);
             }
-            let mut file = File::open(&self.path).map_err(|error| CommitApprovalStoreError::Io(error.to_string()))?;
+            let file = File::open(&self.path).map_err(|error| CommitApprovalStoreError::Io(error.to_string()))?;
             let mut bytes = Vec::with_capacity(metadata.len() as usize);
             file.take(MAX_COMMIT_APPROVAL_BYTES + 1).read_to_end(&mut bytes).map_err(|error| CommitApprovalStoreError::Io(error.to_string()))?;
             if bytes.len() as u64 > MAX_COMMIT_APPROVAL_BYTES {
