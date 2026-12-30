@@ -819,7 +819,7 @@ mod tests {
             binding.base_revision
         );
         assert_eq!(
-            git(&worktree.path(), &["rev-parse", "HEAD"]),
+            git(worktree.path(), &["rev-parse", "HEAD"]),
             commit.commit_id
         );
         assert_eq!(
