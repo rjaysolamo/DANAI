@@ -359,8 +359,8 @@ mod tests {
     #[test]
     fn concurrent_consumers_can_take_an_approval_only_once() {
         let temp = TempDir::new();
-        let store = WorkspaceCommitApprovalStore::open(temp.0.join("approval.json"))
-            .expect("open store");
+        let store =
+            WorkspaceCommitApprovalStore::open(temp.0.join("approval.json")).expect("open store");
         let expected = approval();
         store.save(&expected).expect("save approval");
 
@@ -383,7 +383,9 @@ mod tests {
         assert_eq!(successes, 1, "exactly one consumer receives approval");
         assert_eq!(missing, 1, "the competing consumer observes consumption");
         assert!(
-            results.iter().any(|result| result.as_ref().is_ok_and(|value| value == &expected)),
+            results
+                .iter()
+                .any(|result| result.as_ref().is_ok_and(|value| value == &expected)),
             "the consumed approval must be the originally saved approval"
         );
     }
