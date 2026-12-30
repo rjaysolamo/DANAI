@@ -1294,6 +1294,9 @@ mod tests {
     }
 }
 
+mod commit_approval_store;
+pub use commit_approval_store::{CommitApprovalStoreError, WorkspaceCommitApprovalStore, MAX_COMMIT_APPROVAL_BYTES};
+
 mod git_worktree;
 pub use git_worktree::{
     GitWorktree, GitWorktreeError, GitWorktreeState, WorkspaceCommit, WorkspaceCommitApproval,
