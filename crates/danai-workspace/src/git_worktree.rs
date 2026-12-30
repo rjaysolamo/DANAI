@@ -7,6 +7,7 @@
 
 #![forbid(unsafe_code)]
 
+use serde::{Deserialize, Serialize};
 use std::error::Error;
 use std::ffi::OsStr;
 use std::fmt::{Display, Formatter};
@@ -74,13 +75,14 @@ pub struct GitWorktreeState {
 }
 
 /// In-memory approval for one exact, integrity-checked patch result.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WorkspaceCommitApproval {
-    task_id: String,
-    base_revision: String,
-    workspace_id: String,
-    patch_digest: String,
-    changed_paths: Vec<String>,
+    pub(crate) task_id: String,
+    pub(crate) base_revision: String,
+    pub(crate) workspace_id: String,
+    pub(crate) patch_digest: String,
+    pub(crate) changed_paths: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
