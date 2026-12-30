@@ -1570,6 +1570,80 @@ mod tests {
     }
 
     #[test]
+    fn concurrent_invocation_race_never_exceeds_registry_limit() {
+        use std::sync::{Barrier, Condvar, Mutex, mpsc};
+        use std::thread;
+
+        const LIMIT: usize = 4;
+        const WORKERS: usize = 32;
+
+        let registry = Arc::new(
+            CapabilityRegistry::with_max_concurrent_invocations(LIMIT)
+                .expect("valid concurrency limit"),
+        );
+        let start = Arc::new(Barrier::new(WORKERS + 1));
+        let release = Arc::new((Mutex::new(false), Condvar::new()));
+        let (result_sender, result_receiver) = mpsc::channel();
+        let mut handles = Vec::with_capacity(WORKERS);
+
+        for _ in 0..WORKERS {
+            let registry = Arc::clone(&registry);
+            let start = Arc::clone(&start);
+            let release = Arc::clone(&release);
+            let result_sender = result_sender.clone();
+            handles.push(thread::spawn(move || {
+                start.wait();
+                match registry.acquire_invocation() {
+                    Ok(permit) => {
+                        result_sender.send(true).expect("send acquired result");
+                        let (lock, condition) = &*release;
+                        let mut released = lock.lock().expect("release lock");
+                        while !*released {
+                            released = condition.wait(released).expect("wait for release");
+                        }
+                        drop(permit);
+                    }
+                    Err(ToolGatewayError::Busy) => {
+                        result_sender.send(false).expect("send rejected result");
+                    }
+                    Err(error) => panic!("unexpected permit acquisition error: {error}"),
+                }
+            }));
+        }
+        drop(result_sender);
+
+        start.wait();
+        let mut acquired = 0;
+        for _ in 0..WORKERS {
+            if result_receiver.recv().expect("receive worker result") {
+                acquired += 1;
+            }
+        }
+
+        assert!(
+            acquired > 0,
+            "at least one concurrent invocation must acquire a permit"
+        );
+        assert!(
+            acquired <= LIMIT,
+            "accepted {acquired} invocations with a configured limit of {LIMIT}"
+        );
+
+        let (lock, condition) = &*release;
+        *lock.lock().expect("release lock") = true;
+        condition.notify_all();
+
+        for handle in handles {
+            handle.join().expect("worker thread");
+        }
+        assert_eq!(
+            registry.active_invocations.load(Ordering::Acquire),
+            0,
+            "all invocation permits must be released"
+        );
+    }
+
+    #[test]
     fn rejects_duplicate_registration_and_oversized_input() {
         let registry = CapabilityRegistry::new();
         registry
