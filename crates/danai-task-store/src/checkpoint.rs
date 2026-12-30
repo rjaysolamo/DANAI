@@ -215,7 +215,14 @@ impl TaskCheckpointStore {
 
     fn read_document(&self) -> Result<CheckpointDocument, CheckpointStoreError> {
         validate_existing_file(&self.path)?;
-        let mut file = match File::open(&self.path) {
+        let mut options = OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NOFOLLOW);
+        }
+        let mut file = match options.open(&self.path) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(CheckpointDocument::default());
