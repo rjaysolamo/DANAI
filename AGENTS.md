@@ -10,6 +10,14 @@ These instructions apply to all automated and human-assisted changes in DANAI.
 4. Check repository status and preserve unrelated user work.
 5. Do not overwrite, delete, or reformat unrelated files.
 
+## Product-first development
+
+- Always prioritize developing a functional, usable product and delivering its core end-to-end capabilities before spending time on refinement, polish, or premature optimization.
+- Identify the smallest valuable product outcome, implement it as a complete working slice, and validate that it solves the intended problem.
+- Defer nonessential abstractions, architectural embellishments, cosmetic improvements, and speculative features until the core product works and provides real value.
+- This priority does not excuse shortcuts in security, safety, correctness, data integrity, reliability, or essential testing. Build the core product with these requirements in place from the start; refine nonessential aspects later.
+- When planning work, distinguish product-critical requirements from optional refinement, keep scope focused on the next usable milestone, and make the trade-offs explicit in the completion report.
+
 ## Engineering rules
 
 - Keep domain logic independent of provider SDKs, network clients, and user interfaces.
