@@ -15,7 +15,6 @@ allow = [
   "MPL-2.0",
   "CDLA-Permissive-2.0",
 ]
-allow-osi-fsf-free = "neither"
 
 [bans]
 multiple-versions = "warn"
