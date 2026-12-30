@@ -47,6 +47,7 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - name: Validate locked workspace metadata
+        shell: bash
         run: cargo metadata --locked --format-version 1 > /dev/null
       - name: Cache cargo-audit
         id: cargo-audit-cache
@@ -197,6 +198,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Validate locked workspace metadata
+        shell: bash
         run: cargo metadata --locked --format-version 1 > /dev/null
       - name: Check workspace
         shell: bash
