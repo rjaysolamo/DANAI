@@ -5,7 +5,7 @@
 
 #![forbid(unsafe_code)]
 
-use super::git_worktree::WorkspaceCommitApproval;
+use super::WorkspaceCommitApproval;
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
