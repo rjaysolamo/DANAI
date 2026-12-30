@@ -449,7 +449,12 @@ dependencies = [
  "danai-patch",
  "danai-planner",
  "danai-policy",
+ "fs2",
+ "libc",
  "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]
