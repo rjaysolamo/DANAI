@@ -70,7 +70,8 @@ pub struct GitWorktree {
 }
 
 /// Bounded metadata about the current task worktree; no file contents are read.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GitWorktreeState {
     pub base_revision: String,
     pub head_revision: String,
