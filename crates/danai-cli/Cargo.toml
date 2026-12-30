@@ -28,5 +28,6 @@ danai-policy = { path = "../danai-policy" }
 libc.workspace = true
 danai-worker = { path = "../danai-worker" }
 danai-task-store = { path = "../danai-task-store" }
+danai-workspace = { path = "../danai-workspace" }
 danai-core = { path = "../danai-core" }
 sha2.workspace = true
