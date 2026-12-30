@@ -456,8 +456,6 @@ impl GitWorktree {
         }
     }
 
-
-
     /// Consumes a durable, explicitly confirmed approval before attempting the
     /// local commit. If validation or commit fails, the approval stays consumed
     /// and the operator must confirm again; no restart path restores authority.
@@ -858,8 +856,6 @@ mod tests {
             2
         );
     }
-
-
 
     #[test]
     fn commits_from_single_use_durable_approval() {
