@@ -20,8 +20,9 @@ use danai_policy::{
 };
 use danai_provider_openai::{http::OpenAiHttpTransport, responses::OpenAiResponsesProvider};
 use danai_repository::{RepositoryScanner, ScanOptions};
+use danai_runtime::orchestration::{PlanOrchestrator, StepState};
 use danai_runtime::{AgentRuntime, DEFAULT_MAX_OUTPUT_TOKENS, RuntimeLimits};
-use danai_task_store::TaskStore;
+use danai_task_store::{TaskCheckpointStore, TaskStore};
 use danai_worker::{SandboxConfig, VerificationWorker};
 use sha2::{Digest, Sha256};
 use std::fs::{self, OpenOptions};
@@ -298,6 +299,15 @@ enum TaskCommand {
         /// Optional bounded correlation identifier.
         #[arg(long)]
         correlation_id: Option<String>,
+    },
+    /// Recover durable orchestration checkpoints for every running task.
+    Recover {
+        /// Path to the persistent task ledger.
+        #[arg(long)]
+        store: PathBuf,
+        /// Path to the task-scoped orchestration checkpoint store.
+        #[arg(long)]
+        checkpoints: PathBuf,
     },
     /// Run the plan-declared verification checks for a running task.
     RunVerification(Box<TaskVerificationArgs>),
@@ -681,6 +691,44 @@ fn main() -> Result<()> {
                 let store = TaskStore::open_existing(&store_path)?;
                 let task = store.transition(task_id, event.into(), actor, correlation_id)?;
                 println!("{}", serde_json::to_string_pretty(&task)?);
+            }
+            TaskCommand::Recover {
+                store: store_path,
+                checkpoints: checkpoint_path,
+            } => {
+                let store = TaskStore::open_existing(&store_path)?;
+                let checkpoints = TaskCheckpointStore::open(&checkpoint_path)?;
+                let recovered =
+                    PlanOrchestrator::recover_running_tasks(&store, &checkpoints)?;
+                let tasks = recovered
+                    .into_iter()
+                    .map(|(task, scheduler)| {
+                        let in_flight_steps: Vec<_> = scheduler
+                            .step_states()
+                            .iter()
+                            .filter_map(|(step_id, state)| {
+                                matches!(state, StepState::Running { .. })
+                                    .then_some(step_id.clone())
+                            })
+                            .collect();
+                        serde_json::json!({
+                            "task": task,
+                            "run_status": scheduler.status(),
+                            "step_states": scheduler.step_states(),
+                            "in_flight_steps": in_flight_steps,
+                            "requires_side_effect_reconciliation": !in_flight_steps.is_empty(),
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "recovered_task_count": tasks.len(),
+                        "tasks": tasks,
+                        "dispatch_resumed": false,
+                        "operator_action": "Reconcile every in-flight side effect before redispatching or completing its step.",
+                    }))?
+                );
             }
             TaskCommand::RunVerification(args) => {
                 let TaskVerificationArgs {
