@@ -13,6 +13,7 @@ use std::fmt::{Display, Formatter};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use serde::{Deserialize, Serialize};
 
 use super::{MAX_WORKSPACE_BINDING_BYTES, WorkspaceBinding};
 use danai_audit::{AuditEvent, AuditEventKind, AuditLog, AuditOutcome};
@@ -74,13 +75,14 @@ pub struct GitWorktreeState {
 }
 
 /// In-memory approval for one exact, integrity-checked patch result.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WorkspaceCommitApproval {
-    task_id: String,
-    base_revision: String,
-    workspace_id: String,
-    patch_digest: String,
-    changed_paths: Vec<String>,
+    pub(crate) task_id: String,
+    pub(crate) base_revision: String,
+    pub(crate) workspace_id: String,
+    pub(crate) patch_digest: String,
+    pub(crate) changed_paths: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
