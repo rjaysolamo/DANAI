@@ -324,18 +324,29 @@ impl GitWorktree {
         }
         let status = git_output(
             &self.path,
-            ["--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=all"],
-        ).map_err(GitWorktreeError::Git)?;
+            [
+                "--no-optional-locks",
+                "status",
+                "--porcelain=v1",
+                "--untracked-files=all",
+            ],
+        )
+        .map_err(GitWorktreeError::Git)?;
         let changed: Vec<&str> = status.lines().filter(|line| !line.is_empty()).collect();
         if changed.len() != approval.changed_paths.len()
             || approval.changed_paths.iter().any(|path| {
-                !changed.iter().any(|line| line.get(3..).is_some_and(|reported| reported == path))
+                !changed
+                    .iter()
+                    .any(|line| line.get(3..).is_some_and(|reported| reported == path))
             })
         {
             return Err(GitWorktreeError::IdentityMismatch);
         }
         for path in &approval.changed_paths {
-            let expected = result.files().get(path).ok_or(GitWorktreeError::IdentityMismatch)?;
+            let expected = result
+                .files()
+                .get(path)
+                .ok_or(GitWorktreeError::IdentityMismatch)?;
             let actual = fs::read(self.path.join(path))
                 .map_err(|error| GitWorktreeError::Io(error.to_string()))?;
             if actual != expected.as_bytes() {
@@ -344,15 +355,21 @@ impl GitWorktree {
         }
 
         let step_id = audit_step_id(&self.binding.task_id);
-        audit.append(AuditEvent {
-            kind: AuditEventKind::CommitStarted,
-            outcome: AuditOutcome::Allowed,
-            step_id: step_id.clone(),
-            resource_path: None,
-            input_bytes: 0,
-            output_bytes: 0,
-            duration_ms: 0,
-        }).map_err(|error| GitWorktreeError::Audit(format!("commit was not started because its audit record failed: {error}")))?;
+        audit
+            .append(AuditEvent {
+                kind: AuditEventKind::CommitStarted,
+                outcome: AuditOutcome::Allowed,
+                step_id: step_id.clone(),
+                resource_path: None,
+                input_bytes: 0,
+                output_bytes: 0,
+                duration_ms: 0,
+            })
+            .map_err(|error| {
+                GitWorktreeError::Audit(format!(
+                    "commit was not started because its audit record failed: {error}"
+                ))
+            })?;
 
         let operation = (|| {
             let mut args: Vec<&OsStr> = vec![OsStr::new("add"), OsStr::new("--")];
@@ -361,34 +378,61 @@ impl GitWorktree {
             git_output(&self.path, args).map_err(GitWorktreeError::Git)?;
             let staged = git_output(&self.path, ["diff", "--cached", "--name-only", "-z"])
                 .map_err(GitWorktreeError::Git)?;
-            let staged_paths: Vec<&str> = staged.split('\0').filter(|path| !path.is_empty()).collect();
+            let staged_paths: Vec<&str> =
+                staged.split('\0').filter(|path| !path.is_empty()).collect();
             if staged_paths.len() != approval.changed_paths.len()
-                || approval.changed_paths.iter().any(|path| !staged_paths.contains(&path.as_str()))
+                || approval
+                    .changed_paths
+                    .iter()
+                    .any(|path| !staged_paths.contains(&path.as_str()))
             {
                 return Err(GitWorktreeError::IdentityMismatch);
             }
-            git_output(&self.path, ["-c", "user.name=DANAI", "-c", "user.email=danai@localhost", "commit", "--no-gpg-sign", "-m", "Apply approved DANAI workspace patch"])
-                .map_err(GitWorktreeError::Git)?;
+            git_output(
+                &self.path,
+                [
+                    "-c",
+                    "user.name=DANAI",
+                    "-c",
+                    "user.email=danai@localhost",
+                    "commit",
+                    "--no-gpg-sign",
+                    "-m",
+                    "Apply approved DANAI workspace patch",
+                ],
+            )
+            .map_err(GitWorktreeError::Git)?;
             let commit_id = git_output(&self.path, ["rev-parse", "--verify", "HEAD^{commit}"])
                 .map_err(GitWorktreeError::Git)?;
             let tree_id = git_output(&self.path, ["rev-parse", "--verify", "HEAD^{tree}"])
                 .map_err(GitWorktreeError::Git)?;
             let parent_revision = git_output(&self.path, ["rev-parse", "--verify", "HEAD^"])
                 .map_err(GitWorktreeError::Git)?;
-            Ok(WorkspaceCommit { commit_id, tree_id, parent_revision })
+            Ok(WorkspaceCommit {
+                commit_id,
+                tree_id,
+                parent_revision,
+            })
         })();
 
         match operation {
             Ok(commit) => {
-                audit.append(AuditEvent {
-                    kind: AuditEventKind::CommitCreated,
-                    outcome: AuditOutcome::Succeeded,
-                    step_id,
-                    resource_path: None,
-                    input_bytes: 0,
-                    output_bytes: 0,
-                    duration_ms: 0,
-                }).map_err(|error| GitWorktreeError::Audit(format!("commit {} exists locally but its final audit record failed: {error}", commit.commit_id)))?;
+                audit
+                    .append(AuditEvent {
+                        kind: AuditEventKind::CommitCreated,
+                        outcome: AuditOutcome::Succeeded,
+                        step_id,
+                        resource_path: None,
+                        input_bytes: 0,
+                        output_bytes: 0,
+                        duration_ms: 0,
+                    })
+                    .map_err(|error| {
+                        GitWorktreeError::Audit(format!(
+                            "commit {} exists locally but its final audit record failed: {error}",
+                            commit.commit_id
+                        ))
+                    })?;
                 Ok(commit)
             }
             Err(error) => {
@@ -689,8 +733,14 @@ mod tests {
 
     fn approved_result(
         binding: &WorkspaceBinding,
-    ) -> (std::collections::BTreeMap<String, String>, danai_patch::PatchApplicationBinding, danai_patch::PatchApplicationResult) {
-        use danai_patch::{PatchApplicationRequest, apply_reviewed_patch_to_snapshot, confirm_patch_application};
+    ) -> (
+        std::collections::BTreeMap<String, String>,
+        danai_patch::PatchApplicationBinding,
+        danai_patch::PatchApplicationResult,
+    ) {
+        use danai_patch::{
+            PatchApplicationRequest, apply_reviewed_patch_to_snapshot, confirm_patch_application,
+        };
         use danai_planner::{PathScope, PlanStep, RiskLevel};
         use danai_policy::{Policy, PolicySession};
 
@@ -706,14 +756,22 @@ mod tests {
             title: "Edit source".to_owned(),
             description: "Apply an approved source change.".to_owned(),
             dependencies: Vec::new(),
-            path_scopes: vec![PathScope { path: "source.txt".to_owned(), include_descendants: false }],
+            path_scopes: vec![PathScope {
+                path: "source.txt".to_owned(),
+                include_descendants: false,
+            }],
             verification: Vec::new(),
             risk: RiskLevel::Low,
         };
         let patch = "diff --git a/source.txt b/source.txt\nindex 1234567..abcdef0 100644\n--- a/source.txt\n+++ b/source.txt\n@@ -1 +1,2 @@\n base\n+approved\n";
-        let approval = confirm_patch_application(patch, &patch_binding, &step, &source).expect("confirm patch");
+        let approval = confirm_patch_application(patch, &patch_binding, &step, &source)
+            .expect("confirm patch");
         let mut review = PolicySession::new(Policy::default()).expect("review policy");
-        let mut apply = PolicySession::new(Policy { allow_patch_application: true, ..Policy::default() }).expect("apply policy");
+        let mut apply = PolicySession::new(Policy {
+            allow_patch_application: true,
+            ..Policy::default()
+        })
+        .expect("apply policy");
         let result = apply_reviewed_patch_to_snapshot(
             PatchApplicationRequest {
                 patch,
@@ -725,34 +783,55 @@ mod tests {
             },
             &mut review,
             &mut apply,
-        ).expect("apply approved patch");
+        )
+        .expect("apply approved patch");
         (source, patch_binding, result)
     }
 
     #[test]
     fn commits_only_explicitly_approved_patch_and_records_commit_identity() {
         let (_temp, repository, parent, binding) = fixture();
-        let worktree = GitWorktree::create(&repository, &parent, binding.clone()).expect("create worktree");
+        let worktree =
+            GitWorktree::create(&repository, &parent, binding.clone()).expect("create worktree");
         let (source, patch_binding, result) = approved_result(&binding);
         let mut root = worktree.open_workspace_root().expect("open workspace");
-        root.apply_patch_result(&source, &result, &patch_binding).expect("apply patch");
+        root.apply_patch_result(&source, &result, &patch_binding)
+            .expect("apply patch");
         drop(root);
 
         assert!(matches!(
             worktree.confirm_commit(&result, false),
             Err(GitWorktreeError::IdentityMismatch)
         ));
-        let approval = worktree.confirm_commit(&result, true).expect("confirm commit");
+        let approval = worktree
+            .confirm_commit(&result, true)
+            .expect("confirm commit");
         let audit_path = parent.join("commit-audit.jsonl");
         let audit = AuditLog::open(&audit_path).expect("open audit");
 
-        let commit = worktree.commit_approved(&result, &approval, &audit).expect("commit approved patch");
+        let commit = worktree
+            .commit_approved(&result, &approval, &audit)
+            .expect("commit approved patch");
 
         assert_eq!(commit.parent_revision, binding.base_revision);
-        assert_eq!(git(&repository, &["rev-parse", "HEAD"]), binding.base_revision);
-        assert_eq!(git(&worktree.path(), &["rev-parse", "HEAD"]), commit.commit_id);
-        assert_eq!(fs::read_to_string(worktree.path().join("source.txt")).expect("read committed file"), "base\napproved\n");
-        assert_eq!(AuditLog::verify(&audit_path).expect("verify audit").record_count, 2);
+        assert_eq!(
+            git(&repository, &["rev-parse", "HEAD"]),
+            binding.base_revision
+        );
+        assert_eq!(
+            git(&worktree.path(), &["rev-parse", "HEAD"]),
+            commit.commit_id
+        );
+        assert_eq!(
+            fs::read_to_string(worktree.path().join("source.txt")).expect("read committed file"),
+            "base\napproved\n"
+        );
+        assert_eq!(
+            AuditLog::verify(&audit_path)
+                .expect("verify audit")
+                .record_count,
+            2
+        );
     }
 
     #[test]
