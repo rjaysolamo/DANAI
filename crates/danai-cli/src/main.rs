@@ -800,11 +800,11 @@ fn main() -> Result<()> {
                         base_revision,
                         workspace_id,
                     };
+                    let registry = WorkspaceRegistry::open(&registry)?;
+                    registry.register(&binding)?;
                     let audit = AuditLog::open(&audit_log)?;
                     let worktree =
                         GitWorktree::create_audited(&repository, &parent, binding, &audit)?;
-                    let registry = WorkspaceRegistry::open(&registry)?;
-                    registry.register(worktree.binding())?;
                     let state = worktree.inspect()?;
                     println!(
                         "{}",
@@ -830,7 +830,7 @@ fn main() -> Result<()> {
                         workspace_id,
                     };
                     let registry = WorkspaceRegistry::open(&registry)?;
-                    let registered = registry.get(&task_id)?;
+                    let registered = registry.get(&binding.task_id)?;
                     if registered != binding {
                         bail!("supplied workspace identity does not match the durable task registry");
                     }
