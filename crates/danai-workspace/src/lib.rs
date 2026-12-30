@@ -1183,7 +1183,7 @@ mod tests {
         let mut source = std::collections::BTreeMap::new();
         source.insert("src/a.rs".to_owned(), original_a.to_owned());
         source.insert("src/b.rs".to_owned(), original_b.to_owned());
-        let binding = PatchApplicationBinding {
+        let patch_binding = PatchApplicationBinding {
             task_id: "task-1".to_owned(),
             base_revision: "base-1".to_owned(),
             workspace_id: "workspace-1".to_owned(),
@@ -1217,7 +1217,7 @@ mod tests {
             "+// approved second change\n",
         );
         let approval =
-            confirm_patch_application(patch, &binding, &step, &source).expect("confirm patch");
+            confirm_patch_application(patch, &patch_binding, &step, &source).expect("confirm patch");
         let mut review_policy = PolicySession::new(Policy::default()).expect("review policy");
         let mut application_policy = PolicySession::new(Policy {
             allow_patch_application: true,
@@ -1229,7 +1229,7 @@ mod tests {
                 patch,
                 step: &step,
                 high_risk_approved: false,
-                binding: &binding,
+                binding: &patch_binding,
                 approval: &approval,
                 source_files: &source,
             },
@@ -1240,7 +1240,7 @@ mod tests {
         let mut root = WorkspaceRoot::open(&temp.0, binding()).expect("open workspace");
 
         assert_eq!(
-            root.apply_patch_result(&source, &result, &binding)
+            root.apply_patch_result(&source, &result, &patch_binding)
                 .expect_err("reject symlinked second target")
                 .kind,
             WorkspaceErrorKind::Io
