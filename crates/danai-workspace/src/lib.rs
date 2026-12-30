@@ -1295,4 +1295,4 @@ mod tests {
 }
 
 mod git_worktree;
-pub use git_worktree::{GitWorktree, GitWorktreeError, GitWorktreeState};
+pub use git_worktree::{GitWorktree, GitWorktreeError, GitWorktreeState, WorkspaceCommit, WorkspaceCommitApproval};
