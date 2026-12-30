@@ -856,6 +856,47 @@ mod tests {
         );
     }
 
+
+    #[test]
+    fn commits_from_single_use_durable_approval() {
+        let (_temp, repository, parent, binding) = fixture();
+        let worktree =
+            GitWorktree::create(&repository, &parent, binding.clone()).expect("create worktree");
+        let (source, patch_binding, result) = approved_result(&binding);
+        let mut root = worktree.open_workspace_root().expect("open workspace");
+        root.apply_patch_result(&source, &result, &patch_binding)
+            .expect("apply patch");
+        drop(root);
+
+        let approval = worktree
+            .confirm_commit(&result, true)
+            .expect("explicitly confirm commit");
+        let approval_path = parent.join("commit-approval.json");
+        let approvals =
+            WorkspaceCommitApprovalStore::open(&approval_path).expect("open approval store");
+        approvals.save(&approval).expect("persist approval");
+        let audit_path = parent.join("durable-commit-audit.jsonl");
+        let audit = AuditLog::open(&audit_path).expect("open audit");
+
+        let commit = worktree
+            .commit_approved_from_store(&result, &approvals, &audit)
+            .expect("commit using durable approval");
+
+        assert_eq!(commit.parent_revision, binding.base_revision);
+        assert_eq!(git(worktree.path(), &["rev-parse", "HEAD"]), commit.commit_id);
+        assert!(!approval_path.exists(), "approval is consumed before commit");
+        assert_eq!(
+            approvals.take().expect_err("approval cannot be replayed"),
+            super::super::CommitApprovalStoreError::NotFound
+        );
+        assert_eq!(
+            AuditLog::verify(&audit_path)
+                .expect("verify audit")
+                .record_count,
+            2
+        );
+    }
+
     #[test]
     fn creates_detached_task_worktree_without_changing_source_checkout() {
         let (_temp, repository, parent, binding) = fixture();
