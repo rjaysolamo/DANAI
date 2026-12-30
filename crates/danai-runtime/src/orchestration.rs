@@ -865,8 +865,12 @@ mod tests {
         let task_path = root.join("tasks.jsonl");
         let checkpoint_path = root.join("checkpoints.json");
         let task_store = TaskStore::open(&task_path).unwrap();
-        let first = task_store.create("First running task", "operator", None).unwrap();
-        let second = task_store.create("Second running task", "operator", None).unwrap();
+        let first = task_store
+            .create("First running task", "operator", None)
+            .unwrap();
+        let second = task_store
+            .create("Second running task", "operator", None)
+            .unwrap();
         let queued = task_store.create("Queued task", "operator", None).unwrap();
         for task in [&first, &second] {
             task_store
@@ -888,11 +892,9 @@ mod tests {
 
         let reopened_tasks = TaskStore::open_existing(&task_path).unwrap();
         let reopened_checkpoints = TaskCheckpointStore::open(&checkpoint_path).unwrap();
-        let recovered = PlanOrchestrator::recover_running_tasks(
-            &reopened_tasks,
-            &reopened_checkpoints,
-        )
-        .unwrap();
+        let recovered =
+            PlanOrchestrator::recover_running_tasks(&reopened_tasks, &reopened_checkpoints)
+                .unwrap();
 
         assert_eq!(recovered.len(), 2);
         assert!(recovered.iter().all(|(task, scheduler)| {
