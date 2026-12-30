@@ -1372,10 +1372,9 @@ mod tests {
         let error = root
             .apply_patch_result_with_hook(&source, &result, &patch_binding, |index| {
                 if index == 1 {
-                    fs::write(temp.0.join("src/b.rs"), "external concurrent change\n")
-                        .map_err(|error| {
-                            WorkspaceError::new(WorkspaceErrorKind::Io, error.to_string())
-                        })?;
+                    fs::write(temp.0.join("src/b.rs"), "external concurrent change\n").map_err(
+                        |error| WorkspaceError::new(WorkspaceErrorKind::Io, error.to_string()),
+                    )?;
                 }
                 Ok(())
             })
