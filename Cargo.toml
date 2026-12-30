@@ -3,6 +3,7 @@ members = ["crates/danai-core", "crates/danai-evaluation-store", "crates/danai-t
 resolver = "3"
 
 [workspace.package]
+license = "Apache-2.0"
 edition = "2024"
 rust-version = "1.85"
 
