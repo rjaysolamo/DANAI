@@ -510,10 +510,12 @@ name = "danai-runtime"
 version = "0.1.0"
 dependencies = [
  "danai-audit",
+ "danai-core",
  "danai-model",
  "danai-planner",
  "danai-policy",
-"danai-repository",
+ "danai-repository",
+ "danai-task-store",
  "serde",
  "serde_json",
  "sha2",
