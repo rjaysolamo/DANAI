@@ -832,7 +832,9 @@ fn main() -> Result<()> {
                     let registry = WorkspaceRegistry::open(&registry)?;
                     let registered = registry.get(&binding.task_id)?;
                     if registered != binding {
-                        bail!("supplied workspace identity does not match the durable task registry");
+                        bail!(
+                            "supplied workspace identity does not match the durable task registry"
+                        );
                     }
                     let worktree = GitWorktree::open_existing(&repository, &parent, registered)?;
                     let state = worktree.inspect()?;
