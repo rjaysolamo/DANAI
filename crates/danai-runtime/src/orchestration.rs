@@ -5,7 +5,7 @@
 
 #![forbid(unsafe_code)]
 
-use danai_core::{TaskId, TaskStatus};
+use danai_core::{TaskId, TaskStatus, TaskSummary};
 use danai_planner::{EngineeringPlan, PlanStep};
 use danai_task_store::{TaskCheckpointStore, TaskStore};
 use serde::{Deserialize, Serialize};
@@ -312,6 +312,28 @@ impl PlanOrchestrator {
             .map_err(|error| OrchestrationError::Persistence(error.to_string()))?
             .ok_or(OrchestrationError::MissingCheckpoint)?;
         Self::restore(&bytes)
+    }
+
+    /// Restores every running task in stable task-ID order.
+    ///
+    /// Queued and terminal tasks are ignored. A running task without a valid
+    /// checkpoint fails the whole recovery operation; callers must not silently
+    /// skip it and start dispatching other work as though recovery were complete.
+    pub fn recover_running_tasks(
+        task_store: &TaskStore,
+        checkpoint_store: &TaskCheckpointStore,
+    ) -> Result<Vec<(TaskSummary, Self)>, OrchestrationError> {
+        let tasks = task_store
+            .list()
+            .map_err(|error| OrchestrationError::Persistence(error.to_string()))?;
+        let mut recovered = Vec::new();
+        for task in tasks {
+            if task.status == TaskStatus::Running {
+                let orchestrator = Self::restore_for_task(task_store, checkpoint_store, task.id)?;
+                recovered.push((task, orchestrator));
+            }
+        }
+        Ok(recovered)
     }
 
     #[must_use]
@@ -818,6 +840,102 @@ mod tests {
             restored.step_states()["build"],
             StepState::Running { .. }
         ));
+
+        drop(checkpoint_store);
+        drop(task_store);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn recovers_all_running_tasks_and_ignores_queued_tasks_after_restart() {
+        use danai_core::TaskEvent;
+        use danai_task_store::TaskStore;
+        use std::fs;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let root = std::env::temp_dir().join(format!(
+            "danai-orchestration-recovery-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let task_path = root.join("tasks.jsonl");
+        let checkpoint_path = root.join("checkpoints.json");
+        let task_store = TaskStore::open(&task_path).unwrap();
+        let first = task_store
+            .create("First running task", "operator", None)
+            .unwrap();
+        let second = task_store
+            .create("Second running task", "operator", None)
+            .unwrap();
+        let queued = task_store.create("Queued task", "operator", None).unwrap();
+        for task in [&first, &second] {
+            task_store
+                .transition(task.id, TaskEvent::Start, "operator", None)
+                .unwrap();
+        }
+
+        let checkpoint_store = TaskCheckpointStore::open(&checkpoint_path).unwrap();
+        for (task, now) in [(&first, 10), (&second, 20)] {
+            let mut scheduler = PlanOrchestrator::new(plan(), limits(), now).unwrap();
+            scheduler.dispatch_ready(now + 1).unwrap();
+            scheduler
+                .persist_for_task(&task_store, &checkpoint_store, task.id)
+                .unwrap();
+        }
+
+        drop(checkpoint_store);
+        drop(task_store);
+
+        let reopened_tasks = TaskStore::open_existing(&task_path).unwrap();
+        let reopened_checkpoints = TaskCheckpointStore::open(&checkpoint_path).unwrap();
+        let recovered =
+            PlanOrchestrator::recover_running_tasks(&reopened_tasks, &reopened_checkpoints)
+                .unwrap();
+
+        assert_eq!(recovered.len(), 2);
+        assert!(recovered.iter().all(|(task, scheduler)| {
+            task.status == TaskStatus::Running
+                && matches!(scheduler.step_states()["build"], StepState::Running { .. })
+        }));
+        assert!(recovered.iter().all(|(task, _)| task.id != queued.id));
+
+        drop(reopened_checkpoints);
+        drop(reopened_tasks);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn running_task_without_checkpoint_fails_recovery_closed() {
+        use danai_core::TaskEvent;
+        use danai_task_store::TaskStore;
+        use std::fs;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let root = std::env::temp_dir().join(format!(
+            "danai-orchestration-incomplete-recovery-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let task_store = TaskStore::open(root.join("tasks.jsonl")).unwrap();
+        let task = task_store.create("Running task", "operator", None).unwrap();
+        task_store
+            .transition(task.id, TaskEvent::Start, "operator", None)
+            .unwrap();
+        let checkpoint_store = TaskCheckpointStore::open(root.join("checkpoints.json")).unwrap();
+
+        assert_eq!(
+            PlanOrchestrator::recover_running_tasks(&task_store, &checkpoint_store)
+                .expect_err("missing checkpoint must stop recovery"),
+            OrchestrationError::MissingCheckpoint
+        );
 
         drop(checkpoint_store);
         drop(task_store);
