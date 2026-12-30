@@ -497,7 +497,8 @@ mod linux {
                     Ok(parent) => parent,
                     Err(error) => {
                         cleanup_staged(&prepared);
-                        return Err(WorkspaceError::new(                            WorkspaceErrorKind::Io,
+                        return Err(WorkspaceError::new(
+                            WorkspaceErrorKind::Io,
                             error.to_string(),
                         ));
                     }
@@ -996,7 +997,8 @@ mod tests {
     }
 
     #[test]
-    fn rejects_symlinked_parent_and_hard_link_targets() {        let temp = TempDir::new();
+    fn rejects_symlinked_parent_and_hard_link_targets() {
+        let temp = TempDir::new();
         let real = temp.0.join("real");
         fs::create_dir(&real).expect("create real");
         use std::os::unix::fs::PermissionsExt;
