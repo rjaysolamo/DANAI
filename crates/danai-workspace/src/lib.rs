@@ -1430,6 +1430,8 @@ mod tests {
 }
 
 mod commit_approval_store;
+mod registry;
+pub use registry::{WorkspaceRegistry, WorkspaceRegistryError, MAX_WORKSPACE_REGISTRY_BYTES};
 pub use commit_approval_store::{
     CommitApprovalStoreError, MAX_COMMIT_APPROVAL_BYTES, WorkspaceCommitApprovalStore,
 };
