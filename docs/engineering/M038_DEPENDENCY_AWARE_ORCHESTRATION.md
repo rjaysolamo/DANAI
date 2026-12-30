@@ -21,7 +21,9 @@ The runtime orchestration module provides a deterministic state machine over a v
 
 The runtime exports a bounded JSON checkpoint containing the validated plan, schema version, limits, run deadline, pause/cancellation/timeout flags, and every step state. Restore rejects unknown fields, unsupported versions, missing/extra step IDs, invalid limits, and malformed running-attempt metadata.
 
-The checkpoint is a serialization boundary, not yet a durable storage implementation. The host must persist each state-changing checkpoint through the task-store integration before dispatching work or acknowledging a transition. That atomic persistence integration, task-ledger lifecycle coordination, audit correlation, idempotent dispatch/reconciliation after crashes, and end-to-end recovery tests remain outstanding.
+The `danai-task-store` crate now exposes `TaskCheckpointStore`, a separate task-ID-keyed snapshot file with a 1 MiB per-checkpoint bound, a 64 MiB store bound, SHA-256 integrity checks, private file permissions, symlink/hard-link rejection, OS file locking, and atomic replacement. `PlanOrchestrator::persist_for_task` and `restore_for_task` coordinate snapshots with an existing task in the `running` lifecycle state. This keeps larger checkpoint payloads out of the lifecycle ledger's 64 KiB record format.
+
+A restored `Running` step remains in-flight and is intentionally not redispatched. The host must reconcile its side-effect outcome before changing that step's state. Audit-event correlation, idempotent dispatch/reconciliation after crashes, lifecycle transitions for awaiting-approval/verifying steps, and end-to-end worker recovery remain outstanding; checkpoint persistence alone does not make execution crash-safe.
 
 ## Security and execution boundaries
 
@@ -34,4 +36,4 @@ The checkpoint is a serialization boundary, not yet a durable storage implementa
 
 ## Verification status
 
-Unit tests cover dependency gating, bounded concurrency, failed-dependency propagation, retry limits, checkpoint round-trip restoration, pause/cancel behavior, and run deadlines. CI remains the authoritative formatting, Clippy, MSRV, and workspace-test gate.
+Unit tests cover dependency gating, bounded concurrency, failed-dependency propagation, retry limits, in-memory checkpoint round-trip restoration, durable task-scoped checkpoint save/reopen/restore, rejection of persistence for non-running tasks, pause/cancel behavior, and run deadlines. CI remains the authoritative formatting, Clippy, MSRV, and workspace-test gate.
