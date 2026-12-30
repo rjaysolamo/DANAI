@@ -129,7 +129,7 @@ impl SymbolCollector {
         kind: SymbolKind,
         visibility: SymbolVisibility,
     ) {
-        let span = node.span();
+        let span: proc_macro2::Span = node.span();
         let start = span.start().line;
         let end = span.end().line;
         self.symbols.push(Symbol {

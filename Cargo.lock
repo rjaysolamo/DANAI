@@ -401,6 +401,7 @@ name = "danai-language"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "proc-macro2",
  "danai-docs",
  "serde",
  "serde_json",
