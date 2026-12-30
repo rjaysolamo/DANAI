@@ -15,7 +15,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use super::{MAX_WORKSPACE_BINDING_BYTES, WorkspaceBinding};
+use super::{MAX_WORKSPACE_BINDING_BYTES, WorkspaceBinding, WorkspaceCommitApprovalStore};
 use danai_audit::{AuditEvent, AuditEventKind, AuditLog, AuditOutcome};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,6 +28,7 @@ pub enum GitWorktreeError {
     EscapedWorkspace,
     IdentityMismatch,
     Audit(String),
+    ApprovalStore(String),
     Git(String),
     Io(String),
 }
@@ -48,6 +49,7 @@ impl Display for GitWorktreeError {
                 "worktree identity or base revision no longer matches its binding"
             ),
             Self::Audit(message) => write!(f, "workspace audit failed: {message}"),
+            Self::ApprovalStore(message) => write!(f, "workspace commit approval store failed: {message}"),
             Self::Git(message) | Self::Io(message) => f.write_str(message),
         }
     }
@@ -450,6 +452,22 @@ impl GitWorktree {
                 Err(error)
             }
         }
+    }
+
+
+    /// Consumes a durable, explicitly confirmed approval before attempting the
+    /// local commit. If validation or commit fails, the approval stays consumed
+    /// and the operator must confirm again; no restart path restores authority.
+    pub fn commit_approved_from_store(
+        &self,
+        result: &danai_patch::PatchApplicationResult,
+        approvals: &WorkspaceCommitApprovalStore,
+        audit: &AuditLog,
+    ) -> Result<WorkspaceCommit, GitWorktreeError> {
+        let approval = approvals
+            .take()
+            .map_err(|error| GitWorktreeError::ApprovalStore(error.to_string()))?;
+        self.commit_approved(result, &approval, audit)
     }
 
     /// Removes this worktree only after a durable audit start record.
