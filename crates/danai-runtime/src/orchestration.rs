@@ -162,7 +162,10 @@ impl Display for OrchestrationError {
                 write!(formatter, "task has no persisted orchestration checkpoint")
             }
             Self::Persistence(message) => {
-                write!(formatter, "orchestration checkpoint persistence failed: {message}")
+                write!(
+                    formatter,
+                    "orchestration checkpoint persistence failed: {message}"
+                )
             }
         }
     }
@@ -785,24 +788,36 @@ mod tests {
         let root = std::env::temp_dir().join(format!(
             "danai-orchestration-persistence-{}-{}",
             std::process::id(),
-            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
         ));
         fs::create_dir_all(&root).unwrap();
         let task_path = root.join("tasks.jsonl");
         let checkpoint_path = root.join("checkpoints.json");
         let task_store = TaskStore::open(&task_path).unwrap();
-        let task = task_store.create("Run a validated plan", "operator", None).unwrap();
-        task_store.transition(task.id, TaskEvent::Start, "operator", None).unwrap();
+        let task = task_store
+            .create("Run a validated plan", "operator", None)
+            .unwrap();
+        task_store
+            .transition(task.id, TaskEvent::Start, "operator", None)
+            .unwrap();
 
         let checkpoint_store = TaskCheckpointStore::open(&checkpoint_path).unwrap();
         let mut scheduler = PlanOrchestrator::new(plan(), limits(), 10).unwrap();
         scheduler.dispatch_ready(11).unwrap();
-        scheduler.persist_for_task(&task_store, &checkpoint_store, task.id).unwrap();
-
-        let restored = PlanOrchestrator::restore_for_task(&task_store, &checkpoint_store, task.id)
+        scheduler
+            .persist_for_task(&task_store, &checkpoint_store, task.id)
             .unwrap();
+
+        let restored =
+            PlanOrchestrator::restore_for_task(&task_store, &checkpoint_store, task.id).unwrap();
         assert_eq!(restored, scheduler);
-        assert!(matches!(restored.step_states()["build"], StepState::Running { .. }));
+        assert!(matches!(
+            restored.step_states()["build"],
+            StepState::Running { .. }
+        ));
 
         drop(checkpoint_store);
         drop(task_store);
