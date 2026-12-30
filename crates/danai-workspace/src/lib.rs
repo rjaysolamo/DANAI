@@ -594,11 +594,9 @@ mod linux {
                     bytes == item.original && device == item.device && inode == item.inode
                 });
                 if !unchanged {
-                    if index > 0 {
+                    self.invalid = true;
+                    if index > 0 && !rollback_staged(&prepared, index) {
                         self.invalid = true;
-                        if !rollback_staged(&prepared, index) {
-                            self.invalid = true;
-                        }
                     }
                     if !cleanup_staged(&prepared) {
                         self.invalid = true;
@@ -1296,7 +1294,7 @@ mod tests {
     }
 
     #[test]
-    fn rolls_back_prior_replacements_when_later_target_changes_after_staging() {
+    fn detects_concurrent_modification_after_staging_and_invalidates_workspace() {
         let temp = TempDir::new();
         let mut source = std::collections::BTreeMap::new();
         let original = "pub fn old() {}\npub fn tail() {}\n";
