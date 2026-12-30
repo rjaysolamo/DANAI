@@ -487,7 +487,7 @@ mod linux {
             self.apply_patch_result_with_hook(source_files, result, patch_binding, || Ok(()))
         }
 
-        fn apply_patch_result_with_hook(
+        pub(super) fn apply_patch_result_with_hook(
             &mut self,
             source_files: &std::collections::BTreeMap<String, String>,
             result: &PatchApplicationResult,
