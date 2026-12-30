@@ -734,6 +734,20 @@ where
         .to_owned())
 }
 
+#[cfg(all(test, windows))]
+mod windows_path_tests {
+    use super::*;
+
+    #[test]
+    fn strips_extended_length_prefix_for_git() {
+        let path = Path::new(r"\\?\C:\Users\runner\AppData\Local\Temp\repo");
+        assert_eq!(
+            windows_git_path(path).expect("convert Windows path"),
+            PathBuf::from(r"C:\Users\runner\AppData\Local\Temp\repo")
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
