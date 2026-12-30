@@ -5,7 +5,9 @@
 
 #![forbid(unsafe_code)]
 
+use danai_core::{TaskId, TaskStatus};
 use danai_planner::{EngineeringPlan, PlanStep};
+use danai_task_store::{TaskCheckpointStore, TaskStore};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
@@ -134,6 +136,9 @@ pub enum OrchestrationError {
     StepNotRunning,
     InvalidTimestamp,
     AlreadyTerminal,
+    TaskNotRunning,
+    MissingCheckpoint,
+    Persistence(String),
 }
 
 impl Display for OrchestrationError {
@@ -149,6 +154,9 @@ impl Display for OrchestrationError {
             Self::StepNotRunning => write!(formatter, "plan step is not currently running"),
             Self::InvalidTimestamp => write!(formatter, "timestamp is invalid or moved backwards"),
             Self::AlreadyTerminal => write!(formatter, "orchestration run is already terminal"),
+            Self::TaskNotRunning => write!(formatter, "task must be running to persist or restore an orchestration checkpoint"),
+            Self::MissingCheckpoint => write!(formatter, "task has no persisted orchestration checkpoint"),
+            Self::Persistence(message) => write!(formatter, "orchestration checkpoint persistence failed: {message}"),
         }
     }
 }
@@ -249,6 +257,51 @@ impl PlanOrchestrator {
             return Err(OrchestrationError::CheckpointTooLarge);
         }
         Ok(bytes)
+    }
+
+    /// Persists the current scheduler snapshot for an existing running task.
+    ///
+    /// The task lifecycle ledger is checked before writing. The checkpoint store
+    /// uses a separate atomically replaced, checksummed file so large snapshots
+    /// do not weaken the lifecycle ledger's per-record bounds.
+    pub fn persist_for_task(
+        &self,
+        task_store: &TaskStore,
+        checkpoint_store: &TaskCheckpointStore,
+        task_id: TaskId,
+    ) -> Result<(), OrchestrationError> {
+        let task = task_store
+            .get(task_id)
+            .map_err(|error| OrchestrationError::Persistence(error.to_string()))?;
+        if task.status != TaskStatus::Running {
+            return Err(OrchestrationError::TaskNotRunning);
+        }
+        let bytes = self.checkpoint_bytes()?;
+        checkpoint_store
+            .save(task_id, &bytes)
+            .map_err(|error| OrchestrationError::Persistence(error.to_string()))
+    }
+
+    /// Restores a scheduler snapshot only for an existing running task.
+    ///
+    /// A restored Running step remains in-flight and is not redispatched by
+    /// this method; the host must reconcile its side-effect outcome first.
+    pub fn restore_for_task(
+        task_store: &TaskStore,
+        checkpoint_store: &TaskCheckpointStore,
+        task_id: TaskId,
+    ) -> Result<Self, OrchestrationError> {
+        let task = task_store
+            .get(task_id)
+            .map_err(|error| OrchestrationError::Persistence(error.to_string()))?;
+        if task.status != TaskStatus::Running {
+            return Err(OrchestrationError::TaskNotRunning);
+        }
+        let bytes = checkpoint_store
+            .load(task_id)
+            .map_err(|error| OrchestrationError::Persistence(error.to_string()))?
+            .ok_or(OrchestrationError::MissingCheckpoint)?;
+        Self::restore(&bytes)
     }
 
     #[must_use]
@@ -713,6 +766,66 @@ mod tests {
         scheduler.cancel().unwrap();
         assert_eq!(scheduler.status(), RunStatus::Cancelled);
         assert!(scheduler.dispatch_ready(12).unwrap().steps.is_empty());
+    }
+
+    #[test]
+    fn task_checkpoint_persists_and_restores_from_task_store() {
+        use danai_core::TaskEvent;
+        use danai_task_store::TaskStore;
+        use std::fs;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let root = std::env::temp_dir().join(format!(
+            "danai-orchestration-persistence-{}-{}",
+            std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let task_path = root.join("tasks.jsonl");
+        let checkpoint_path = root.join("checkpoints.json");
+        let task_store = TaskStore::open(&task_path).unwrap();
+        let task = task_store.create("Run a validated plan", "operator", None).unwrap();
+        task_store.transition(task.id, TaskEvent::Start, "operator", None).unwrap();
+
+        let checkpoint_store = TaskCheckpointStore::open(&checkpoint_path).unwrap();
+        let mut scheduler = PlanOrchestrator::new(plan(), limits(), 10).unwrap();
+        scheduler.dispatch_ready(11).unwrap();
+        scheduler.persist_for_task(&task_store, &checkpoint_store, task.id).unwrap();
+
+        let restored = PlanOrchestrator::restore_for_task(&task_store, &checkpoint_store, task.id)
+            .unwrap();
+        assert_eq!(restored, scheduler);
+        assert!(matches!(restored.step_states()["build"], StepState::Running { .. }));
+
+        drop(checkpoint_store);
+        drop(task_store);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn refuses_checkpoint_persistence_for_non_running_task() {
+        use danai_task_store::TaskStore;
+        use std::fs;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let root = std::env::temp_dir().join(format!(
+            "danai-orchestration-not-running-{}-{}",
+            std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let task_store = TaskStore::open(root.join("tasks.jsonl")).unwrap();
+        let task = task_store.create("Queued task", "operator", None).unwrap();
+        let checkpoint_store = TaskCheckpointStore::open(root.join("checkpoints.json")).unwrap();
+        let scheduler = PlanOrchestrator::new(plan(), limits(), 10).unwrap();
+
+        assert_eq!(
+            scheduler.persist_for_task(&task_store, &checkpoint_store, task.id),
+            Err(OrchestrationError::TaskNotRunning)
+        );
+        drop(checkpoint_store);
+        drop(task_store);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
