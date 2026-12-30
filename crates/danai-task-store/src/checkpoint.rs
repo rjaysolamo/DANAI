@@ -17,7 +17,6 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const MAX_CHECKPOINT_BYTES: usize = 1024 * 1024;
 pub const MAX_CHECKPOINT_STORE_BYTES: u64 = 64 * 1024 * 1024;
@@ -336,85 +335,26 @@ impl TaskCheckpointStore {
             ));
         }
         validate_existing_file(&self.path)?;
-        let timestamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|_| {
-                CheckpointStoreError::new(
-                    CheckpointStoreErrorKind::Io,
-                    "system clock is before Unix epoch",
-                )
-            })?
-            .as_nanos();
-        let temp_path = self
-            .path
-            .with_extension(format!("tmp-{}-{timestamp}", std::process::id()));
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
-        }
+        let parent = self.path.parent().unwrap_or_else(|| Path::new("."));
         let write_result = (|| -> Result<(), CheckpointStoreError> {
-            let mut file = options.open(&temp_path)?;
-            file.write_all(&bytes)?;
-            file.sync_all()?;
-            drop(file);
+            let mut temp_file = tempfile::Builder::new()
+                .prefix(".danai-checkpoint-")
+                .tempfile_in(parent)?;
+            temp_file.write_all(&bytes)?;
+            temp_file.as_file().sync_all()?;
             validate_existing_file(&self.path)?;
 
-            #[cfg(windows)]
-            {
-                // Windows does not replace an existing destination with std::fs::rename.
-                // Use the platform replace primitive so checkpoints remain atomic.
-                use std::ffi::OsStr;
-                use std::os::windows::ffi::OsStrExt;
-                use std::ptr;
-
-                #[link(name = "Kernel32")]
-                unsafe extern "system" {
-                    fn ReplaceFileW(
-                        replaced_file_name: *const u16,
-                        replacement_file_name: *const u16,
-                        backup_file_name: *const u16,
-                        replace_flags: u32,
-                        exclude: *mut core::ffi::c_void,
-                        reserved: *mut core::ffi::c_void,
-                    ) -> i32;
-                }
-
-                let destination: Vec<u16> =
-                    self.path.as_os_str().encode_wide().chain(Some(0)).collect();
-                let replacement: Vec<u16> =
-                    temp_path.as_os_str().encode_wide().chain(Some(0)).collect();
-                let replaced = unsafe {
-                    ReplaceFileW(
-                        destination.as_ptr(),
-                        replacement.as_ptr(),
-                        ptr::null(),
-                        0,
-                        ptr::null_mut(),
-                        ptr::null_mut(),
-                    )
-                };
-                if replaced == 0 {
-                    return Err(std::io::Error::last_os_error().into());
-                }
-            }
-
-            #[cfg(not(windows))]
-            {
-                fs::rename(&temp_path, &self.path)?;
-            }
+            // NamedTempFile::persist atomically replaces an existing destination
+            // on supported platforms, including Windows, without local unsafe FFI.
+            let persisted = temp_file
+                .persist(&self.path)
+                .map_err(|error| CheckpointStoreError::from(error.error))?;
+            drop(persisted);
 
             #[cfg(unix)]
-            if let Some(parent) = self.path.parent() {
-                File::open(parent)?.sync_all()?;
-            }
+            File::open(parent)?.sync_all()?;
             Ok(())
         })();
-        if write_result.is_err() {
-            let _ = fs::remove_file(&temp_path);
-        }
         write_result
     }
 }
@@ -470,6 +410,7 @@ fn validate_open_file(file: &File) -> Result<(), CheckpointStoreError> {
 mod tests {
     use super::*;
     use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     fn paths(label: &str) -> (PathBuf, PathBuf) {
         let root = std::env::temp_dir().join(format!(
