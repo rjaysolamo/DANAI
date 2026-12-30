@@ -275,8 +275,6 @@ impl GitWorktree {
         super::WorkspaceRoot::open(&self.path, self.binding.clone())
     }
 
-    /// Removes this worktree only after a durable audit start record.
-    /// The operation remains non-forcing; failed removal is recorded when possible.
     /// Creates an approval token only after explicit operator confirmation.
     pub fn confirm_commit(
         &self,
@@ -408,6 +406,8 @@ impl GitWorktree {
         }
     }
 
+    /// Removes this worktree only after a durable audit start record.
+    /// The operation remains non-forcing; failed removal is recorded when possible.
     pub fn remove_audited(self, audit: &AuditLog) -> Result<(), GitWorktreeError> {
         let step_id = audit_step_id(&self.binding.task_id);
         audit
