@@ -681,20 +681,14 @@ fn validate_private_directory(path: &Path) -> Result<(), GitWorktreeError> {
 
 #[cfg(windows)]
 fn windows_git_path(path: &Path) -> Result<PathBuf, String> {
-    use std::path::Prefix;
-
-    let mut components = path.components();
-    let Some(std::path::Component::Prefix(prefix)) = components.next() else {
-        return Ok(path.to_path_buf());
+    let path = path.as_os_str().to_string_lossy();
+    let Some(normal) = path.strip_prefix(r"\\?\") else {
+        return Ok(PathBuf::from(path.as_ref()));
     };
-    if !matches!(prefix.kind(), Prefix::Disk(_)) {
-        return Ok(path.to_path_buf());
+    if normal.as_bytes().get(1) != Some(&b':') {
+        return Err("unsupported Windows extended path prefix".to_owned());
     }
-    let mut normal = PathBuf::from(prefix.as_os_str());
-    for component in components {
-        normal.push(component.as_os_str());
-    }
-    Ok(normal)
+    Ok(PathBuf::from(normal))
 }
 
 fn git_output<I, S>(repository: &Path, args: I) -> Result<String, String>
