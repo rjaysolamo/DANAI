@@ -698,8 +698,7 @@ fn main() -> Result<()> {
             } => {
                 let store = TaskStore::open_existing(&store_path)?;
                 let checkpoints = TaskCheckpointStore::open(&checkpoint_path)?;
-                let recovered =
-                    PlanOrchestrator::recover_running_tasks(&store, &checkpoints)?;
+                let recovered = PlanOrchestrator::recover_running_tasks(&store, &checkpoints)?;
                 let tasks = recovered
                     .into_iter()
                     .map(|(task, scheduler)| {
