@@ -84,7 +84,6 @@ impl Display for WorkspaceError {
 
 impl Error for WorkspaceError {}
 
-
 /// Verifies that an M024 patch result is being considered for the exact
 /// task, base revision, and workspace that received its approval.
 pub fn validate_patch_application_binding(
