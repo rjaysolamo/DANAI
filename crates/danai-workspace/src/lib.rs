@@ -484,7 +484,7 @@ mod linux {
             result: &PatchApplicationResult,
             patch_binding: &PatchApplicationBinding,
         ) -> Result<(), WorkspaceError> {
-            self.apply_patch_result_with_hook(source_files, result, patch_binding, || Ok(()))
+            self.apply_patch_result_with_hook(source_files, result, patch_binding, |_| Ok(()))
         }
 
         pub(super) fn apply_patch_result_with_hook(
@@ -492,7 +492,7 @@ mod linux {
             source_files: &std::collections::BTreeMap<String, String>,
             result: &PatchApplicationResult,
             patch_binding: &PatchApplicationBinding,
-            after_staging: impl FnOnce() -> Result<(), WorkspaceError>,
+            mut before_apply: impl FnMut(usize) -> Result<(), WorkspaceError>,
         ) -> Result<(), WorkspaceError> {
             if self.invalid {
                 return Err(WorkspaceError::new(
@@ -580,14 +580,13 @@ mod linux {
                 });
             }
 
-            if let Err(error) = after_staging() {
-                if !cleanup_staged(&prepared) {
-                    self.invalid = true;
-                }
-                return Err(error);
-            }
-
             for index in 0..prepared.len() {
+                if let Err(error) = before_apply(index) {
+                    if !cleanup_staged(&prepared) {
+                        self.invalid = true;
+                    }
+                    return Err(error);
+                }
                 let item = &prepared[index];
                 let current = read_target(&item.parent, &item.target, MAX_WORKSPACE_FILE_BYTES);
                 let unchanged = current.is_ok_and(|(bytes, device, inode, _)| {
@@ -1294,27 +1293,102 @@ mod tests {
     }
 
     #[test]
-    fn detects_concurrent_modification_after_staging_and_invalidates_workspace() {
+    fn rolls_back_prior_replacements_when_later_target_changes_during_apply() {
         let temp = TempDir::new();
         let mut source = std::collections::BTreeMap::new();
-        let original = "pub fn old() {}\npub fn tail() {}\n";
-        source.insert("src/lib.rs".to_owned(), original.to_owned());
+        let original_a = "pub fn old_a() {}\npub fn tail_a() {}\n";
+        let original_b = "pub fn old_b() {}\npub fn tail_b() {}\n";
+        source.insert("src/a.rs".to_owned(), original_a.to_owned());
+        source.insert("src/b.rs".to_owned(), original_b.to_owned());
         fs::create_dir(temp.0.join("src")).expect("create src");
-        fs::write(temp.0.join("src/lib.rs"), original).expect("write target");
-        let (patch_binding, result) = approved_patch(&source);
-        let mut root = WorkspaceRoot::open(&temp.0, binding()).expect("open workspace");
+        fs::write(temp.0.join("src/a.rs"), original_a).expect("write first target");
+        fs::write(temp.0.join("src/b.rs"), original_b).expect("write second target");
 
+        use danai_patch::{
+            PatchApplicationRequest, apply_reviewed_patch_to_snapshot, confirm_patch_application,
+        };
+        use danai_planner::{PathScope, PlanStep, RiskLevel};
+        use danai_policy::{Policy, PolicySession};
+
+        let patch_binding = PatchApplicationBinding {
+            task_id: "task-1".to_owned(),
+            base_revision: "base-1".to_owned(),
+            workspace_id: "workspace-1".to_owned(),
+        };
+        let step = PlanStep {
+            id: "edit-source".to_owned(),
+            title: "Edit source".to_owned(),
+            description: "Apply a reviewed multi-file source change.".to_owned(),
+            dependencies: Vec::new(),
+            path_scopes: vec![PathScope {
+                path: "src".to_owned(),
+                include_descendants: true,
+            }],
+            verification: Vec::new(),
+            risk: RiskLevel::Low,
+        };
+        let patch = concat!(
+            "diff --git a/src/a.rs b/src/a.rs\n",
+            "index 1234567..abcdef0 100644\n",
+            "--- a/src/a.rs\n",
+            "+++ b/src/a.rs\n",
+            "@@ -1,2 +1,3 @@\n",
+            " pub fn old_a() {}\n",
+            "+// approved\n",
+            " pub fn tail_a() {}\n",
+            "diff --git a/src/b.rs b/src/b.rs\n",
+            "index 1234567..abcdef0 100644\n",
+            "--- a/src/b.rs\n",
+            "+++ b/src/b.rs\n",
+            "@@ -1,2 +1,3 @@\n",
+            " pub fn old_b() {}\n",
+            "+// approved\n",
+            " pub fn tail_b() {}\n"
+        );
+        let approval = confirm_patch_application(patch, &patch_binding, &step, &source)
+            .expect("confirm multi-file patch");
+        let mut review_policy = PolicySession::new(Policy::default()).expect("review policy");
+        let mut application_policy = PolicySession::new(Policy {
+            allow_patch_application: true,
+            ..Policy::default()
+        })
+        .expect("application policy");
+        let result = apply_reviewed_patch_to_snapshot(
+            PatchApplicationRequest {
+                patch,
+                step: &step,
+                high_risk_approved: false,
+                binding: &patch_binding,
+                approval: &approval,
+                source_files: &source,
+            },
+            &mut review_policy,
+            &mut application_policy,
+        )
+        .expect("approved multi-file snapshot");
+        assert_eq!(result.changed_paths(), vec!["src/a.rs", "src/b.rs"]);
+
+        let mut root = WorkspaceRoot::open(&temp.0, binding()).expect("open workspace");
         let error = root
-            .apply_patch_result_with_hook(&source, &result, &patch_binding, || {
-                fs::write(temp.0.join("src/lib.rs"), "external concurrent change\n")
-                    .map_err(|error| WorkspaceError::new(WorkspaceErrorKind::Io, error.to_string()))
+            .apply_patch_result_with_hook(&source, &result, &patch_binding, |index| {
+                if index == 1 {
+                    fs::write(temp.0.join("src/b.rs"), "external concurrent change\n").map_err(
+                        |error| WorkspaceError::new(WorkspaceErrorKind::Io, error.to_string()),
+                    )?;
+                }
+                Ok(())
             })
-            .expect_err("detect modification after first replacement");
+            .expect_err("detect second target modification after first replacement");
 
         assert_eq!(error.kind, WorkspaceErrorKind::WorkspaceConflict);
         assert_eq!(
-            fs::read_to_string(temp.0.join("src/lib.rs"))
-                .expect("read concurrently changed target"),
+            fs::read_to_string(temp.0.join("src/a.rs")).expect("read rolled-back first target"),
+            original_a,
+            "the earlier replacement must be rolled back"
+        );
+        assert_eq!(
+            fs::read_to_string(temp.0.join("src/b.rs"))
+                .expect("read concurrently changed second target"),
             "external concurrent change\n",
             "the external writer's content must not be overwritten"
         );
@@ -1325,6 +1399,7 @@ mod tests {
             WorkspaceErrorKind::WorkspaceInvalid
         );
     }
+
     #[test]
     fn refuses_to_apply_when_workspace_changed_after_approval() {
         let temp = TempDir::new();
