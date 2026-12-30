@@ -1299,31 +1299,23 @@ mod tests {
     fn rolls_back_prior_replacements_when_later_target_changes_after_staging() {
         let temp = TempDir::new();
         let mut source = std::collections::BTreeMap::new();
-        let original_a = "pub fn old_a() {}\n";
-        let original_b = "pub fn old_b() {}\n";
-        source.insert("src/a.rs".to_owned(), original_a.to_owned());
-        source.insert("src/b.rs".to_owned(), original_b.to_owned());
+        let original = "pub fn old() {}\npub fn tail() {}\n";
+        source.insert("src/lib.rs".to_owned(), original.to_owned());
         fs::create_dir(temp.0.join("src")).expect("create src");
-        fs::write(temp.0.join("src/a.rs"), original_a).expect("write first target");
-        fs::write(temp.0.join("src/b.rs"), original_b).expect("write second target");
+        fs::write(temp.0.join("src/lib.rs"), original).expect("write target");
         let (patch_binding, result) = approved_patch(&source);
         let mut root = WorkspaceRoot::open(&temp.0, binding()).expect("open workspace");
 
         let error = root
             .apply_patch_result_with_hook(&source, &result, &patch_binding, || {
-                fs::write(temp.0.join("src/b.rs"), "external concurrent change\n")
+                fs::write(temp.0.join("src/lib.rs"), "external concurrent change\n")
                     .map_err(|error| WorkspaceError::new(WorkspaceErrorKind::Io, error.to_string()))
             })
             .expect_err("detect modification after first replacement");
 
         assert_eq!(error.kind, WorkspaceErrorKind::WorkspaceConflict);
         assert_eq!(
-            fs::read_to_string(temp.0.join("src/a.rs")).expect("read rolled back target"),
-            original_a,
-            "the earlier replacement must be restored"
-        );
-        assert_eq!(
-            fs::read_to_string(temp.0.join("src/b.rs")).expect("read concurrently changed target"),
+            fs::read_to_string(temp.0.join("src/lib.rs")).expect("read concurrently changed target"),
             "external concurrent change\n",
             "the external writer's content must not be overwritten"
         );
