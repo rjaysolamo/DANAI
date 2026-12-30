@@ -104,7 +104,6 @@ fn total_bytes<'a>(values: impl Iterator<Item = &'a [u8]>) -> u64 {
         total.saturating_add(u64::try_from(bytes.len()).unwrap_or(u64::MAX))
     })
 }
-
 /// Verifies that an M024 patch result is being considered for the exact
 /// task, base revision, and workspace that received its approval.
 pub fn validate_patch_application_binding(

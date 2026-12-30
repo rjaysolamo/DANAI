@@ -12,8 +12,10 @@ libc.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-rustix.workspace = true
 
 [dev-dependencies]
 danai-planner = { path = "../danai-planner" }
 danai-policy = { path = "../danai-policy" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix.workspace = true
