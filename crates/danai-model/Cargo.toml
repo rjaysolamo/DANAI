@@ -1,5 +1,6 @@
 [package]
 license.workspace = true
+license.workspace = true
 name = "danai-model"
 version = "0.1.0"
 edition.workspace = true
