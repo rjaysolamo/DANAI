@@ -366,8 +366,8 @@ impl TaskCheckpointStore {
             {
                 // Windows does not replace an existing destination with std::fs::rename.
                 // Use the platform replace primitive so checkpoints remain atomic.
-                use std::os::windows::ffi::OsStrExt;
                 use std::ffi::OsStr;
+                use std::os::windows::ffi::OsStrExt;
                 use std::ptr;
 
                 #[link(name = "Kernel32")]
@@ -382,8 +382,17 @@ impl TaskCheckpointStore {
                     ) -> i32;
                 }
 
-                let destination: Vec<u16> = self.path.as_os_str().encode_wide().chain(Some(0)).collect();
-                let replacement: Vec<u16> = temp_path.as_os_str().encode_wide().chain(Some(0)).collect();
+                let destination: Vec<u16> = self
+                    .path
+                    .as_os_str()
+                    .encode_wide()
+                    .chain(Some(0))
+                    .collect();
+                let replacement: Vec<u16> = temp_path
+                    .as_os_str()
+                    .encode_wide()
+                    .chain(Some(0))
+                    .collect();
                 let replaced = unsafe {
                     ReplaceFileW(
                         destination.as_ptr(),
