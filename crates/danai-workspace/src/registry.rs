@@ -82,8 +82,8 @@ impl WorkspaceRegistry {
         validate_binding(binding)?;
         self.with_lock(|| {
             let mut bindings = self.read_bindings()?;
-            if bindings.contains_key(&binding.task_id) {
-                return Err(WorkspaceRegistryError::AlreadyRegistered);
+            if let Some(existing) = bindings.get(&binding.task_id) {
+                return if existing == binding { Ok(()) } else { Err(WorkspaceRegistryError::AlreadyRegistered) };
             }
             bindings.insert(binding.task_id.clone(), binding.clone());
             self.write_bindings(&bindings)
