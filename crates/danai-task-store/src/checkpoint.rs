@@ -490,7 +490,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn rejects_symlink_checkpoint_store() {
-        use std::os::unix::fs::{symlink, PermissionsExt};
+        use std::os::unix::fs::{PermissionsExt, symlink};
         let (path, root) = paths("symlink");
         let target = root.join("target.json");
         fs::write(&target, b"{}").expect("target");
