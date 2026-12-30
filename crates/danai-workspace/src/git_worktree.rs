@@ -976,6 +976,39 @@ mod tests {
     }
 
     #[test]
+    fn reopens_existing_task_worktree_after_process_restart() {
+        let (_temp, repository, parent, binding) = fixture();
+        let created = GitWorktree::create(&repository, &parent, binding.clone())
+            .expect("create task worktree");
+        let expected_path = created.path().to_path_buf();
+        drop(created);
+
+        let reopened = GitWorktree::open_existing(&repository, &parent, binding.clone())
+            .expect("reopen existing task worktree");
+        assert_eq!(reopened.path(), expected_path);
+        assert_eq!(reopened.binding(), &binding);
+        let state = reopened.inspect().expect("inspect reopened worktree");
+        assert!(state.clean);
+        assert_eq!(state.head_revision, binding.base_revision);
+        reopened.remove().expect("remove reopened worktree");
+    }
+
+    #[test]
+    fn refuses_to_reopen_worktree_with_mismatched_binding() {
+        let (_temp, repository, parent, binding) = fixture();
+        let worktree = GitWorktree::create(&repository, &parent, binding.clone())
+            .expect("create task worktree");
+        drop(worktree);
+
+        let mut mismatched = binding;
+        mismatched.workspace_id = "different-workspace".to_owned();
+        assert!(matches!(
+            GitWorktree::open_existing(&repository, &parent, mismatched),
+            Err(GitWorktreeError::IdentityMismatch)
+        ));
+    }
+
+    #[test]
     fn audited_creation_records_worktree_before_returning() {
         let (_temp, repository, parent, binding) = fixture();
         let audit_path = parent.join("audit.jsonl");
