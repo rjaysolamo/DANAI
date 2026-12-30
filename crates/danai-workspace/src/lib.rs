@@ -1313,7 +1313,8 @@ mod tests {
 
         assert_eq!(error.kind, WorkspaceErrorKind::WorkspaceConflict);
         assert_eq!(
-            fs::read_to_string(temp.0.join("src/lib.rs")).expect("read concurrently changed target"),
+            fs::read_to_string(temp.0.join("src/lib.rs"))
+                .expect("read concurrently changed target"),
             "external concurrent change\n",
             "the external writer's content must not be overwritten"
         );
