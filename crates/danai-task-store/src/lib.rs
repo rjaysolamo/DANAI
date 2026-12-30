@@ -8,8 +8,8 @@
 
 pub mod checkpoint;
 pub use checkpoint::{
-    CheckpointStoreError, CheckpointStoreErrorKind, TaskCheckpointStore,
-    MAX_CHECKPOINT_BYTES, MAX_CHECKPOINT_STORE_BYTES,
+    CheckpointStoreError, CheckpointStoreErrorKind, MAX_CHECKPOINT_BYTES,
+    MAX_CHECKPOINT_STORE_BYTES, TaskCheckpointStore,
 };
 
 use danai_core::{AuditEventId, TaskAuditEvent, TaskEvent, TaskId, TaskStatus, TaskSummary};
