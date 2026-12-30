@@ -56,7 +56,7 @@ The CLI now exposes the existing isolated worktree capability through:
 - `danai task workspace create` creates a detached worktree at an explicitly supplied full base revision and records an audited creation event before reporting success.
 - `danai task workspace inspect` reopens an existing worktree using the supplied task ID, base revision, and workspace ID, then reports bounded Git state without modifying workspace contents.
 
-Both commands require the source repository and an existing private managed parent directory. The caller supplies the stable binding values; this slice does not yet persist a separate task-to-workspace registry or infer bindings from the task ledger. Inspection never resets, cleans, or removes a worktree. Worktree removal, patch application, local commit, and remote Git operations remain separate capabilities.
+Both commands require the source repository, an existing private managed parent directory, and a private durable registry file. Create first reserves the immutable task-to-workspace binding in the registry, then creates the audited worktree. Repeating the same reservation is safe; attempting to bind the task to different workspace identity is rejected. If creation fails after reservation, the same create command can be retried with the identical binding. Inspect requires the supplied identity to match the durable registry before reopening the worktree. The registry stores bounded identity metadata only; it does not store source contents or infer bindings from the task ledger. Inspection never resets, cleans, or removes a worktree. Worktree removal, patch application, local commit, and remote Git operations remain separate capabilities.
 
 Example:
 
@@ -67,7 +67,8 @@ danai task workspace create \
   --task-id task-123 \
   --base-revision <full-commit-id> \
   --workspace-id workspace-123 \
-  --audit-log /path/to/audit.jsonl
+  --audit-log /path/to/audit.jsonl \\
+  --registry /path/to/private/workspaces.json
 
 danai task workspace inspect \
   --repository /path/to/repository \
@@ -76,6 +77,10 @@ danai task workspace inspect \
   --base-revision <full-commit-id> \
   --workspace-id workspace-123
 ```
+
+## Durable task-to-workspace registry
+
+`WorkspaceRegistry` persists one immutable `WorkspaceBinding` per task in a bounded, versioned JSON envelope with a SHA-256 corruption-detection digest. Reads validate the complete registry and every binding. A process lock serializes readers and writers; writes use a private temporary file, fsync, atomic rename, and parent-directory sync. The registry and lock file reject symlinks and unsafe permissions. Identical registration is idempotent for recovery after an interrupted create; conflicting identity replacement is rejected. The digest detects accidental corruption and is not an authentication mechanism. The private parent directory remains the trust boundary.
 
 ## Validation
 

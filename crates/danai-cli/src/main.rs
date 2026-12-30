@@ -24,7 +24,7 @@ use danai_runtime::orchestration::{PlanOrchestrator, StepState};
 use danai_runtime::{AgentRuntime, DEFAULT_MAX_OUTPUT_TOKENS, RuntimeLimits};
 use danai_task_store::{TaskCheckpointStore, TaskStore};
 use danai_worker::{SandboxConfig, VerificationWorker};
-use danai_workspace::{GitWorktree, WorkspaceBinding};
+use danai_workspace::{GitWorktree, WorkspaceBinding, WorkspaceRegistry};
 use sha2::{Digest, Sha256};
 use std::fs::{self, OpenOptions};
 use std::io::Read;
@@ -347,6 +347,9 @@ enum TaskWorkspaceCommand {
         /// Audit log path; its parent directory must already exist.
         #[arg(long)]
         audit_log: PathBuf,
+        /// Private durable task-to-workspace registry file.
+        #[arg(long)]
+        registry: PathBuf,
     },
     /// Reopen and inspect an existing task worktree without modifying it.
     Inspect {
@@ -365,6 +368,9 @@ enum TaskWorkspaceCommand {
         /// Stable workspace identifier.
         #[arg(long)]
         workspace_id: String,
+        /// Private durable task-to-workspace registry file.
+        #[arg(long)]
+        registry: PathBuf,
     },
 }
 
@@ -787,12 +793,15 @@ fn main() -> Result<()> {
                     base_revision,
                     workspace_id,
                     audit_log,
+                    registry,
                 } => {
                     let binding = WorkspaceBinding {
                         task_id,
                         base_revision,
                         workspace_id,
                     };
+                    let registry = WorkspaceRegistry::open(&registry)?;
+                    registry.register(&binding)?;
                     let audit = AuditLog::open(&audit_log)?;
                     let worktree =
                         GitWorktree::create_audited(&repository, &parent, binding, &audit)?;
@@ -813,13 +822,21 @@ fn main() -> Result<()> {
                     task_id,
                     base_revision,
                     workspace_id,
+                    registry,
                 } => {
                     let binding = WorkspaceBinding {
                         task_id,
                         base_revision,
                         workspace_id,
                     };
-                    let worktree = GitWorktree::open_existing(&repository, &parent, binding)?;
+                    let registry = WorkspaceRegistry::open(&registry)?;
+                    let registered = registry.get(&binding.task_id)?;
+                    if registered != binding {
+                        bail!(
+                            "supplied workspace identity does not match the durable task registry"
+                        );
+                    }
+                    let worktree = GitWorktree::open_existing(&repository, &parent, registered)?;
                     let state = worktree.inspect()?;
                     println!(
                         "{}",

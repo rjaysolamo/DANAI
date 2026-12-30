@@ -1430,9 +1430,11 @@ mod tests {
 }
 
 mod commit_approval_store;
+mod registry;
 pub use commit_approval_store::{
     CommitApprovalStoreError, MAX_COMMIT_APPROVAL_BYTES, WorkspaceCommitApprovalStore,
 };
+pub use registry::{MAX_WORKSPACE_REGISTRY_BYTES, WorkspaceRegistry, WorkspaceRegistryError};
 
 mod git_worktree;
 pub use git_worktree::{
