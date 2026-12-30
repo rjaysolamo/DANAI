@@ -25,6 +25,8 @@ The `danai-task-store` crate now exposes `TaskCheckpointStore`, a separate task-
 
 `PlanOrchestrator::recover_running_tasks` now enumerates the durable task ledger in stable task-ID order and restores every task whose lifecycle state is `running`. Queued and terminal tasks are ignored. Recovery fails closed if any running task has a missing, corrupt, or invalid checkpoint; callers must not silently skip that task and resume dispatch elsewhere. A restored `Running` step remains in-flight and is intentionally not redispatched. The host must reconcile its side-effect outcome before changing that step's state. Audit-event correlation, idempotent dispatch/reconciliation after crashes, lifecycle transitions for awaiting-approval/verifying steps, and end-to-end worker recovery remain outstanding; batch checkpoint recovery alone does not make execution crash-safe.
 
+The CLI now exposes this recovery operation through `danai task recover --store <tasks.jsonl> --checkpoints <checkpoints.json>`. It prints each recovered task's run and step states, identifies in-flight steps that require side-effect reconciliation, and explicitly does not resume dispatch. Missing or invalid checkpoints stop the command rather than producing a partial recovery report.
+
 ## Security and execution boundaries
 
 - A plan or model response never authorizes execution.
