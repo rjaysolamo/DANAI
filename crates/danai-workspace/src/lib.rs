@@ -368,16 +368,25 @@ mod linux {
         clean
     }
 
-    fn rollback_staged(files: &[PreparedFile], applied: usize) {
+    fn rollback_staged(files: &[PreparedFile], applied: usize) -> bool {
+        let mut restored = true;
         for item in files[..applied].iter().rev() {
-            let _ = renameat(
+            if renameat(
                 &item.parent,
                 item.backup.as_str(),
                 &item.parent,
                 item.target.as_str(),
-            );
-            let _ = fsync(&item.parent);
+            )
+            .is_err()
+            {
+                restored = false;
+                continue;
+            }
+            if fsync(&item.parent).is_err() {
+                restored = false;
+            }
         }
+        restored
     }
 
     /// Retains an open directory handle; all workspace reads are relative to it.
@@ -475,6 +484,16 @@ mod linux {
             result: &PatchApplicationResult,
             patch_binding: &PatchApplicationBinding,
         ) -> Result<(), WorkspaceError> {
+            self.apply_patch_result_with_hook(source_files, result, patch_binding, || Ok(()))
+        }
+
+        fn apply_patch_result_with_hook(
+            &mut self,
+            source_files: &std::collections::BTreeMap<String, String>,
+            result: &PatchApplicationResult,
+            patch_binding: &PatchApplicationBinding,
+            after_staging: impl FnOnce() -> Result<(), WorkspaceError>,
+        ) -> Result<(), WorkspaceError> {
             if self.invalid {
                 return Err(WorkspaceError::new(
                     WorkspaceErrorKind::WorkspaceInvalid,
@@ -561,6 +580,13 @@ mod linux {
                 });
             }
 
+            if let Err(error) = after_staging() {
+                if !cleanup_staged(&prepared) {
+                    self.invalid = true;
+                }
+                return Err(error);
+            }
+
             for index in 0..prepared.len() {
                 let item = &prepared[index];
                 let current = read_target(&item.parent, &item.target, MAX_WORKSPACE_FILE_BYTES);
@@ -570,7 +596,9 @@ mod linux {
                 if !unchanged {
                     if index > 0 {
                         self.invalid = true;
-                        rollback_staged(&prepared, index);
+                        if !rollback_staged(&prepared, index) {
+                            self.invalid = true;
+                        }
                     }
                     if !cleanup_staged(&prepared) {
                         self.invalid = true;
@@ -602,8 +630,8 @@ mod linux {
                 }
                 if fsync(&item.parent).is_err() {
                     self.invalid = true;
-                    rollback_staged(&prepared, index + 1);
-                    cleanup_staged(&prepared);
+                    let _ = rollback_staged(&prepared, index + 1);
+                    let _ = cleanup_staged(&prepared);
                     return Err(WorkspaceError::new(
                         WorkspaceErrorKind::TransactionFailed,
                         "patch transaction could not sync; discard this workspace before reuse",
@@ -618,8 +646,8 @@ mod linux {
                 });
                 if !verified {
                     self.invalid = true;
-                    rollback_staged(&prepared, prepared.len());
-                    cleanup_staged(&prepared);
+                    let _ = rollback_staged(&prepared, prepared.len());
+                    let _ = cleanup_staged(&prepared);
                     return Err(WorkspaceError::new(
                         WorkspaceErrorKind::TransactionFailed,
                         "written files did not match the approved patch result",
@@ -1267,6 +1295,45 @@ mod tests {
         );
     }
 
+    #[test]
+    fn rolls_back_prior_replacements_when_later_target_changes_after_staging() {
+        let temp = TempDir::new();
+        let mut source = std::collections::BTreeMap::new();
+        let original_a = "pub fn old_a() {}\n";
+        let original_b = "pub fn old_b() {}\n";
+        source.insert("src/a.rs".to_owned(), original_a.to_owned());
+        source.insert("src/b.rs".to_owned(), original_b.to_owned());
+        fs::create_dir(temp.0.join("src")).expect("create src");
+        fs::write(temp.0.join("src/a.rs"), original_a).expect("write first target");
+        fs::write(temp.0.join("src/b.rs"), original_b).expect("write second target");
+        let (patch_binding, result) = approved_patch(&source);
+        let mut root = WorkspaceRoot::open(&temp.0, binding()).expect("open workspace");
+
+        let error = root
+            .apply_patch_result_with_hook(&source, &result, &patch_binding, || {
+                fs::write(temp.0.join("src/b.rs"), "external concurrent change\n")
+                    .map_err(|error| WorkspaceError::new(WorkspaceErrorKind::Io, error.to_string()))
+            })
+            .expect_err("detect modification after first replacement");
+
+        assert_eq!(error.kind, WorkspaceErrorKind::WorkspaceConflict);
+        assert_eq!(
+            fs::read_to_string(temp.0.join("src/a.rs")).expect("read rolled back target"),
+            original_a,
+            "the earlier replacement must be restored"
+        );
+        assert_eq!(
+            fs::read_to_string(temp.0.join("src/b.rs")).expect("read concurrently changed target"),
+            "external concurrent change\n",
+            "the external writer's content must not be overwritten"
+        );
+        assert_eq!(
+            root.apply_patch_result(&source, &result, &patch_binding)
+                .expect_err("invalidated workspace cannot be reused")
+                .kind,
+            WorkspaceErrorKind::WorkspaceInvalid
+        );
+    }
     #[test]
     fn refuses_to_apply_when_workspace_changed_after_approval() {
         let temp = TempDir::new();
