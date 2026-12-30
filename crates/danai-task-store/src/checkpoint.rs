@@ -41,7 +41,10 @@ pub struct CheckpointStoreError {
 
 impl CheckpointStoreError {
     fn new(kind: CheckpointStoreErrorKind, message: impl Into<String>) -> Self {
-        Self { kind, message: message.into() }
+        Self {
+            kind,
+            message: message.into(),
+        }
     }
 }
 
@@ -75,7 +78,10 @@ struct CheckpointDocument {
 
 impl Default for CheckpointDocument {
     fn default() -> Self {
-        Self { schema_version: CHECKPOINT_SCHEMA_VERSION, entries: BTreeMap::new() }
+        Self {
+            schema_version: CHECKPOINT_SCHEMA_VERSION,
+            entries: BTreeMap::new(),
+        }
     }
 }
 
@@ -117,7 +123,10 @@ impl TaskCheckpointStore {
         }
         let lock = options.open(&lock_path)?;
         validate_open_file(&lock)?;
-        let store = Self { path, lock: Mutex::new(lock) };
+        let store = Self {
+            path,
+            lock: Mutex::new(lock),
+        };
         {
             let guard = store.lock.lock().map_err(|_| {
                 CheckpointStoreError::new(
@@ -159,7 +168,10 @@ impl TaskCheckpointStore {
             )
         })?;
         let digest = Sha256::digest(checkpoint);
-        let entry = CheckpointEntry { sha256: format!("{digest:x}"), payload: payload.to_owned() };
+        let entry = CheckpointEntry {
+            sha256: format!("{digest:x}"),
+            payload: payload.to_owned(),
+        };
         self.with_exclusive(|document| {
             document.entries.insert(task_id.to_string(), entry);
             self.write_document(document)
@@ -202,7 +214,9 @@ impl TaskCheckpointStore {
         FileExt::lock_shared(&*guard).map_err(|error| {
             CheckpointStoreError::new(CheckpointStoreErrorKind::Lock, error.to_string())
         })?;
-        let result = self.read_document().and_then(|document| operation(&document));
+        let result = self
+            .read_document()
+            .and_then(|document| operation(&document));
         let unlock = FileExt::unlock(&*guard).map_err(|error| {
             CheckpointStoreError::new(CheckpointStoreErrorKind::Lock, error.to_string())
         });
@@ -226,7 +240,9 @@ impl TaskCheckpointStore {
         FileExt::lock_exclusive(&*guard).map_err(|error| {
             CheckpointStoreError::new(CheckpointStoreErrorKind::Lock, error.to_string())
         })?;
-        let result = self.read_document().and_then(|mut document| operation(&mut document));
+        let result = self
+            .read_document()
+            .and_then(|mut document| operation(&mut document));
         let unlock = FileExt::unlock(&*guard).map_err(|error| {
             CheckpointStoreError::new(CheckpointStoreErrorKind::Lock, error.to_string())
         });
@@ -262,7 +278,9 @@ impl TaskCheckpointStore {
             ));
         }
         let mut bytes = Vec::with_capacity(size as usize);
-        (&mut file).take(MAX_CHECKPOINT_STORE_BYTES.saturating_add(1)).read_to_end(&mut bytes)?;
+        (&mut file)
+            .take(MAX_CHECKPOINT_STORE_BYTES.saturating_add(1))
+            .read_to_end(&mut bytes)?;
         if bytes.len() as u64 != size || bytes.len() as u64 > MAX_CHECKPOINT_STORE_BYTES {
             return Err(CheckpointStoreError::new(
                 CheckpointStoreErrorKind::CorruptStore,
@@ -318,13 +336,18 @@ impl TaskCheckpointStore {
             ));
         }
         validate_existing_file(&self.path)?;
-        let timestamp = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| {
-            CheckpointStoreError::new(
-                CheckpointStoreErrorKind::Io,
-                "system clock is before Unix epoch",
-            )
-        })?.as_nanos();
-        let temp_path = self.path.with_extension(format!("tmp-{}-{timestamp}", std::process::id()));
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| {
+                CheckpointStoreError::new(
+                    CheckpointStoreErrorKind::Io,
+                    "system clock is before Unix epoch",
+                )
+            })?
+            .as_nanos();
+        let temp_path = self
+            .path
+            .with_extension(format!("tmp-{}-{timestamp}", std::process::id()));
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
@@ -406,7 +429,10 @@ mod tests {
         let root = std::env::temp_dir().join(format!(
             "danai-checkpoint-{label}-{}-{}",
             std::process::id(),
-            SystemTime::now().duration_since(UNIX_EPOCH).expect("clock").as_nanos()
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
         ));
         fs::create_dir_all(&root).expect("create test directory");
         #[cfg(unix)]
@@ -425,10 +451,16 @@ mod tests {
         let store = TaskCheckpointStore::open(&path).expect("open checkpoint store");
         let checkpoint = br#"{"schema_version":1,"steps":[]}"#;
         store.save(task_id, checkpoint).expect("save checkpoint");
-        assert_eq!(store.load(task_id).expect("load checkpoint"), Some(checkpoint.to_vec()));
+        assert_eq!(
+            store.load(task_id).expect("load checkpoint"),
+            Some(checkpoint.to_vec())
+        );
         drop(store);
         let reopened = TaskCheckpointStore::open(&path).expect("reopen checkpoint store");
-        assert_eq!(reopened.load(task_id).expect("restore checkpoint"), Some(checkpoint.to_vec()));
+        assert_eq!(
+            reopened.load(task_id).expect("restore checkpoint"),
+            Some(checkpoint.to_vec())
+        );
         drop(reopened);
         fs::remove_dir_all(root).expect("remove test directory");
     }
@@ -465,9 +497,7 @@ mod tests {
         fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).expect("private target");
         symlink(&target, &path).expect("create symlink");
         assert_eq!(
-            TaskCheckpointStore::open(&path)
-                .expect_err("symlink")
-                .kind,
+            TaskCheckpointStore::open(&path).expect_err("symlink").kind,
             CheckpointStoreErrorKind::InvalidPath
         );
         fs::remove_dir_all(root).expect("remove test directory");
