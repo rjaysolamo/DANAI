@@ -1620,7 +1620,10 @@ mod tests {
             }
         }
 
-        assert!(acquired > 0, "at least one concurrent invocation must acquire a permit");
+        assert!(
+            acquired > 0,
+            "at least one concurrent invocation must acquire a permit"
+        );
         assert!(
             acquired <= LIMIT,
             "accepted {acquired} invocations with a configured limit of {LIMIT}"
