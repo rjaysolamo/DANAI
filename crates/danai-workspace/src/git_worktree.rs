@@ -189,6 +189,54 @@ impl GitWorktree {
         })
     }
 
+    /// Reopens an existing task worktree without creating or modifying it.
+    ///
+    /// The expected task path is derived from the validated task ID beneath the
+    /// private managed parent. Git worktree identity and the pinned base revision
+    /// are revalidated before the handle is returned.
+    pub fn open_existing(
+        repository: impl AsRef<Path>,
+        managed_parent: impl AsRef<Path>,
+        binding: WorkspaceBinding,
+    ) -> Result<Self, GitWorktreeError> {
+        validate_binding(&binding)?;
+        validate_revision(&binding.base_revision)?;
+
+        let repository = fs::canonicalize(repository.as_ref())
+            .map_err(|error| GitWorktreeError::Io(error.to_string()))?;
+        if !repository.is_dir()
+            || git_output(&repository, ["rev-parse", "--show-toplevel"]).is_err()
+        {
+            return Err(GitWorktreeError::InvalidRepository);
+        }
+
+        let requested_parent = managed_parent.as_ref();
+        let requested_metadata = fs::symlink_metadata(requested_parent)
+            .map_err(|error| GitWorktreeError::Io(error.to_string()))?;
+        if requested_metadata.file_type().is_symlink() || !requested_metadata.is_dir() {
+            return Err(GitWorktreeError::InvalidWorkspaceParent);
+        }
+        let managed_parent = fs::canonicalize(requested_parent)
+            .map_err(|error| GitWorktreeError::Io(error.to_string()))?;
+        validate_private_directory(&managed_parent)?;
+
+        let expected_path = managed_parent.join(format!("task-{}", binding.task_id));
+        let path = fs::canonicalize(&expected_path)
+            .map_err(|error| GitWorktreeError::Io(error.to_string()))?;
+        if path != expected_path || path == managed_parent || !path.starts_with(&managed_parent) {
+            return Err(GitWorktreeError::EscapedWorkspace);
+        }
+
+        let worktree = Self {
+            repository,
+            managed_parent,
+            path,
+            binding,
+        };
+        worktree.inspect()?;
+        Ok(worktree)
+    }
+
     /// Creates a task worktree and durably records its creation before returning it.
     /// If the audit append fails, the new worktree is removed without force.
     pub fn create_audited(
