@@ -994,14 +994,18 @@ mod tests {
     }
 
     #[test]
-    fn refuses_to_reopen_worktree_with_mismatched_binding() {
+    fn refuses_to_reopen_worktree_with_mismatched_base_revision() {
         let (_temp, repository, parent, binding) = fixture();
         let worktree = GitWorktree::create(&repository, &parent, binding.clone())
             .expect("create task worktree");
         drop(worktree);
 
+        fs::write(repository.join("later.txt"), "later\n").expect("write later file");
+        git(&repository, &["add", "later.txt"]);
+        git(&repository, &["commit", "-qm", "later"]);
         let mut mismatched = binding;
-        mismatched.workspace_id = "different-workspace".to_owned();
+        mismatched.base_revision = git(&repository, &["rev-parse", "HEAD"]);
+
         assert!(matches!(
             GitWorktree::open_existing(&repository, &parent, mismatched),
             Err(GitWorktreeError::IdentityMismatch)
