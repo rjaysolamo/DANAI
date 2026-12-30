@@ -194,7 +194,10 @@ impl TaskCheckpointStore {
         operation: impl FnOnce(&CheckpointDocument) -> Result<T, CheckpointStoreError>,
     ) -> Result<T, CheckpointStoreError> {
         let guard = self.lock.lock().map_err(|_| {
-            CheckpointStoreError::new(CheckpointStoreErrorKind::Lock, "checkpoint lock mutex poisoned")
+            CheckpointStoreError::new(
+                CheckpointStoreErrorKind::Lock,
+                "checkpoint lock mutex poisoned",
+            )
         })?;
         FileExt::lock_shared(&*guard).map_err(|error| {
             CheckpointStoreError::new(CheckpointStoreErrorKind::Lock, error.to_string())
@@ -215,7 +218,10 @@ impl TaskCheckpointStore {
         operation: impl FnOnce(&mut CheckpointDocument) -> Result<T, CheckpointStoreError>,
     ) -> Result<T, CheckpointStoreError> {
         let guard = self.lock.lock().map_err(|_| {
-            CheckpointStoreError::new(CheckpointStoreErrorKind::Lock, "checkpoint lock mutex poisoned")
+            CheckpointStoreError::new(
+                CheckpointStoreErrorKind::Lock,
+                "checkpoint lock mutex poisoned",
+            )
         })?;
         FileExt::lock_exclusive(&*guard).map_err(|error| {
             CheckpointStoreError::new(CheckpointStoreErrorKind::Lock, error.to_string())
