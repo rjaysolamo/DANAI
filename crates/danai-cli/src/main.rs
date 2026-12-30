@@ -711,12 +711,13 @@ fn main() -> Result<()> {
                                     .then_some(step_id.clone())
                             })
                             .collect();
+                        let requires_side_effect_reconciliation = !in_flight_steps.is_empty();
                         serde_json::json!({
                             "task": task,
                             "run_status": scheduler.status(),
                             "step_states": scheduler.step_states(),
                             "in_flight_steps": in_flight_steps,
-                            "requires_side_effect_reconciliation": !in_flight_steps.is_empty(),
+                            "requires_side_effect_reconciliation": requires_side_effect_reconciliation,
                         })
                     })
                     .collect::<Vec<_>>();
