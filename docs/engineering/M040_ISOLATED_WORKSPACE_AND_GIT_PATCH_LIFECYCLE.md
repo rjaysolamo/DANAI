@@ -49,6 +49,34 @@ The workspace crate now exposes `WorkspaceCommitApprovalStore` for persisting an
 The worktree API now also exposes `commit_approved_from_store`, which consumes the durable approval and immediately delegates to the existing full commit validation path. The approval is consumed before commit validation/execution; any failure requires fresh operator confirmation. Regression tests verify the stored approval is consumed and cannot be replayed after a successful local commit. Concurrent consumers are serialized by the store lock; exactly one consumer may receive a stored approval.
 
 
+## CLI worktree lifecycle
+
+The CLI now exposes the existing isolated worktree capability through:
+
+- `danai task workspace create` creates a detached worktree at an explicitly supplied full base revision and records an audited creation event before reporting success.
+- `danai task workspace inspect` reopens an existing worktree using the supplied task ID, base revision, and workspace ID, then reports bounded Git state without modifying workspace contents.
+
+Both commands require the source repository and an existing private managed parent directory. The caller supplies the stable binding values; this slice does not yet persist a separate task-to-workspace registry or infer bindings from the task ledger. Inspection never resets, cleans, or removes a worktree. Worktree removal, patch application, local commit, and remote Git operations remain separate capabilities.
+
+Example:
+
+```sh
+danai task workspace create \
+  --repository /path/to/repository \
+  --parent /path/to/private/workspaces \
+  --task-id task-123 \
+  --base-revision <full-commit-id> \
+  --workspace-id workspace-123 \
+  --audit-log /path/to/audit.jsonl
+
+danai task workspace inspect \
+  --repository /path/to/repository \
+  --parent /path/to/private/workspaces \
+  --task-id task-123 \
+  --base-revision <full-commit-id> \
+  --workspace-id workspace-123
+```
+
 ## Validation
 
 Run in CI:
