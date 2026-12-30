@@ -73,6 +73,23 @@ pub struct GitWorktreeState {
     pub dirty_entries: usize,
 }
 
+/// In-memory approval for one exact, integrity-checked patch result.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceCommitApproval {
+    task_id: String,
+    base_revision: String,
+    workspace_id: String,
+    patch_digest: String,
+    changed_paths: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceCommit {
+    pub commit_id: String,
+    pub tree_id: String,
+    pub parent_revision: String,
+}
+
 impl GitWorktree {
     /// Create a detached worktree for one task at an immutable commit.
     ///
@@ -260,6 +277,137 @@ impl GitWorktree {
 
     /// Removes this worktree only after a durable audit start record.
     /// The operation remains non-forcing; failed removal is recorded when possible.
+    /// Creates an approval token only after explicit operator confirmation.
+    pub fn confirm_commit(
+        &self,
+        result: &danai_patch::PatchApplicationResult,
+        operator_confirmed: bool,
+    ) -> Result<WorkspaceCommitApproval, GitWorktreeError> {
+        if !operator_confirmed || !result.verify_integrity() {
+            return Err(GitWorktreeError::IdentityMismatch);
+        }
+        let binding = result.binding();
+        if binding.task_id != self.binding.task_id
+            || binding.base_revision != self.binding.base_revision
+            || binding.workspace_id != self.binding.workspace_id
+            || result.changed_paths().is_empty()
+        {
+            return Err(GitWorktreeError::IdentityMismatch);
+        }
+        Ok(WorkspaceCommitApproval {
+            task_id: binding.task_id.clone(),
+            base_revision: binding.base_revision.clone(),
+            workspace_id: binding.workspace_id.clone(),
+            patch_digest: result.patch_digest().to_owned(),
+            changed_paths: result.changed_paths().to_vec(),
+        })
+    }
+
+    /// Commits only the approved result in this local worktree. No remote Git
+    /// operation is performed. Unexpected or pre-existing changes block commit.
+    pub fn commit_approved(
+        &self,
+        result: &danai_patch::PatchApplicationResult,
+        approval: &WorkspaceCommitApproval,
+        audit: &AuditLog,
+    ) -> Result<WorkspaceCommit, GitWorktreeError> {
+        if !result.verify_integrity()
+            || approval.task_id != self.binding.task_id
+            || approval.base_revision != self.binding.base_revision
+            || approval.workspace_id != self.binding.workspace_id
+            || approval.patch_digest != result.patch_digest()
+            || approval.changed_paths != result.changed_paths()
+        {
+            return Err(GitWorktreeError::IdentityMismatch);
+        }
+        let state = self.inspect()?;
+        if state.head_revision != approval.base_revision {
+            return Err(GitWorktreeError::IdentityMismatch);
+        }
+        let status = git_output(
+            &self.path,
+            ["--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=all"],
+        ).map_err(GitWorktreeError::Git)?;
+        let changed: Vec<&str> = status.lines().filter(|line| !line.is_empty()).collect();
+        if changed.len() != approval.changed_paths.len()
+            || approval.changed_paths.iter().any(|path| {
+                !changed.iter().any(|line| line.get(3..).is_some_and(|reported| reported == path))
+            })
+        {
+            return Err(GitWorktreeError::IdentityMismatch);
+        }
+        for path in &approval.changed_paths {
+            let expected = result.files().get(path).ok_or(GitWorktreeError::IdentityMismatch)?;
+            let actual = fs::read(self.path.join(path))
+                .map_err(|error| GitWorktreeError::Io(error.to_string()))?;
+            if actual != expected.as_bytes() {
+                return Err(GitWorktreeError::IdentityMismatch);
+            }
+        }
+
+        let step_id = audit_step_id(&self.binding.task_id);
+        audit.append(AuditEvent {
+            kind: AuditEventKind::CommitStarted,
+            outcome: AuditOutcome::Allowed,
+            step_id: step_id.clone(),
+            resource_path: None,
+            input_bytes: 0,
+            output_bytes: 0,
+            duration_ms: 0,
+        }).map_err(|error| GitWorktreeError::Audit(format!("commit was not started because its audit record failed: {error}")))?;
+
+        let operation = (|| {
+            let mut args: Vec<&OsStr> = vec![OsStr::new("add"), OsStr::new("--")];
+            let path_args: Vec<&OsStr> = approval.changed_paths.iter().map(OsStr::new).collect();
+            args.extend(path_args);
+            git_output(&self.path, args).map_err(GitWorktreeError::Git)?;
+            let staged = git_output(&self.path, ["diff", "--cached", "--name-only", "-z"])
+                .map_err(GitWorktreeError::Git)?;
+            let staged_paths: Vec<&str> = staged.split('\0').filter(|path| !path.is_empty()).collect();
+            if staged_paths.len() != approval.changed_paths.len()
+                || approval.changed_paths.iter().any(|path| !staged_paths.contains(&path.as_str()))
+            {
+                return Err(GitWorktreeError::IdentityMismatch);
+            }
+            git_output(&self.path, ["-c", "user.name=DANAI", "-c", "user.email=danai@localhost", "commit", "--no-gpg-sign", "-m", "Apply approved DANAI workspace patch"])
+                .map_err(GitWorktreeError::Git)?;
+            let commit_id = git_output(&self.path, ["rev-parse", "--verify", "HEAD^{commit}"])
+                .map_err(GitWorktreeError::Git)?;
+            let tree_id = git_output(&self.path, ["rev-parse", "--verify", "HEAD^{tree}"])
+                .map_err(GitWorktreeError::Git)?;
+            let parent_revision = git_output(&self.path, ["rev-parse", "--verify", "HEAD^"])
+                .map_err(GitWorktreeError::Git)?;
+            Ok(WorkspaceCommit { commit_id, tree_id, parent_revision })
+        })();
+
+        match operation {
+            Ok(commit) => {
+                audit.append(AuditEvent {
+                    kind: AuditEventKind::CommitCreated,
+                    outcome: AuditOutcome::Succeeded,
+                    step_id,
+                    resource_path: None,
+                    input_bytes: 0,
+                    output_bytes: 0,
+                    duration_ms: 0,
+                }).map_err(|error| GitWorktreeError::Audit(format!("commit {} exists locally but its final audit record failed: {error}", commit.commit_id)))?;
+                Ok(commit)
+            }
+            Err(error) => {
+                let _ = audit.append(AuditEvent {
+                    kind: AuditEventKind::CommitFailed,
+                    outcome: AuditOutcome::Failed,
+                    step_id,
+                    resource_path: None,
+                    input_bytes: 0,
+                    output_bytes: 0,
+                    duration_ms: 0,
+                });
+                Err(error)
+            }
+        }
+    }
+
     pub fn remove_audited(self, audit: &AuditLog) -> Result<(), GitWorktreeError> {
         let step_id = audit_step_id(&self.binding.task_id);
         audit
