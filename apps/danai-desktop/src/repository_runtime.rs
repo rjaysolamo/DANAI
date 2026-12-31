@@ -381,7 +381,6 @@ mod tests {
     use super::*;
     use crate::Provider;
 
-
     #[test]
     fn workspace_budget_rejects_oversized_repository_files() {
         let root = tempfile::tempdir().expect("temporary repository workspace");
