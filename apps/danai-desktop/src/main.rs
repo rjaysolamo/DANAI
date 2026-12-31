@@ -422,11 +422,11 @@ fn App() -> Element {
 
     use_effect(move || {
         let snapshot = messages();
-        if history_writable() {
-            if let Err(error) = chat_history::save(&snapshot) {
-                history_writable.set(false);
-                activity.set(error);
-            }
+        if history_writable()
+            && let Err(error) = chat_history::save(&snapshot)
+        {
+            history_writable.set(false);
+            activity.set(error);
         }
     });
 
