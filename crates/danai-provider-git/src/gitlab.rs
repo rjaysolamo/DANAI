@@ -410,7 +410,6 @@ impl GitLabProvider {
         }
         Ok(response.commit.id)
     }
-
 }
 
 impl GitRemoteWriter for GitLabProvider {
