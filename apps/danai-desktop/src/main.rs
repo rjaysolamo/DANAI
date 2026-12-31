@@ -70,7 +70,10 @@ fn parse_repository_url(input: &str) -> Result<RepositoryLink, String> {
         .ok_or_else(|| "The URL must include an owner or group and repository name.".to_owned())?;
 
     if path.contains(['?', '#', '@', ':']) {
-        return Err("Query strings, fragments, ports, and embedded credentials are not accepted.".to_owned());
+        return Err(
+            "Query strings, fragments, ports, and embedded credentials are not accepted."
+                .to_owned(),
+        );
     }
 
     let segments: Vec<&str> = path.split('/').collect();
@@ -78,19 +81,27 @@ fn parse_repository_url(input: &str) -> Result<RepositoryLink, String> {
         || segments.iter().any(|segment| {
             segment.is_empty()
                 || matches!(*segment, "." | "..")
-                || !segment
-                    .chars()
-                    .all(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.'))
+                || !segment.chars().all(|character| {
+                    character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.')
+                })
         })
     {
-        return Err("The repository path contains an invalid owner, group, or project name.".to_owned());
+        return Err(
+            "The repository path contains an invalid owner, group, or project name.".to_owned(),
+        );
     }
 
     let provider = match host {
         "github.com" if segments.len() == 2 => Provider::GitHub,
         "gitlab.com" => Provider::GitLab,
-        "github.com" => return Err("GitHub URLs must use the owner/repository format.".to_owned()),
-        _ => return Err("Only github.com and gitlab.com URLs are supported in this preview.".to_owned()),
+        "github.com" => {
+            return Err("GitHub URLs must use the owner/repository format.".to_owned());
+        }
+        _ => {
+            return Err(
+                "Only github.com and gitlab.com URLs are supported in this preview.".to_owned(),
+            );
+        }
     };
 
     let slug = segments.join("/");
@@ -208,7 +219,8 @@ fn App() -> Element {
     let mut repository = use_signal(|| None::<RepositoryLink>);
     let mut messages = use_signal(Vec::<ChatMessage>::new);
     let mut provider_dialog = use_signal(|| None::<Provider>);
-    let mut activity = use_signal(|| "Paste a GitHub or GitLab URL to add repository context.".to_owned());
+    let mut activity =
+        use_signal(|| "Paste a GitHub or GitLab URL to add repository context.".to_owned());
 
     rsx! {
         style { "{theme::STYLE_SHEET}" }
