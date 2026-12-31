@@ -415,7 +415,11 @@ fn execute(command: EvaluationCommand) -> Result<Value> {
                 let output_dir = patch_output_dir.as_deref().ok_or_else(|| {
                     anyhow::anyhow!("patch outputs were captured without a patch output directory")
                 })?;
-                Some(write_patch_output_artifacts(output_dir, &run, &patch_outputs)?)
+                Some(write_patch_output_artifacts(
+                    output_dir,
+                    &run,
+                    &patch_outputs,
+                )?)
             };
             let report = run.report(&manifest)?;
             let run_id = store.record_run(run.clone())?;
@@ -670,7 +674,9 @@ fn write_patch_output_artifacts(
         use std::os::unix::fs::PermissionsExt;
         let mode = fs::metadata(&root)?.permissions().mode();
         if mode & 0o077 != 0 || mode & 0o700 != 0o700 {
-            bail!("patch output directory must be private and owner-accessible (mode 0700 on Unix)");
+            bail!(
+                "patch output directory must be private and owner-accessible (mode 0700 on Unix)"
+            );
         }
     }
 
@@ -678,17 +684,23 @@ fn write_patch_output_artifacts(
     // any files. This keeps the local patch bytes bound to the ledger evidence.
     for (task_id, bytes) in outputs {
         if bytes.is_empty() || bytes.len() > danai_patch::MAX_PATCH_BYTES {
-            bail!("captured patch output for task {task_id} is empty or exceeds the 256 KiB patch limit");
+            bail!(
+                "captured patch output for task {task_id} is empty or exceeds the 256 KiB patch limit"
+            );
         }
         let expected = run
             .results
             .iter()
             .find(|result| result.task_id == *task_id)
             .and_then(|result| result.response_sha256.as_deref())
-            .ok_or_else(|| anyhow::anyhow!("stored run has no response digest for patch task {task_id}"))?;
+            .ok_or_else(|| {
+                anyhow::anyhow!("stored run has no response digest for patch task {task_id}")
+            })?;
         let actual = format!("{:x}", Sha256::digest(bytes));
         if actual != expected {
-            bail!("captured patch output for task {task_id} does not match its model response digest");
+            bail!(
+                "captured patch output for task {task_id} does not match its model response digest"
+            );
         }
     }
 
@@ -705,12 +717,18 @@ fn write_patch_output_artifacts(
         let mut builder = fs::DirBuilder::new();
         builder.mode(0o700);
         builder.create(&directory).with_context(|| {
-            format!("could not create private patch output directory {}", directory.display())
+            format!(
+                "could not create private patch output directory {}",
+                directory.display()
+            )
         })?;
     }
     #[cfg(not(unix))]
     fs::create_dir(&directory).with_context(|| {
-        format!("could not create patch output directory {}", directory.display())
+        format!(
+            "could not create patch output directory {}",
+            directory.display()
+        )
     })?;
 
     let mut artifacts = PatchOutputArtifacts {
@@ -733,7 +751,10 @@ fn write_patch_output_artifacts(
             open_options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
         }
         let mut file = open_options.open(&file_path).with_context(|| {
-            format!("could not create private patch artifact {}", file_path.display())
+            format!(
+                "could not create private patch artifact {}",
+                file_path.display()
+            )
         })?;
         use std::io::Write;
         file.write_all(bytes)?;
@@ -1161,10 +1182,7 @@ mod tests {
         }
         let patch = b"diff --git a/src/lib.rs b/src/lib.rs\n--- a/src/lib.rs\n+++ b/src/lib.rs\n";
         let run = patch_output_test_run(patch)?;
-        let outputs = std::collections::BTreeMap::from([(
-            "patch-task".to_owned(),
-            patch.to_vec(),
-        )]);
+        let outputs = std::collections::BTreeMap::from([("patch-task".to_owned(), patch.to_vec())]);
         let artifacts = write_patch_output_artifacts(&root, &run, &outputs)?;
         assert_eq!(artifacts.files.len(), 1);
         let file_path = PathBuf::from(&artifacts.files[0].path);
@@ -1176,7 +1194,10 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            assert_eq!(fs::metadata(&file_path)?.permissions().mode() & 0o777, 0o600);
+            assert_eq!(
+                fs::metadata(&file_path)?.permissions().mode() & 0o777,
+                0o600
+            );
         }
         let artifact_directory = artifacts.directory.clone();
         drop(artifacts);
@@ -1189,15 +1210,13 @@ mod tests {
     #[test]
     fn patch_artifacts_reject_public_output_directories() -> Result<()> {
         use std::os::unix::fs::PermissionsExt;
-        let root = std::env::temp_dir().join(format!("danai-patch-output-public-{}", TaskId::new()));
+        let root =
+            std::env::temp_dir().join(format!("danai-patch-output-public-{}", TaskId::new()));
         fs::create_dir(&root)?;
         fs::set_permissions(&root, fs::Permissions::from_mode(0o755))?;
         let patch = b"diff --git a/src/lib.rs b/src/lib.rs";
         let run = patch_output_test_run(patch)?;
-        let outputs = std::collections::BTreeMap::from([(
-            "patch-task".to_owned(),
-            patch.to_vec(),
-        )]);
+        let outputs = std::collections::BTreeMap::from([("patch-task".to_owned(), patch.to_vec())]);
         assert!(write_patch_output_artifacts(&root, &run, &outputs).is_err());
         fs::remove_dir_all(root)?;
         Ok(())
@@ -1205,7 +1224,8 @@ mod tests {
 
     #[test]
     fn patch_artifacts_reject_bytes_not_bound_to_the_run() -> Result<()> {
-        let root = std::env::temp_dir().join(format!("danai-patch-output-mismatch-{}", TaskId::new()));
+        let root =
+            std::env::temp_dir().join(format!("danai-patch-output-mismatch-{}", TaskId::new()));
         fs::create_dir(&root)?;
         #[cfg(unix)]
         {
