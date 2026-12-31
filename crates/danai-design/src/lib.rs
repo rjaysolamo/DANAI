@@ -18,6 +18,36 @@ pub mod palette {
     pub const DANGER: Color = Color::new(0.900, 0.480, 0.440, 1.0);
 }
 
+/// Converts the semantic Katang palette into renderer-facing CSS custom properties.
+#[must_use]
+pub fn css_variables() -> String {
+    fn channel(value: f64) -> u8 {
+        (value.clamp(0.0, 1.0) * 255.0).round() as u8
+    }
+
+    fn color(value: katang_visual::Color) -> String {
+        format!(
+            "rgb({} {} {})",
+            channel(value.red),
+            channel(value.green),
+            channel(value.blue)
+        )
+    }
+
+    format!(
+        "--danai-canvas:{};--danai-surface:{};--danai-raised:{};--danai-border:{};--danai-text:{};--danai-muted:{};--danai-accent:{};--danai-warning:{};--danai-danger:{}",
+        color(palette::CANVAS),
+        color(palette::SURFACE),
+        color(palette::SURFACE_RAISED),
+        color(palette::BORDER),
+        color(palette::TEXT),
+        color(palette::MUTED),
+        color(palette::ACCENT),
+        color(palette::WARNING),
+        color(palette::DANGER),
+    )
+}
+
 /// Returns a Katang style for a standard DANAI surface.
 pub fn surface_style() -> Result<Style, LengthError> {
     Ok(Style::new()
