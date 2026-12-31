@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 mod http;
+pub mod write;
 pub mod credentials;
 pub mod github;
 pub mod gitlab;
@@ -21,4 +22,8 @@ pub use oauth::{
     OAuthAuthorizationRequest, OAuthCodeGrant, OAuthError, OAuthErrorKind,
     OAuthProviderConfig, OAuthTokenBundle, OAuthTokenClient, OAuthTokenMetadata,
     OAuthTransactionStore, disconnect_account,
+};
+
+pub use write::{
+    GitRemoteWriter, branch_write_scope, change_request_write_scope, commit_write_scope,
 };
