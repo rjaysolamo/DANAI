@@ -368,6 +368,194 @@ mod tests {
     use super::*;
     use crate::Provider;
 
+
+    #[test]
+    fn workspace_budget_rejects_oversized_repository_files() {
+        let root = tempfile::tempdir().expect("temporary repository workspace");
+        fs::write(root.path().join("oversized.pack"), vec![0_u8; 17])
+            .expect("oversized pack");
+
+        let error = check_workspace_budget(
+            root.path(),
+            CloneBudget {
+                max_bytes: 16,
+                max_files: 4,
+                max_entries: 8,
+            },
+        )
+        .expect_err("workspace byte budget must reject oversized content");
+
+        assert!(error.contains("workspace limit"));
+    }
+
+    #[test]
+    fn workspace_budget_rejects_excessive_file_and_entry_counts() {
+        let root = tempfile::tempdir().expect("temporary repository workspace");
+        fs::write(root.path().join("one.rs"), "1").expect("file one");
+        fs::write(root.path().join("two.rs"), "2").expect("file two");
+        fs::write(root.path().join("three.rs"), "3").expect("file three");
+
+        let file_error = check_workspace_budget(
+            root.path(),
+            CloneBudget {
+                max_bytes: 128,
+                max_files: 2,
+                max_entries: 8,
+            },
+        )
+        .expect_err("file count budget must reject excess files");
+        assert!(file_error.contains("file workspace limit"));
+
+        let entry_error = check_workspace_budget(
+            root.path(),
+            CloneBudget {
+                max_bytes: 128,
+                max_files: 8,
+                max_entries: 2,
+            },
+        )
+        .expect_err("entry count budget must reject excess entries");
+        assert!(entry_error.contains("entry workspace limit"));
+    }
+
+    #[test]
+    fn isolated_git_command_ignores_inherited_git_configuration() {
+        let root = tempfile::tempdir().expect("temporary git configuration");
+        let global_config = root.path().join("empty.gitconfig");
+        let disabled_hooks = root.path().join("disabled-hooks");
+        fs::write(&global_config, "").expect("empty git config");
+        fs::create_dir(&disabled_hooks).expect("disabled hooks directory");
+
+        let command = isolated_git_command(OsStr::new("git"), &global_config, &disabled_hooks);
+        let variables = command
+            .get_envs()
+            .map(|(key, value)| (key.to_string_lossy().to_string(), value.map(|value| value.to_string_lossy().to_string())))
+            .collect::<std::collections::HashMap<_, _>>();
+
+        assert_eq!(variables.get("GIT_CONFIG_NOSYSTEM"), Some(&Some("1".to_owned())));
+        assert_eq!(
+            variables.get("GIT_CONFIG_GLOBAL"),
+            Some(&Some(global_config.to_string_lossy().to_string()))
+        );
+        for name in [
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_INDEX_FILE",
+            "GIT_OBJECT_DIRECTORY",
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+            "GIT_CONFIG_COUNT",
+            "GIT_CONFIG_PARAMETERS",
+            "GIT_ASKPASS",
+            "SSH_ASKPASS",
+        ] {
+            assert_eq!(variables.get(name), Some(&None), "{name} must be removed");
+        }
+
+        let arguments = command
+            .get_args()
+            .map(|argument| argument.to_string_lossy().to_string())
+            .collect::<Vec<_>>();
+        assert!(arguments.windows(2).any(|pair| pair == ["core.hooksPath", disabled_hooks.to_string_lossy()]));
+        assert!(arguments.windows(2).any(|pair| pair == ["protocol.file.allow", "never"]));
+        assert!(arguments.windows(2).any(|pair| pair == ["protocol.ext.allow", "never"]));
+        assert!(arguments.windows(2).any(|pair| pair == ["filter.lfs.smudge", ""]));
+    }
+
+    #[test]
+    fn cancellation_before_fetch_stops_before_workspace_creation() {
+        let cancellation = Arc::new(AtomicBool::new(true));
+        let link = RepositoryLink {
+            provider: Provider::GitHub,
+            slug: "owner/project".to_owned(),
+            url: "https://github.com/owner/project".to_owned(),
+        };
+
+        let error = fetch_public_repository(link, cancellation)
+            .expect_err("pre-cancelled fetch must stop immediately");
+
+        assert!(error.contains("cancelled"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cancellation_kills_a_running_git_process() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = tempfile::tempdir().expect("temporary repository workspace");
+        let global_config = root.path().join("empty.gitconfig");
+        let disabled_hooks = root.path().join("disabled-hooks");
+        let checkout = root.path().join("checkout");
+        let fake_git = root.path().join("fake-git");
+        fs::write(&global_config, "").expect("empty git config");
+        fs::create_dir(&disabled_hooks).expect("disabled hooks directory");
+        fs::write(&fake_git, "#!/bin/sh\nexec sleep 10\n").expect("fake git process");
+        let mut permissions = fs::metadata(&fake_git)
+            .expect("fake git metadata")
+            .permissions();
+        permissions.set_mode(0o755);
+        fs::set_permissions(&fake_git, permissions).expect("make fake git executable");
+
+        let cancellation = Arc::new(AtomicBool::new(false));
+        let worker_cancellation = cancellation.clone();
+        let workspace = root.path().to_path_buf();
+        let git_path = fake_git.clone();
+        let global_path = global_config.clone();
+        let hooks_path = disabled_hooks.clone();
+        let checkout_path = checkout.clone();
+        let worker = thread::spawn(move || {
+            clone_repository_with_git_binary(
+                git_path.as_os_str(),
+                "https://github.com/owner/project",
+                &checkout_path,
+                &global_path,
+                &hooks_path,
+                &workspace,
+                &worker_cancellation,
+            )
+        });
+
+        thread::sleep(Duration::from_millis(50));
+        cancellation.store(true, Ordering::Release);
+        let result = worker.join().expect("clone worker should exit");
+
+        assert!(result.expect_err("cancelled clone must fail").contains("cancelled"));
+    }
+
+    #[test]
+    fn repository_metadata_files_are_not_added_to_assistant_context() {
+        let root = tempfile::tempdir().expect("temporary repository");
+        fs::create_dir_all(root.path().join(".git/hooks")).expect("git metadata directory");
+        fs::write(
+            root.path().join(".git/config"),
+            "[core]\\n hooksPath = /tmp/attacker-hooks\\n",
+        )
+        .expect("untrusted git configuration fixture");
+        fs::write(
+            root.path().join(".gitmodules"),
+            "[submodule \"payload\"]\\n path = vendor/payload\\n url = file:///tmp/payload\\n",
+        )
+        .expect("untrusted submodule fixture");
+        fs::write(
+            root.path().join(".gitattributes"),
+            "*.rs filter=attacker-smudge\\n",
+        )
+        .expect("untrusted attributes fixture");
+        fs::write(root.path().join("README.md"), "# Safe content\\n")
+            .expect("readme");
+
+        let context = build_repository_context(root.path(), ContextOptions::default())
+            .expect("context assembly");
+
+        assert_eq!(context.files.len(), 1);
+        assert_eq!(context.files[0].path, "README.md");
+        assert!(!context.files.iter().any(|file| {
+            file.path.starts_with(".git")
+                || file.content.contains("attacker-hooks")
+                || file.content.contains("file:///tmp/payload")
+                || file.content.contains("attacker-smudge")
+        }));
+    }
+
     #[test]
     fn model_context_identifies_snapshot_and_marks_source_as_untrusted() {
         let root = tempfile::tempdir().expect("temporary repository");
