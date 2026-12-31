@@ -12,8 +12,8 @@ use danai_core::{
     DiagnosticReportError, TaskId,
 };
 use danai_planner::VerificationCheck;
-use sha2::{Digest, Sha256};
 use danai_policy::{ActionKind, AuthorizationDecision};
+use sha2::{Digest, Sha256};
 use std::error::Error;
 use std::ffi::{OsStr, OsString};
 use std::fmt::{Display, Formatter};
@@ -139,7 +139,11 @@ pub fn diagnostic_report_from_verification(
         VerificationCheck::CargoClippy => "cargo clippy",
         VerificationCheck::CargoTest => "cargo test",
     };
-    let outcome = if result.success { "succeeded" } else { "failed" };
+    let outcome = if result.success {
+        "succeeded"
+    } else {
+        "failed"
+    };
     let mut observed_facts = vec![
         DiagnosticFact {
             statement: format!("{check_name} verification {outcome}."),
@@ -693,10 +697,7 @@ mod tests {
 
         assert!(report.validate().is_ok());
         assert_eq!(report.repository_revision, "revision-123");
-        assert_eq!(
-            report.evidence[0].kind,
-            DiagnosticEvidenceKind::TestResult
-        );
+        assert_eq!(report.evidence[0].kind, DiagnosticEvidenceKind::TestResult);
         assert_eq!(
             report.evidence[0].repository_revision,
             report.repository_revision
@@ -745,7 +746,11 @@ mod tests {
                 .statement
                 .contains("output was truncated")
         );
-        assert!(report.observed_facts[1].statement.contains("timed out: true"));
+        assert!(
+            report.observed_facts[1]
+                .statement
+                .contains("timed out: true")
+        );
     }
 
     fn config() -> SandboxConfig {
