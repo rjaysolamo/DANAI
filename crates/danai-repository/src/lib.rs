@@ -580,6 +580,26 @@ mod tests {
     }
 
     #[test]
+    fn explicit_tracked_paths_reject_absolute_windows_and_nested_traversal() {
+        let root = tempfile::tempdir().expect("repository");
+        fs::write(root.path().join("safe.rs"), "safe").expect("safe source");
+        let allowed = BTreeSet::from([
+            "/etc/passwd".to_owned(),
+            "C:\\Windows\\win.ini".to_owned(),
+            "src/../../outside.rs".to_owned(),
+            ".".to_owned(),
+            "safe.rs".to_owned(),
+        ]);
+
+        let inventory =
+            RepositoryScanner::scan_paths(root.path(), ScanOptions::default(), &allowed)
+                .expect("explicit tracked scan");
+
+        assert_eq!(inventory.total_files, 1);
+        assert_eq!(inventory.files[0].path, "safe.rs");
+    }
+
+    #[test]
     fn scans_files_and_detects_languages_and_manifests() {
         let root = tempfile::tempdir().expect("temporary directory");
         fs::write(root.path().join("Cargo.toml"), "[package]").expect("manifest");
