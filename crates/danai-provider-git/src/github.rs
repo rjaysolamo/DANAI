@@ -242,26 +242,6 @@ impl GitProvider for GitHubProvider {
         Ok(Page { items, next_cursor })
     }
 
-    fn create_branch(
-        &self,
-        _request: &danai_core::git::CreateBranchRequest,
-    ) -> Result<(), GitProviderError> {
-        Err(provider_error(GitProviderErrorKind::Authorization))
-    }
-
-    fn create_commit(
-        &self,
-        _request: &danai_core::git::CreateCommitRequest,
-    ) -> Result<RemoteId, GitProviderError> {
-        Err(provider_error(GitProviderErrorKind::Authorization))
-    }
-
-    fn create_change_request(
-        &self,
-        _request: &danai_core::git::CreateChangeRequest,
-    ) -> Result<RemoteId, GitProviderError> {
-        Err(provider_error(GitProviderErrorKind::Authorization))
-    }
 }
 
 fn parse_page(cursor: Option<&str>) -> Result<u64, GitProviderError> {
