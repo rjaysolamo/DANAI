@@ -113,7 +113,8 @@ impl OpenAiResponsesProvider {
             "input": input,
             "max_output_tokens": request.max_output_tokens,
             "temperature": request.temperature,
-            "stream": false
+            "stream": false,
+            "store": false
         });
         let body = serde_json::to_vec(&payload).map_err(|_| {
             ModelError::new(
@@ -446,6 +447,7 @@ mod tests {
         assert_eq!(json["input"][0]["role"], "developer");
         assert_eq!(json["max_output_tokens"], 512);
         assert_eq!(json["stream"], false);
+        assert_eq!(json["store"], false);
     }
 
     #[test]
