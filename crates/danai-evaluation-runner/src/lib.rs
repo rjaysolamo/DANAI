@@ -705,8 +705,11 @@ mod tests {
         )
         .expect("patch benchmark");
         assert_eq!(
-            execution.patch_outputs().get("patch-task"),
-            Some(&output.as_bytes().to_vec())
+            execution
+                .patch_outputs()
+                .get("patch-task")
+                .map(Vec::as_slice),
+            Some(output.as_bytes())
         );
         assert_eq!(
             execution.run().results[0].response_sha256.as_deref(),
