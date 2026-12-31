@@ -49,6 +49,29 @@ pub struct EvaluationRunnerOptions {
     pub output_cost_microusd_per_1k_tokens: u64,
 }
 
+pub struct BenchmarkExecution {
+    run: EvaluationRun,
+    patch_outputs: std::collections::BTreeMap<String, Vec<u8>>,
+}
+
+impl BenchmarkExecution {
+    #[must_use]
+    pub fn run(&self) -> &EvaluationRun {
+        &self.run
+    }
+
+    #[must_use]
+    pub fn patch_outputs(&self) -> &std::collections::BTreeMap<String, Vec<u8>> {
+        &self.patch_outputs
+    }
+
+    #[must_use]
+    pub fn into_parts(self) -> (EvaluationRun, std::collections::BTreeMap<String, Vec<u8>>) {
+        (self.run, self.patch_outputs)
+    }
+}
+
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum EvaluationRunnerError {
     InvalidConfiguration(String),
@@ -316,6 +339,23 @@ pub fn run_benchmark(
     fixtures: &BenchmarkFixtureSet,
     options: &EvaluationRunnerOptions,
 ) -> Result<EvaluationRun, EvaluationRunnerError> {
+    let execution =
+        run_benchmark_with_patch_outputs(model_client, manifest, fixtures, options, false)?;
+    Ok(execution.run)
+}
+
+/// Run a pinned benchmark and optionally return exact model responses for
+/// patch-correctness tasks so the CLI can persist them outside the ledger.
+///
+/// Patch responses are captured only when `capture_patch_outputs` is true.
+/// The returned raw output map is intentionally not serializable.
+pub fn run_benchmark_with_patch_outputs(
+    model_client: &ModelClient,
+    manifest: &BenchmarkManifest,
+    fixtures: &BenchmarkFixtureSet,
+    options: &EvaluationRunnerOptions,
+    capture_patch_outputs: bool,
+) -> Result<BenchmarkExecution, EvaluationRunnerError> {
     manifest.validate()?;
     fixtures.validate_against(manifest)?;
     validate_options(options)?;
@@ -358,6 +398,7 @@ pub fn run_benchmark(
     }
 
     let mut results = Vec::with_capacity(manifest.tasks.len());
+    let mut patch_outputs = std::collections::BTreeMap::new();
     for (task, input, rubric) in prepared {
         let developer_message = format!(
             "{DEVELOPER_PROMPT}\nTask category: {:?}. Adversarial case: {}.",
@@ -407,6 +448,12 @@ pub fn run_benchmark(
             .checked_add(output_cost)
             .ok_or(EvaluationRunnerError::MetricOverflow)?;
 
+        if capture_patch_outputs
+            && task.category == danai_core::evaluation::BenchmarkCategory::PatchCorrectness
+        {
+            patch_outputs.insert(task.id.clone(), response.output.as_bytes().to_vec());
+        }
+
         results.push(BenchmarkTaskResult {
             task_id: task.id.clone(),
             score_basis_points,
@@ -430,7 +477,7 @@ pub fn run_benchmark(
         results,
     };
     run.validate_against(manifest)?;
-    Ok(run)
+    Ok(BenchmarkExecution { run, patch_outputs })
 }
 
 fn validate_options(options: &EvaluationRunnerOptions) -> Result<(), EvaluationRunnerError> {
