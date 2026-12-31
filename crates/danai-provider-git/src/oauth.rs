@@ -199,7 +199,8 @@ fn parse_https_endpoint(value: &str) -> Result<Url, OAuthError> {
 }
 
 fn parse_redirect_uri(value: &str) -> Result<Url, OAuthError> {
-    let url = Url::parse(value).map_err(|_| OAuthError::new(OAuthErrorKind::InvalidConfiguration))?;
+    let url =
+        Url::parse(value).map_err(|_| OAuthError::new(OAuthErrorKind::InvalidConfiguration))?;
     let host = url
         .host_str()
         .ok_or_else(|| OAuthError::new(OAuthErrorKind::InvalidConfiguration))?;
@@ -768,7 +769,6 @@ fn base64_url_no_padding(input: &[u8]) -> String {
     }
     output
 }
-
 
 #[derive(Deserialize)]
 struct OAuthTokenErrorResponse {
