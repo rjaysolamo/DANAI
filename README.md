@@ -63,6 +63,12 @@ See [M047 skill manifest verification](docs/engineering/M047_SKILL_MANIFEST_VERI
 
 These are product goals, not claims that features are already implemented.
 
+### Scoped agent guardrails and targeted verification (M048)
+
+M048 defines the coordinated implementation of task-scoped permissions, targeted verification, and approval-gated scope expansion. The engineering contract and adversarial acceptance matrix are documented in [M048](docs/engineering/M048_SCOPED_AGENT_GUARDRAILS_TARGETED_VERIFICATION.md) and tracked in [issue #183](https://github.com/rjaysolamo/DANAI/issues/183).
+
+This is a planned implementation milestone, not a claim that all runtime enforcement is already available. Existing plan scopes are declarative, policy decisions do not replace filesystem/OS isolation, and verification currently uses the fixed typed Cargo checks supported by the worker.
+
 ## Development
 
 DANAI uses a Rust 2024 workspace. Read [AGENTS.md](AGENTS.md) and follow [CONTRIBUTING.md](CONTRIBUTING.md).
