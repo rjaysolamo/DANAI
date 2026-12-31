@@ -273,15 +273,9 @@ pub trait GitProvider: Send + Sync {
         request: &PageRequest,
     ) -> Result<Page<RepositorySummary>, GitProviderError>;
 
-    fn create_branch(
-        &self,
-        request: &CreateBranchRequest,
-    ) -> Result<(), GitProviderError>;
+    fn create_branch(&self, request: &CreateBranchRequest) -> Result<(), GitProviderError>;
 
-    fn create_commit(
-        &self,
-        request: &CreateCommitRequest,
-    ) -> Result<RemoteId, GitProviderError>;
+    fn create_commit(&self, request: &CreateCommitRequest) -> Result<RemoteId, GitProviderError>;
 
     fn create_change_request(
         &self,
@@ -360,9 +354,9 @@ fn validate_git_ref(value: &str) -> Result<(), GitContractError> {
                 || character.is_whitespace()
                 || matches!(character, '~' | '^' | ':' | '?' | '*' | '[' | '\\' | ']')
         })
-        || value.split('/').any(|part| {
-            part.is_empty() || part.starts_with('.') || part.ends_with(".lock")
-        })
+        || value
+            .split('/')
+            .any(|part| part.is_empty() || part.starts_with('.') || part.ends_with(".lock"))
     {
         return Err(GitContractError::InvalidGitRef);
     }
@@ -378,7 +372,9 @@ fn validate_repository_path(value: &str) -> Result<(), GitContractError> {
         || path
             .components()
             .any(|component| !matches!(component, Component::Normal(_)))
-        || value.split('/').any(|part| part.is_empty() || part == "." || part == "..")
+        || value
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == "..")
         || value.chars().any(char::is_control)
     {
         return Err(GitContractError::InvalidRepositoryPath);
