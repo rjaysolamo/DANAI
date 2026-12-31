@@ -343,6 +343,43 @@ impl GitLabProvider {
         url::form_urlencoded::byte_serialize(branch.as_bytes()).collect()
     }
 
+    fn file_last_commit_id(
+        &self,
+        token: &str,
+        project_id: u64,
+        path: &str,
+        branch: &str,
+    ) -> Result<Option<String>, GitProviderError> {
+        let encoded_path: String = url::form_urlencoded::byte_serialize(path.as_bytes())
+            .collect::<String>()
+            .replace('+', "%20");
+        let response = self
+            .client
+            .head(format!(
+                "{}/projects/{project_id}/repository/files/{encoded_path}",
+                self.api_base_url
+            ))
+            .bearer_auth(token)
+            .header(reqwest::header::USER_AGENT, USER_AGENT)
+            .query(&[("ref", branch)])
+            .send()
+            .map_err(|_| provider_error(GitProviderErrorKind::Transport))?;
+        if response.status().as_u16() == 404 {
+            return Ok(None);
+        }
+        if !response.status().is_success() {
+            return Err(crate::http::map_http_status(&response));
+        }
+        let last_commit = response
+            .headers()
+            .get("x-gitlab-last-commit-id")
+            .and_then(|value| value.to_str().ok())
+            .filter(|value| value.len() == 40 || value.len() == 64)
+            .filter(|value| value.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            .ok_or_else(|| provider_error(GitProviderErrorKind::Validation))?;
+        Ok(Some(last_commit.to_owned()))
+    }
+
     fn branch_revision(
         &self,
         token: &str,
@@ -417,7 +454,7 @@ impl GitRemoteWriter for GitLabProvider {
                 .header(reqwest::header::USER_AGENT, USER_AGENT)
                 .query(&[
                     ("branch", request.name.as_str()),
-                    ("ref", request.source_branch.as_str()),
+                    ("ref", request.base_revision.as_str()),
                 ])
                 .send()
                 .map_err(|_| provider_error(GitProviderErrorKind::Transport))?,
@@ -451,18 +488,29 @@ impl GitRemoteWriter for GitLabProvider {
             return Err(provider_error(GitProviderErrorKind::Conflict));
         }
 
-        let actions = request
-            .changes
-            .iter()
-            .map(|change| {
-                json!({
-                    "action": "update",
-                    "file_path": change.path,
-                    "content": encode_commit_file(&change.contents),
-                    "encoding": "base64",
-                })
-            })
-            .collect::<Vec<_>>();
+        let mut actions = Vec::with_capacity(request.changes.len());
+        for change in &request.changes {
+            let existing = self.file_last_commit_id(
+                token.expose_secret(),
+                project_id,
+                &change.path,
+                &request.branch,
+            )?;
+            let (action, last_commit_id) = match existing {
+                Some(last_commit_id) => ("update", Some(last_commit_id)),
+                None => ("create", None),
+            };
+            let mut file_action = json!({
+                "action": action,
+                "file_path": change.path,
+                "content": encode_commit_file(&change.contents),
+                "encoding": "base64",
+            });
+            if let Some(last_commit_id) = last_commit_id {
+                file_action["last_commit_id"] = json!(last_commit_id);
+            }
+            actions.push(file_action);
+        }
         let created: GitLabCommit = parse_json(
             self.client
                 .post(format!(
