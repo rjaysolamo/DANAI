@@ -393,11 +393,16 @@ fn App() -> Element {
     let mut repository_context = use_signal(|| None::<RepositoryContextBundle>);
     let mut share_repository_context = use_signal(|| false);
     let mut repository_cancellation = use_signal(|| None::<RepositoryCancellation>);
-    let (initial_messages, history_status) = match chat_history::load() {
-        Ok(messages) => (messages, "Chat history is stored locally on this device.".to_owned()),
-        Err(error) => (Vec::new(), error),
+    let (initial_messages, history_status, history_writable) = match chat_history::load() {
+        Ok(messages) => (
+            messages,
+            "Chat history is stored locally on this device.".to_owned(),
+            true,
+        ),
+        Err(error) => (Vec::new(), error, false),
     };
     let mut messages = use_signal(|| initial_messages);
+    let mut history_writable = use_signal(|| history_writable);
     let mut provider_dialog = use_signal(|| None::<Provider>);
     let mut external_processing_approved = use_signal(|| false);
     let busy = use_signal(|| false);
@@ -413,8 +418,11 @@ fn App() -> Element {
 
     use_effect(move || {
         let snapshot = messages();
-        if let Err(error) = chat_history::save(&snapshot) {
-            activity.set(error);
+        if history_writable() {
+            if let Err(error) = chat_history::save(&snapshot) {
+                history_writable.set(false);
+                activity.set(error);
+            }
         }
     });
 
