@@ -5,23 +5,23 @@
 
 #![forbid(unsafe_code)]
 
-mod http;
-pub mod write;
 pub mod credentials;
 pub mod github;
 pub mod gitlab;
+mod http;
 pub mod oauth;
+pub mod write;
 
+pub use credentials::{
+    CredentialError, CredentialKey, CredentialPurpose, CredentialStore, InMemoryCredentialStore,
+    SecretString,
+};
 pub use github::GitHubProvider;
 pub use gitlab::GitLabProvider;
-pub use credentials::{
-    CredentialError, CredentialKey, CredentialPurpose, CredentialStore,
-    InMemoryCredentialStore, SecretString,
-};
 pub use oauth::{
-    OAuthAuthorizationRequest, OAuthCodeGrant, OAuthError, OAuthErrorKind,
-    OAuthProviderConfig, OAuthTokenBundle, OAuthTokenClient, OAuthTokenMetadata,
-    OAuthTransactionStore, disconnect_account,
+    OAuthAuthorizationRequest, OAuthCodeGrant, OAuthError, OAuthErrorKind, OAuthProviderConfig,
+    OAuthTokenBundle, OAuthTokenClient, OAuthTokenMetadata, OAuthTransactionStore,
+    disconnect_account,
 };
 
 pub use write::{
