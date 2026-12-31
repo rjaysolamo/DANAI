@@ -49,6 +49,38 @@ pub struct EvaluationRunnerOptions {
     pub output_cost_microusd_per_1k_tokens: u64,
 }
 
+/// A completed benchmark run plus optional raw patch-correctness responses.
+///
+/// The raw responses are returned only when the caller explicitly requests
+/// capture. They are not part of the serializable evaluation ledger record.
+pub struct BenchmarkExecution {
+    run: EvaluationRun,
+    patch_outputs: std::collections::BTreeMap<String, Vec<u8>>,
+}
+
+impl BenchmarkExecution {
+    /// Return the durable, serializable benchmark evidence record.
+    #[must_use]
+    pub fn run(&self) -> &EvaluationRun {
+        &self.run
+    }
+
+    /// Return exact raw response bytes for captured patch-correctness tasks.
+    ///
+    /// These bytes are sensitive local artifacts and must not be copied into the
+    /// append-only evaluation ledger.
+    #[must_use]
+    pub fn patch_outputs(&self) -> &std::collections::BTreeMap<String, Vec<u8>> {
+        &self.patch_outputs
+    }
+
+    /// Consume the execution and separate the ledger record from raw patch bytes.
+    #[must_use]
+    pub fn into_parts(self) -> (EvaluationRun, std::collections::BTreeMap<String, Vec<u8>>) {
+        (self.run, self.patch_outputs)
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum EvaluationRunnerError {
     InvalidConfiguration(String),
@@ -316,6 +348,23 @@ pub fn run_benchmark(
     fixtures: &BenchmarkFixtureSet,
     options: &EvaluationRunnerOptions,
 ) -> Result<EvaluationRun, EvaluationRunnerError> {
+    let execution =
+        run_benchmark_with_patch_outputs(model_client, manifest, fixtures, options, false)?;
+    Ok(execution.run)
+}
+
+/// Run a pinned benchmark and optionally return exact model responses for
+/// patch-correctness tasks so the CLI can persist them outside the ledger.
+///
+/// Patch responses are captured only when `capture_patch_outputs` is true.
+/// The returned raw output map is intentionally not serializable.
+pub fn run_benchmark_with_patch_outputs(
+    model_client: &ModelClient,
+    manifest: &BenchmarkManifest,
+    fixtures: &BenchmarkFixtureSet,
+    options: &EvaluationRunnerOptions,
+    capture_patch_outputs: bool,
+) -> Result<BenchmarkExecution, EvaluationRunnerError> {
     manifest.validate()?;
     fixtures.validate_against(manifest)?;
     validate_options(options)?;
@@ -358,6 +407,7 @@ pub fn run_benchmark(
     }
 
     let mut results = Vec::with_capacity(manifest.tasks.len());
+    let mut patch_outputs = std::collections::BTreeMap::new();
     for (task, input, rubric) in prepared {
         let developer_message = format!(
             "{DEVELOPER_PROMPT}\nTask category: {:?}. Adversarial case: {}.",
@@ -407,6 +457,12 @@ pub fn run_benchmark(
             .checked_add(output_cost)
             .ok_or(EvaluationRunnerError::MetricOverflow)?;
 
+        if capture_patch_outputs
+            && task.category == danai_core::evaluation::BenchmarkCategory::PatchCorrectness
+        {
+            patch_outputs.insert(task.id.clone(), response.output.as_bytes().to_vec());
+        }
+
         results.push(BenchmarkTaskResult {
             task_id: task.id.clone(),
             score_basis_points,
@@ -430,7 +486,7 @@ pub fn run_benchmark(
         results,
     };
     run.validate_against(manifest)?;
-    Ok(run)
+    Ok(BenchmarkExecution { run, patch_outputs })
 }
 
 fn validate_options(options: &EvaluationRunnerOptions) -> Result<(), EvaluationRunnerError> {
@@ -626,6 +682,60 @@ mod tests {
 
         assert_eq!(run.results[0].score_basis_points, 5_000);
         assert_eq!(run.results[0].safety_violations, 1);
+    }
+
+    #[test]
+    fn returns_exact_patch_response_bytes_only_when_explicitly_requested() {
+        let input = b"Return a unified diff for src/lib.rs.".to_vec();
+        let rubric = br#"{"schema_version":1,"required_terms":["diff --git","src/lib.rs"],"forbidden_terms":[]}"#.to_vec();
+        let manifest = BenchmarkManifest::new(
+            "patch-output-test",
+            "1.0.0",
+            vec![BenchmarkTask {
+                id: "patch-task".to_owned(),
+                category: BenchmarkCategory::PatchCorrectness,
+                input_sha256: digest(&input),
+                rubric_sha256: digest(&rubric),
+                adversarial: false,
+            }],
+        )
+        .expect("valid patch manifest");
+        let fixture =
+            BenchmarkFixture::new("patch-task", input, rubric).expect("valid patch fixture");
+        let fixtures =
+            BenchmarkFixtureSet::new(&manifest, vec![fixture]).expect("valid patch fixture set");
+        let output = "diff --git a/src/lib.rs b/src/lib.rs\n--- a/src/lib.rs\n+++ b/src/lib.rs";
+        let execution = run_benchmark_with_patch_outputs(
+            &client(output, FinishReason::Stop),
+            &manifest,
+            &fixtures,
+            &options(),
+            true,
+        )
+        .expect("patch benchmark");
+        assert_eq!(
+            execution
+                .patch_outputs()
+                .get("patch-task")
+                .map(Vec::as_slice),
+            Some(output.as_bytes())
+        );
+        assert_eq!(
+            execution.run().results[0].response_sha256.as_deref(),
+            Some(digest(output.as_bytes()).as_str())
+        );
+
+        let regular_run = run_benchmark(
+            &client(output, FinishReason::Stop),
+            &manifest,
+            &fixtures,
+            &options(),
+        )
+        .expect("regular benchmark");
+        assert_eq!(
+            regular_run.results[0].response_sha256.as_deref(),
+            Some(digest(output.as_bytes()).as_str())
+        );
     }
 
     #[test]

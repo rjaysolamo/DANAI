@@ -152,6 +152,7 @@ danai eval run \\
   --fixtures ./benchmark-fixtures \\
   --allow-external-provider \\
   --confirm-fixtures-are-public \\
+  --patch-output-dir ./private-patch-outputs \\
   --model MODEL_ID \\
   --context-window-tokens 128000 \\
   --model-max-output-tokens 8192 \\
@@ -160,6 +161,10 @@ danai eval run \\
   --toolchain-revision "$(rustc --version)"
 \`\`\`
 
+The example includes `--patch-output-dir` for manifests that contain
+`patch_correctness` tasks. Omit that flag for manifests that do not contain
+patch tasks.
+
 The command currently uses the OpenAI Responses adapter. It requires the
 \`DANAI_OPENAI_API_KEY\` environment variable and both explicit external
 processing flags. The public-fixture confirmation is a deliberate safety gate:
@@ -167,6 +172,16 @@ do not use this command for private, sensitive, restricted, or otherwise
 unauthorized benchmark inputs. Fixture input text and fixed runner instructions
 are sent to the provider; rubrics and expected terms remain local. No tools or repository code are
 executed by the runner.
+
+When the pinned manifest contains one or more \`patch_correctness\` tasks,
+\`--patch-output-dir\` is required. The directory must already exist, must not
+be a symlink, and must be private (mode 0700 on Unix). DANAI writes the exact
+UTF-8 patch response bytes into a per-run directory using mode 0600 files. The
+command prints each task ID, absolute artifact path, and SHA-256 digest. These
+files are required by \`danai eval verify-patch\`; the exact bytes are verified
+against the response digest already stored in the ledger. The raw patch is
+stored locally in this separate private directory, never in the evaluation
+ledger. Protect and retain the directory as sensitive engineering output.
 
 Each completed result records token counts, request latency, an optional
 operator-supplied token-price estimate, a deterministic score, forbidden-term
