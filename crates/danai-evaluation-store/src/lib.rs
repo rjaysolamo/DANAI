@@ -1424,7 +1424,9 @@ mod tests {
         let store = EvaluationStore::open(&path).expect("open");
         let patch_sha256 = digest("model patch bytes");
         let (manifest, run) = patch_correctness_manifest_and_run(&patch_sha256);
-        store.register_manifest(manifest).expect("register manifest");
+        store
+            .register_manifest(manifest)
+            .expect("register manifest");
         let run_id = store.record_run(run).expect("record provider run");
 
         let wrong_patch = patch_verification_evidence(&run_id, &digest("modified patch"));
