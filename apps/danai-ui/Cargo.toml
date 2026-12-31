@@ -10,4 +10,5 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 leptos.workspace = true
+wasm-bindgen.workspace = true
 danai-design = { path = "../../crates/danai-design" }
