@@ -161,6 +161,10 @@ danai eval run \\
   --toolchain-revision "$(rustc --version)"
 \`\`\`
 
+The example includes `--patch-output-dir` for manifests that contain
+`patch_correctness` tasks. Omit that flag for manifests that do not contain
+patch tasks.
+
 The command currently uses the OpenAI Responses adapter. It requires the
 \`DANAI_OPENAI_API_KEY\` environment variable and both explicit external
 processing flags. The public-fixture confirmation is a deliberate safety gate:
