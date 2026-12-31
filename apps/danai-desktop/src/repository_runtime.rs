@@ -204,28 +204,40 @@ fn clone_repository(
     workspace: &Path,
     cancellation: &AtomicBool,
 ) -> Result<(), String> {
-    clone_repository_with_git_binary(
-        OsStr::new("git"),
+    clone_repository_with_git_binary(CloneRequest {
+        git_binary: OsStr::new("git"),
         url,
         destination,
         global_config,
         disabled_hooks,
         workspace,
         cancellation,
-        CLONE_BUDGET,
-    )
+        budget: CLONE_BUDGET,
+    })
 }
 
-fn clone_repository_with_git_binary(
-    git_binary: &OsStr,
-    url: &str,
-    destination: &Path,
-    global_config: &Path,
-    disabled_hooks: &Path,
-    workspace: &Path,
-    cancellation: &AtomicBool,
+struct CloneRequest<'a> {
+    git_binary: &'a OsStr,
+    url: &'a str,
+    destination: &'a Path,
+    global_config: &'a Path,
+    disabled_hooks: &'a Path,
+    workspace: &'a Path,
+    cancellation: &'a AtomicBool,
     budget: CloneBudget,
-) -> Result<(), String> {
+}
+
+fn clone_repository_with_git_binary(request: CloneRequest<'_>) -> Result<(), String> {
+    let CloneRequest {
+        git_binary,
+        url,
+        destination,
+        global_config,
+        disabled_hooks,
+        workspace,
+        cancellation,
+        budget,
+    } = request;
     let mut command = isolated_git_command(git_binary, global_config, disabled_hooks);
     command
         .args([
@@ -254,9 +266,7 @@ fn clone_repository_with_git_binary(
             return Err("Repository fetch was cancelled.".to_owned());
         }
 
-        if let Err(error) = check_workspace_budget(workspace, budget) {
-            return Err(error);
-        }
+        check_workspace_budget(workspace, budget)?;
 
         match child.0.try_wait() {
             Ok(Some(status)) if status.success() => {
@@ -549,20 +559,20 @@ mod tests {
         let hooks_path = disabled_hooks.clone();
         let checkout_path = checkout.clone();
         let worker = thread::spawn(move || {
-            clone_repository_with_git_binary(
-                git_path.as_os_str(),
-                "https://github.com/owner/project",
-                &checkout_path,
-                &global_path,
-                &hooks_path,
-                &workspace,
-                &worker_cancellation,
-                CloneBudget {
+            clone_repository_with_git_binary(CloneRequest {
+                git_binary: git_path.as_os_str(),
+                url: "https://github.com/owner/project",
+                destination: &checkout_path,
+                global_config: &global_path,
+                disabled_hooks: &hooks_path,
+                workspace: &workspace,
+                cancellation: &worker_cancellation,
+                budget: CloneBudget {
                     max_bytes: 16,
                     max_files: 4,
                     max_entries: 16,
                 },
-            )
+            })
         });
 
         thread::sleep(Duration::from_millis(50));
@@ -599,20 +609,20 @@ mod tests {
         permissions.set_mode(0o755);
         fs::set_permissions(&fake_git, permissions).expect("make fake git executable");
 
-        let result = clone_repository_with_git_binary(
-            fake_git.as_os_str(),
-            "https://github.com/owner/project",
-            &checkout,
-            &global_config,
-            &disabled_hooks,
-            root.path(),
-            &AtomicBool::new(false),
-            CloneBudget {
+        let result = clone_repository_with_git_binary(CloneRequest {
+            git_binary: fake_git.as_os_str(),
+            url: "https://github.com/owner/project",
+            destination: &checkout,
+            global_config: &global_config,
+            disabled_hooks: &disabled_hooks,
+            workspace: root.path(),
+            cancellation: &AtomicBool::new(false),
+            budget: CloneBudget {
                 max_bytes: 16,
                 max_files: 4,
                 max_entries: 16,
             },
-        );
+        });
 
         assert!(
             result
