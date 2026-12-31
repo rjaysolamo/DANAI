@@ -411,22 +411,6 @@ impl GitLabProvider {
         Ok(response.commit.id)
     }
 
-    fn send_write_json(
-        &self,
-        token: &str,
-        url: String,
-        body: Value,
-    ) -> Result<Value, GitProviderError> {
-        parse_json(
-            self.client
-                .post(url)
-                .bearer_auth(token)
-                .header(reqwest::header::USER_AGENT, USER_AGENT)
-                .json(&body)
-                .send()
-                .map_err(|_| provider_error(GitProviderErrorKind::Transport))?,
-        )
-    }
 }
 
 impl GitRemoteWriter for GitLabProvider {
