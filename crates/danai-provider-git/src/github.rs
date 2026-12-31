@@ -2,12 +2,9 @@
 
 #![forbid(unsafe_code)]
 
-use crate::credentials::{
-    CredentialKey, CredentialPurpose, CredentialStore,
-};
+use crate::credentials::{CredentialKey, CredentialPurpose, CredentialStore};
 use crate::http::{
-    http_client, parse_json, provider_error, validate_https_resource_url,
-    validate_safe_text,
+    http_client, parse_json, provider_error, validate_https_resource_url, validate_safe_text,
 };
 use crate::oauth::{OAuthTokenBundle, OAuthTokenMetadata};
 use crate::write::{
@@ -94,15 +91,9 @@ impl GitHubProvider {
             provider: provider.clone(),
             remote_id: remote_id.clone(),
             username: user.login,
-            display_name: user
-                .name
-                .filter(|name| validate_safe_text(name, 512)),
+            display_name: user.name.filter(|name| validate_safe_text(name, 512)),
         };
-        let access_key = CredentialKey::new(
-            provider,
-            remote_id,
-            CredentialPurpose::AccessToken,
-        );
+        let access_key = CredentialKey::new(provider, remote_id, CredentialPurpose::AccessToken);
         let metadata = bundle
             .store(store.as_ref(), account.remote_id.clone())
             .map_err(|_| provider_error(GitProviderErrorKind::Transport))?;
@@ -158,8 +149,7 @@ impl GitHubProvider {
             .is_some_and(link_has_next);
         let repositories: Vec<GitHubRepository> = parse_json(response)?;
         let next = if has_next {
-            page.checked_add(1)
-                .map(|next_page| next_page.to_string())
+            page.checked_add(1).map(|next_page| next_page.to_string())
         } else {
             None
         };
@@ -181,7 +171,10 @@ impl GitHubProvider {
         validate_https_resource_url(&repository.html_url, WEB_HOST)?;
         let expected_prefix = format!("{}/", repository.owner.login);
         if !repository.full_name.starts_with(&expected_prefix)
-            || repository.clone_url.trim_end_matches(".git").trim_end_matches('/')
+            || repository
+                .clone_url
+                .trim_end_matches(".git")
+                .trim_end_matches('/')
                 != repository.html_url.trim_end_matches('/')
         {
             return Err(provider_error(GitProviderErrorKind::Validation));
@@ -247,7 +240,6 @@ impl GitProvider for GitHubProvider {
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Page { items, next_cursor })
     }
-
 }
 
 fn parse_page(cursor: Option<&str>) -> Result<u64, GitProviderError> {
@@ -293,7 +285,6 @@ mod tests {
         assert!(!link_has_next("not a link header"));
     }
 }
-
 
 #[derive(Deserialize)]
 struct GitHubRepositoryLocation {
@@ -387,7 +378,11 @@ impl GitHubProvider {
                 .map_err(|_| provider_error(GitProviderErrorKind::Transport))?,
         )?;
         if !(reference.object.sha.len() == 40 || reference.object.sha.len() == 64)
-            || !reference.object.sha.bytes().all(|byte| byte.is_ascii_hexdigit())
+            || !reference
+                .object
+                .sha
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit())
         {
             return Err(provider_error(GitProviderErrorKind::Validation));
         }
