@@ -5,9 +5,14 @@
 
 #![forbid(unsafe_code)]
 
+mod http;
 pub mod credentials;
+pub mod github;
+pub mod gitlab;
 pub mod oauth;
 
+pub use github::GitHubProvider;
+pub use gitlab::GitLabProvider;
 pub use credentials::{
     CredentialError, CredentialKey, CredentialPurpose, CredentialStore,
     InMemoryCredentialStore, SecretString,
