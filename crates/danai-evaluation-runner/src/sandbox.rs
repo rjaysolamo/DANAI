@@ -136,7 +136,7 @@ pub fn evaluate_patch_in_sandbox(
         audit,
     )
     .map_err(operation_error)?;
-    let mut worktree_guard = WorktreeCleanup::new(worktree);
+    let worktree_guard = WorktreeCleanup::new(worktree);
 
     let source_root = worktree_guard
         .worktree()?
