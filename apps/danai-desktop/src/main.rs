@@ -6,8 +6,7 @@ use dioxus::desktop::{Config, WindowBuilder};
 use dioxus::prelude::*;
 
 fn main() {
-    let desktop_config =
-        Config::new().with_window(WindowBuilder::new().with_title("DANAI"));
+    let desktop_config = Config::new().with_window(WindowBuilder::new().with_title("DANAI"));
 
     LaunchBuilder::desktop()
         .with_cfg(desktop_config)
