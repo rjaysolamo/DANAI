@@ -318,6 +318,7 @@ dependencies = [
  "danai-context",
  "danai-core",
  "danai-docs",
+ "danai-evaluation-runner",
  "danai-evaluation-store",
  "danai-language",
  "danai-model",
@@ -410,6 +411,17 @@ dependencies = [
  "sha2",
  "syn 2.0.119",
  "toml",
+]
+
+[[package]]
+name = "danai-evaluation-runner"
+version = "0.1.0"
+dependencies = [
+ "danai-core",
+ "danai-model",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

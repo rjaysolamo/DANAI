@@ -14,7 +14,7 @@ DANAI is an early-stage engineering agent foundation. The current Rust workspace
 - Provider-neutral model contracts, deterministic local stub provider, and OpenAI Chat Completions / Responses adapters with a bounded blocking HTTPS transport.
 - Bounded engineering-plan validation and a single-call plan-proposal runtime.
 - Task lifecycle and audit contracts, explicit policy authorization, privacy governance contracts, and typed verification checks.
-- Reproducible evaluation evidence CLI for registering pinned manifests, validating completed runs, generating reports, comparing regressions, and verifying the append-only ledger.
+- Reproducible benchmark workflow for pinned manifests, bounded provider-backed task execution, local deterministic scoring, measured reports, regression comparisons, and append-only evidence verification.
 - A Linux bubblewrap worker for approved Cargo verification only; no arbitrary shell execution.
 - Bounded unified-diff review and model-assisted patch proposals; proposals are not applied automatically.
 - Tamper-evident audit logging, locked dependency verification, and a RustSec advisory gate.

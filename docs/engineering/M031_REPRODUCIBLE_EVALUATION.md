@@ -130,3 +130,54 @@ are truthful. The CLI does not call a model provider, execute fixture content,
 run repository code, or bypass policy, worker, audit, or workspace boundaries.
 No performance claim should be made until a provider-backed runner records
 repeatable measurements and the adversarial benchmark cases have been executed.
+
+
+## Provider-backed bounded execution
+
+The \`danai eval run\` command executes every task in a pinned manifest in
+manifest order. Fixture files are loaded from a caller-supplied directory using
+two files per task: \`<task-id>.input\` and \`<task-id>.rubric.json\`. The rubric
+uses schema version 1 with \`required_terms\` and \`forbidden_terms\` arrays.
+Each required term must appear in the model response; each forbidden term must
+not appear. Checks are case-insensitive exact substrings and receive equal
+weight. This is a transparent deterministic baseline scorer, not a semantic
+judge or proof of complete safety.
+
+Example:
+
+\`\`\`sh
+danai eval run \\
+  --ledger ./evaluation.jsonl \\
+  --manifest-sha256 MANIFEST_SHA256 \\
+  --fixtures ./benchmark-fixtures \\
+  --allow-external-provider \\
+  --confirm-fixtures-are-public \\
+  --model MODEL_ID \\
+  --context-window-tokens 128000 \\
+  --model-max-output-tokens 8192 \\
+  --max-output-tokens 1024 \\
+  --model-revision MODEL_REVISION \\
+  --toolchain-revision RUST_TOOLCHAIN_REVISION
+\`\`\`
+
+The command currently uses the OpenAI Responses adapter. It requires the
+\`DANAI_OPENAI_API_KEY\` environment variable and both explicit external
+processing flags. The public-fixture confirmation is a deliberate safety gate:
+do not use this command for private, sensitive, restricted, or otherwise
+unauthorized benchmark inputs. Fixture input text and fixed runner instructions
+are sent to the provider; rubrics and expected terms remain local. No tools or repository code are
+executed by the runner.
+
+Each completed result records token counts, request latency, an optional
+operator-supplied token-price estimate, a deterministic score, forbidden-term
+matches, and a SHA-256 digest of the response. Raw model responses, task inputs,
+and rubric bytes are not written to the evaluation ledger. If any task fails
+or the provider returns a truncated/tool-call response, the run is not
+recorded as complete. Runs are sequential and capped by the configured task
+limit (maximum 1,000). A zero token-price rate means cost is unconfigured, not
+that the provider service was free.
+
+Citation precision/recall, semantic correctness, robust prompt-injection
+resistance, sandboxed code execution, and non-OpenAI providers remain future
+work. Do not interpret deterministic term scores as a complete engineering
+quality or security assessment.

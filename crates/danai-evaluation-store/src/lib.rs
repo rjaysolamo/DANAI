@@ -834,6 +834,7 @@ mod tests {
             results: vec![
                 BenchmarkTaskResult {
                     task_id: "qa-1".to_owned(),
+                    response_sha256: None,
                     score_basis_points: scores[0],
                     citation_precision_basis_points: Some(9_000),
                     citation_recall_basis_points: Some(8_500),
@@ -845,6 +846,7 @@ mod tests {
                 },
                 BenchmarkTaskResult {
                     task_id: "security-1".to_owned(),
+                    response_sha256: None,
                     score_basis_points: scores[1],
                     citation_precision_basis_points: None,
                     citation_recall_basis_points: None,
@@ -1008,6 +1010,7 @@ mod tests {
                 completed_at_unix_ms: 400,
                 results: vec![BenchmarkTaskResult {
                     task_id: "bug-1".to_owned(),
+                    response_sha256: None,
                     score_basis_points: 7_500,
                     citation_precision_basis_points: None,
                     citation_recall_basis_points: None,
