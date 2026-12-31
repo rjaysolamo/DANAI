@@ -212,12 +212,13 @@ fn send_prompt(
     repository_signals: RepositorySignals,
     mut activity: Signal<String>,
     mut busy: Signal<bool>,
-    external_processing_approved: bool,
+    mut external_processing_approved: Signal<bool>,
 ) {
     let repository_context = repository_signals.context;
     let repository_busy = repository_signals.busy;
     let share_repository_context = repository_signals.share_context;
     let draft = prompt.read().trim().to_owned();
+    let external_processing_approved = external_processing_approved();
     if draft.is_empty() || busy() || repository_busy() {
         return;
     }
@@ -241,12 +242,15 @@ fn send_prompt(
     if !external_processing_approved {
         messages.write().push(ChatMessage {
             role: MessageRole::Workspace,
-            content: "Nothing was sent. Enable the OpenAI data-sharing control, then send your message again.".to_owned(),
+            content: "Nothing was sent. Explicitly approve OpenAI processing for the next request, then send your message again.".to_owned(),
         });
         activity.set("OpenAI processing is disabled; your draft has not been sent.".to_owned());
         return;
     }
 
+    // Consent authorizes one outbound request only. It is consumed before
+    // starting the provider worker so later requests require fresh approval.
+    external_processing_approved.set(false);
     messages.write().push(ChatMessage {
         role: MessageRole::User,
         content: draft,
@@ -746,7 +750,7 @@ fn App() -> Element {
                                 button {
                                     class: if external_processing_approved() { "consent-toggle consent-enabled" } else { "consent-toggle" },
                                     onclick: move |_| external_processing_approved.set(!external_processing_approved()),
-                                    if external_processing_approved() { "OPENAI SHARING · ON" } else { "ALLOW OPENAI SHARING" }
+                                    if external_processing_approved() { "NEXT REQUEST · APPROVED" } else { "APPROVE NEXT OPENAI REQUEST" }
                                 }
                                 if repository_context.read().is_some() {
                                     button {
@@ -755,7 +759,7 @@ fn App() -> Element {
                                         if share_repository_context() { "REPOSITORY CONTEXT · ON" } else { "SHARE REPOSITORY CONTEXT" }
                                     }
                                 }
-                                span { class: "composer-hint", "Chat history stays on this device. OpenAI receives it only when sharing is enabled; repository source needs separate approval." }
+                                span { class: "composer-hint", "History stays local. Each OpenAI request needs fresh approval; repository source needs separate approval." }
                             }
                             button {
                                 class: "send-button",
@@ -766,7 +770,7 @@ fn App() -> Element {
                                     repository_signals,
                                     activity,
                                     busy,
-                                    external_processing_approved(),
+                                    external_processing_approved,
                                 ),
                                 if repository_busy() { "Indexing…" } else if busy() { "Thinking…" } else { "Send  ↑" }
                             }
