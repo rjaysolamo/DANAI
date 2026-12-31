@@ -407,6 +407,7 @@ pub struct OAuthTokenMetadata {
 
 /// OAuth token response. Secret fields are zeroized and never serialized.
 pub struct OAuthTokenBundle {
+    provider: ProviderId,
     access_token: SecretString,
     refresh_token: Option<SecretString>,
     metadata: OAuthTokenMetadata,
@@ -426,17 +427,25 @@ impl OAuthTokenBundle {
         account: RemoteId,
     ) -> Result<OAuthTokenMetadata, OAuthError> {
         let access_key = CredentialKey::new(
-            self_provider_placeholder(),
+            self.provider.clone(),
             account.clone(),
             CredentialPurpose::AccessToken,
         );
         let refresh_key = CredentialKey::new(
-            self_provider_placeholder(),
+            self.provider,
             account,
             CredentialPurpose::RefreshToken,
         );
-        let _ = (access_key, refresh_key);
-        Err(OAuthError::new(OAuthErrorKind::InvalidConfiguration))
+        store
+            .store(access_key.clone(), self.access_token)
+            .map_err(|_| OAuthError::new(OAuthErrorKind::CredentialStore))?;
+        if let Some(refresh_token) = self.refresh_token {
+            if store.store(refresh_key, refresh_token).is_err() {
+                let _ = store.remove(&access_key);
+                return Err(OAuthError::new(OAuthErrorKind::CredentialStore));
+            }
+        }
+        Ok(self.metadata)
     }
 }
 
@@ -526,11 +535,14 @@ impl OAuthTokenClient {
             .send()
             .map_err(|_| OAuthError::new(OAuthErrorKind::Network))?;
 
-        parse_token_response(response)
+        parse_token_response(response, config.provider.clone())
     }
 }
 
-fn parse_token_response(mut response: Response) -> Result<OAuthTokenBundle, OAuthError> {
+fn parse_token_response(
+    mut response: Response,
+    provider: ProviderId,
+) -> Result<OAuthTokenBundle, OAuthError> {
     let status = response.status();
     if response
         .content_length()
@@ -599,6 +611,7 @@ fn parse_token_response(mut response: Response) -> Result<OAuthTokenBundle, OAut
         .map_err(|_| OAuthError::new(OAuthErrorKind::InvalidTokenResponse))?;
 
     Ok(OAuthTokenBundle {
+        provider,
         access_token,
         refresh_token,
         metadata,
@@ -709,10 +722,6 @@ impl From<CredentialError> for OAuthError {
     }
 }
 
-fn self_provider_placeholder() -> ProviderId {
-    ProviderId::new("invalid")
-        .expect("constant provider identifier must satisfy its own validation")
-}
 
 #[cfg(test)]
 mod tests {
