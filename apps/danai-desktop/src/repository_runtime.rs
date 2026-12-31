@@ -172,6 +172,17 @@ fn isolated_git_command(
         .env_remove("GIT_CONFIG_PARAMETERS")
         .env_remove("GIT_ASKPASS")
         .env_remove("SSH_ASKPASS")
+        .env_remove("GIT_SSL_NO_VERIFY")
+        .env_remove("GIT_CURL_VERBOSE")
+        .env_remove("GIT_TRACE")
+        .env_remove("GIT_TRACE_SETUP")
+        .env_remove("GIT_TRACE_PACKET")
+        .env_remove("GIT_TRACE_PERFORMANCE")
+        .env_remove("GIT_TRACE_CURL")
+        .env_remove("GIT_TRACE2")
+        .env_remove("GIT_TRACE2_EVENT")
+        .env_remove("GIT_TRACE2_PERF")
+        .env_remove("GIT_TRACE2_CONFIG_PARAMS")
         .arg("-c")
         .arg(format!("core.hooksPath={}", disabled_hooks.display()))
         .arg("-c")
@@ -447,6 +458,17 @@ mod tests {
             "GIT_CONFIG_PARAMETERS",
             "GIT_ASKPASS",
             "SSH_ASKPASS",
+            "GIT_SSL_NO_VERIFY",
+            "GIT_CURL_VERBOSE",
+            "GIT_TRACE",
+            "GIT_TRACE_SETUP",
+            "GIT_TRACE_PACKET",
+            "GIT_TRACE_PERFORMANCE",
+            "GIT_TRACE_CURL",
+            "GIT_TRACE2",
+            "GIT_TRACE2_EVENT",
+            "GIT_TRACE2_PERF",
+            "GIT_TRACE2_CONFIG_PARAMS",
         ] {
             assert_eq!(variables.get(name), Some(&None), "{name} must be removed");
         }
