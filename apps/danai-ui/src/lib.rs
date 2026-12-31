@@ -8,9 +8,7 @@ use leptos::prelude::*;
 #[derive(Clone, serde::Deserialize)]
 struct GitAccountUi {
     provider: String,
-    remote_id: String,
     username: String,
-    display_name: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -32,7 +30,6 @@ struct GitRepositoryUi {
 #[derive(serde::Deserialize)]
 struct GitRepositoriesPayload {
     items: Vec<GitRepositoryUi>,
-    next_cursor: Option<String>,
 }
 
 /// WASM entrypoint. The native Dioxus host owns the containing webview document.
@@ -205,8 +202,13 @@ pub fn App() -> impl IntoView {
                                         let endpoint = host_endpoint.get();
                                         let token = host_token.get();
                                         host_client::disconnect_provider(endpoint, token, "github".to_owned(), move |result| {
-                                            set_git_account_status.set(result.map_or_else(|error| error, |_| "GitHub disconnected.".to_owned()));
-                                            if result.is_ok() { set_git_accounts.update(|accounts| accounts.retain(|account| account.provider != "github")); }
+                                            match result {
+                                                Ok(()) => {
+                                                    set_git_account_status.set("GitHub disconnected.".to_owned());
+                                                    set_git_accounts.update(|accounts| accounts.retain(|account| account.provider != "github"));
+                                                }
+                                                Err(error) => set_git_account_status.set(error),
+                                            }
                                         });
                                     }>"Disconnect"</button>
                                 </div>
@@ -234,8 +236,13 @@ pub fn App() -> impl IntoView {
                                         let endpoint = host_endpoint.get();
                                         let token = host_token.get();
                                         host_client::disconnect_provider(endpoint, token, "gitlab".to_owned(), move |result| {
-                                            set_git_account_status.set(result.map_or_else(|error| error, |_| "GitLab disconnected.".to_owned()));
-                                            if result.is_ok() { set_git_accounts.update(|accounts| accounts.retain(|account| account.provider != "gitlab")); }
+                                            match result {
+                                                Ok(()) => {
+                                                    set_git_account_status.set("GitLab disconnected.".to_owned());
+                                                    set_git_accounts.update(|accounts| accounts.retain(|account| account.provider != "gitlab"));
+                                                }
+                                                Err(error) => set_git_account_status.set(error),
+                                            }
                                         });
                                     }>"Disconnect"</button>
                                 </div>
@@ -299,13 +306,15 @@ pub fn App() -> impl IntoView {
                                     let metadata = format!("{} · {}{}", repository.visibility, branch, if repository.archived { " · archived" } else { "" });
                                     let url = repository.web_url.clone();
                                     view! {
-                                        <button
-                                            class=move || if selected_repository_id.get() == id_for_style { "repository-row selected" } else { "repository-row" }
-                                            on:click=move |_| set_selected_repository_id.set(id_for_click.clone())
-                                        >
-                                            <span class="repository-row-main"><strong>{title}</strong><small>{metadata}</small></span>
-                                            <a href=url target="_blank" rel="noreferrer" on:click=|event| event.stop_propagation()>"Open ↗"</a>
-                                        </button>
+                                        <div class="repository-row-container">
+                                            <button
+                                                class=move || if selected_repository_id.get() == id_for_style { "repository-row selected" } else { "repository-row" }
+                                                on:click=move |_| set_selected_repository_id.set(id_for_click.clone())
+                                            >
+                                                <span class="repository-row-main"><strong>{title}</strong><small>{metadata}</small></span>
+                                            </button>
+                                            <a class="repository-open-link" href=url target="_blank" rel="noreferrer">"Open ↗"</a>
+                                        </div>
                                     }
                                 }).collect_view()
                             }}
