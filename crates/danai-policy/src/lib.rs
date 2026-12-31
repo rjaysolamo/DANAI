@@ -113,9 +113,15 @@ impl GitWriteRequest {
             || self.task_id.len() > 128
             || self.branch.len() > 255
             || !(self.base_revision.len() == 40 || self.base_revision.len() == 64)
-            || !self.base_revision.bytes().all(|byte| byte.is_ascii_hexdigit())
+            || !self
+                .base_revision
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit())
             || self.change_digest.len() != 64
-            || !self.change_digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+            || !self
+                .change_digest
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit())
             || !valid_git_branch(&self.branch)
         {
             return Err(PolicyError::new(
@@ -133,9 +139,9 @@ fn valid_git_branch(value: &str) -> bool {
         && !value.contains("..")
         && !value.contains("@{")
         && !value.contains("//")
-        && !value.split('/').any(|part| {
-            part.is_empty() || part.starts_with('.') || part.ends_with(".lock")
-        })
+        && !value
+            .split('/')
+            .any(|part| part.is_empty() || part.starts_with('.') || part.ends_with(".lock"))
         && !value.chars().any(|character| {
             character.is_control()
                 || character.is_whitespace()
@@ -517,10 +523,12 @@ impl PolicySession {
         }
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map_err(|_| PolicyError::new(
-                PolicyErrorKind::InvalidRequest,
-                "system clock is before the Unix epoch",
-            ))?
+            .map_err(|_| {
+                PolicyError::new(
+                    PolicyErrorKind::InvalidRequest,
+                    "system clock is before the Unix epoch",
+                )
+            })?
             .as_secs();
         let expires_at_unix_seconds = now.checked_add(300).ok_or_else(|| {
             PolicyError::new(
@@ -528,7 +536,8 @@ impl PolicySession {
                 "remote Git authorization expiry overflowed",
             )
         })?;
-        self.actions_by_step.insert(request.task_id.clone(), used + 1);
+        self.actions_by_step
+            .insert(request.task_id.clone(), used + 1);
         Ok(GitWriteAuthorization {
             request,
             expires_at_unix_seconds,
