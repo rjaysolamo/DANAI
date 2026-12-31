@@ -212,14 +212,12 @@ impl From<VerificationCheckArg> for VerificationCheck {
     }
 }
 
-impl From<VerificationCheck> for SandboxVerificationCheckKind {
-    fn from(value: VerificationCheck) -> Self {
-        match value {
-            VerificationCheck::CargoFmt => Self::CargoFmt,
-            VerificationCheck::CargoCheck => Self::CargoCheck,
-            VerificationCheck::CargoClippy => Self::CargoClippy,
-            VerificationCheck::CargoTest => Self::CargoTest,
-        }
+fn verification_check_kind(value: VerificationCheck) -> SandboxVerificationCheckKind {
+    match value {
+        VerificationCheck::CargoFmt => SandboxVerificationCheckKind::CargoFmt,
+        VerificationCheck::CargoCheck => SandboxVerificationCheckKind::CargoCheck,
+        VerificationCheck::CargoClippy => SandboxVerificationCheckKind::CargoClippy,
+        VerificationCheck::CargoTest => SandboxVerificationCheckKind::CargoTest,
     }
 }
 
@@ -519,7 +517,7 @@ fn execute(command: EvaluationCommand) -> Result<Value> {
                     .checks
                     .iter()
                     .map(|check| SandboxVerificationCheckResult {
-                        check: SandboxVerificationCheckKind::from(check.check),
+                        check: verification_check_kind(check.check),
                         success: check.success,
                         exit_code: check.exit_code,
                         timed_out: check.timed_out,
