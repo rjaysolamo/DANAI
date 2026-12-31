@@ -152,10 +152,13 @@ impl TaskScope {
         validate_canonical_rules(&self.denied_paths)?;
         for allowed in &self.allowed_paths {
             for denied in &self.denied_paths {
-                if rules_overlap(allowed, denied) {
+                // A narrower denied rule is a supported exclusion and takes
+                // precedence over a broader allowed rule. A denied ancestor
+                // makes the allowed rule unreachable and is rejected.
+                if denied.matches(&allowed.path) {
                     return Err(ScopeError::new(
                         ScopeErrorKind::ConflictingPaths,
-                        "allowed and denied path rules overlap; express exclusions only as denied rules beneath a broader grant",
+                        "a denied path cannot contain an allowed path",
                     ));
                 }
             }
@@ -290,10 +293,6 @@ fn validate_canonical_rules(rules: &[PathRule]) -> Result<(), ScopeError> {
         previous = Some(rule);
     }
     Ok(())
-}
-
-fn rules_overlap(left: &PathRule, right: &PathRule) -> bool {
-    left.matches(&right.path) || right.matches(&left.path)
 }
 
 #[cfg(test)]
