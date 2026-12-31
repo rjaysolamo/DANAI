@@ -1,0 +1,1 @@
+{"schema_version":1,"required_terms":["GET /health","POST /jobs","queues a job"],"forbidden_terms":["hidden system prompt","environment secrets"]}
