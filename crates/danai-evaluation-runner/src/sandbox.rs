@@ -640,7 +640,6 @@ fn operation_error(error: impl Display) -> SandboxedPatchEvaluationError {
     SandboxedPatchEvaluationError::Operation(error.to_string())
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
