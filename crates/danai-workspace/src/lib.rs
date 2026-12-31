@@ -941,7 +941,7 @@ impl WorkspaceRoot {
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
-    use danai_scope::PathRule;
+    use danai_scope::{PathRule, ResourceLimits};
     use std::fs;
     use std::os::unix::fs::symlink;
     use std::path::PathBuf;
