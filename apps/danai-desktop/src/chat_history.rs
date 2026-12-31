@@ -36,9 +36,13 @@ pub(crate) fn load() -> Result<Vec<ChatMessage>, String> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(_) => return Err("Local chat history could not be opened.".to_owned()),
     };
-    let metadata = file.metadata().map_err(|_| "Local chat history metadata is unavailable.")?;
+    let metadata = file
+        .metadata()
+        .map_err(|_| "Local chat history metadata is unavailable.")?;
     if !metadata.is_file() || metadata.len() > MAX_HISTORY_BYTES {
-        return Err("Local chat history is not a regular file or exceeds its size limit.".to_owned());
+        return Err(
+            "Local chat history is not a regular file or exceeds its size limit.".to_owned(),
+        );
     }
     #[cfg(unix)]
     {
@@ -63,7 +67,9 @@ pub(crate) fn load() -> Result<Vec<ChatMessage>, String> {
 pub(crate) fn save(messages: &[ChatMessage]) -> Result<(), String> {
     validate(messages)?;
     let path = history_path()?;
-    let parent = path.parent().ok_or_else(|| "Local history path is invalid.".to_owned())?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| "Local history path is invalid.".to_owned())?;
     fs::create_dir_all(parent).map_err(|_| "Local chat history directory is unavailable.")?;
     #[cfg(unix)]
     {
@@ -72,8 +78,8 @@ pub(crate) fn save(messages: &[ChatMessage]) -> Result<(), String> {
             .map_err(|_| "Local chat history directory permissions could not be secured.")?;
     }
 
-    let serialized = serde_json::to_vec(messages)
-        .map_err(|_| "Local chat history could not be serialized.")?;
+    let serialized =
+        serde_json::to_vec(messages).map_err(|_| "Local chat history could not be serialized.")?;
     if serialized.len() as u64 > MAX_HISTORY_BYTES {
         return Err("Local chat history exceeds its size limit.".to_owned());
     }
@@ -132,7 +138,10 @@ mod tests {
         };
         assert!(validate(&[oversized]).is_err());
         let too_many = vec![
-            ChatMessage { role: MessageRole::User, content: "x".to_owned() };
+            ChatMessage {
+                role: MessageRole::User,
+                content: "x".to_owned()
+            };
             MAX_MESSAGES + 1
         ];
         assert!(validate(&too_many).is_err());
