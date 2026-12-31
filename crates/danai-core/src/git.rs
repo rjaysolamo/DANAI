@@ -404,10 +404,38 @@ mod tests {
 
     #[test]
     fn pagination_rejects_unbounded_or_controlled_input() {
-        assert!(PageRequest { page_size: 30, cursor: None }.validate().is_ok());
-        assert!(PageRequest { page_size: 0, cursor: None }.validate().is_err());
-        assert!(PageRequest { page_size: 101, cursor: None }.validate().is_err());
-        assert!(PageRequest { page_size: 10, cursor: Some("bad\npage".to_owned()) }.validate().is_err());
+        assert!(
+            PageRequest {
+                page_size: 30,
+                cursor: None
+            }
+            .validate()
+            .is_ok()
+        );
+        assert!(
+            PageRequest {
+                page_size: 0,
+                cursor: None
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            PageRequest {
+                page_size: 101,
+                cursor: None
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            PageRequest {
+                page_size: 10,
+                cursor: Some("bad\npage".to_owned())
+            }
+            .validate()
+            .is_err()
+        );
     }
 
     #[test]
@@ -418,8 +446,18 @@ mod tests {
             source_branch: "main".to_owned(),
         };
         assert!(request.validate().is_ok());
-        for name in ["../main", "-force", "feature//x", "feature/.hidden", "main.lock", "a@{b}"] {
-            let invalid = CreateBranchRequest { name: name.to_owned(), ..request.clone() };
+        for name in [
+            "../main",
+            "-force",
+            "feature//x",
+            "feature/.hidden",
+            "main.lock",
+            "a@{b}",
+        ] {
+            let invalid = CreateBranchRequest {
+                name: name.to_owned(),
+                ..request.clone()
+            };
             assert_eq!(invalid.validate(), Err(GitContractError::InvalidGitRef));
         }
     }
@@ -474,7 +512,10 @@ mod tests {
             target_branch: request.source_branch.clone(),
             ..request
         };
-        assert_eq!(invalid.validate(), Err(GitContractError::InvalidChangeRequest));
+        assert_eq!(
+            invalid.validate(),
+            Err(GitContractError::InvalidChangeRequest)
+        );
     }
 
     #[test]
