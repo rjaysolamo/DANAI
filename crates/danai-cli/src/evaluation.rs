@@ -2,6 +2,7 @@
 
 use anyhow::{Context, Result, bail};
 use clap::{Subcommand, ValueEnum};
+use danai_audit::AuditLog;
 use danai_core::evaluation::{
     BenchmarkFixture, BenchmarkFixtureSet, BenchmarkManifest, EvaluationComparison, EvaluationRun,
     MAX_BENCHMARK_FIXTURE_BYTES, MAX_BENCHMARK_FIXTURE_SET_BYTES,
@@ -14,18 +15,17 @@ use danai_evaluation_store::{
     EvaluationStore, SandboxVerificationCheckKind, SandboxVerificationCheckResult,
     SandboxVerificationEvidence,
 };
-use danai_audit::AuditLog;
 use danai_model::ModelClient;
 use danai_planner::{PathScope, VerificationCheck};
+use danai_provider_openai::{http::OpenAiHttpTransport, responses::OpenAiResponsesProvider};
 use danai_worker::SandboxConfig;
 use danai_workspace::WorkspaceBinding;
-use danai_provider_openai::{http::OpenAiHttpTransport, responses::OpenAiResponsesProvider};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::fs::{self, OpenOptions};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use sha2::{Digest, Sha256};
 use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
@@ -415,7 +415,9 @@ fn execute(command: EvaluationCommand) -> Result<Value> {
             max_output_bytes,
         } => {
             if !approve_high_risk || !approve_patch_application {
-                bail!("sandboxed patch verification requires both --approve-high-risk and --approve-patch-application");
+                bail!(
+                    "sandboxed patch verification requires both --approve-high-risk and --approve-patch-application"
+                );
             }
             if timeout_seconds == 0
                 || timeout_seconds > 900
@@ -441,10 +443,10 @@ fn execute(command: EvaluationCommand) -> Result<Value> {
                 .iter()
                 .find(|result| result.task_id == task_id)
                 .ok_or_else(|| anyhow::anyhow!("task result is missing from the stored run"))?;
-            let expected_patch_digest = task_result
-                .response_sha256
-                .as_deref()
-                .ok_or_else(|| anyhow::anyhow!("stored run does not contain a response digest for this task"))?;
+            let expected_patch_digest =
+                task_result.response_sha256.as_deref().ok_or_else(|| {
+                    anyhow::anyhow!("stored run does not contain a response digest for this task")
+                })?;
 
             let patch_bytes = read_fixture_file(&patch)?;
             if patch_bytes.len() > danai_patch::MAX_PATCH_BYTES {
@@ -452,7 +454,9 @@ fn execute(command: EvaluationCommand) -> Result<Value> {
             }
             let actual_patch_digest = format!("{:x}", Sha256::digest(&patch_bytes));
             if actual_patch_digest != expected_patch_digest {
-                bail!("patch file SHA-256 does not match the model response recorded in the selected evaluation run");
+                bail!(
+                    "patch file SHA-256 does not match the model response recorded in the selected evaluation run"
+                );
             }
             let patch = String::from_utf8(patch_bytes)
                 .map_err(|_| anyhow::anyhow!("model patch must be valid UTF-8"))?;
@@ -511,16 +515,20 @@ fn execute(command: EvaluationCommand) -> Result<Value> {
                 workspace_id: result.workspace_id.clone(),
                 toolchain_revision: run.configuration.toolchain_revision.clone(),
                 changed_paths: result.changed_paths.clone(),
-                checks: result.checks.iter().map(|check| SandboxVerificationCheckResult {
-                    check: SandboxVerificationCheckKind::from(check.check),
-                    success: check.success,
-                    exit_code: check.exit_code,
-                    timed_out: check.timed_out,
-                    elapsed_ms: check.elapsed_ms,
-                    stdout_sha256: check.stdout_sha256.clone(),
-                    stderr_sha256: check.stderr_sha256.clone(),
-                    output_truncated: check.output_truncated,
-                }).collect(),
+                checks: result
+                    .checks
+                    .iter()
+                    .map(|check| SandboxVerificationCheckResult {
+                        check: SandboxVerificationCheckKind::from(check.check),
+                        success: check.success,
+                        exit_code: check.exit_code,
+                        timed_out: check.timed_out,
+                        elapsed_ms: check.elapsed_ms,
+                        stdout_sha256: check.stdout_sha256.clone(),
+                        stderr_sha256: check.stderr_sha256.clone(),
+                        output_truncated: check.output_truncated,
+                    })
+                    .collect(),
                 started_at_unix_ms: result.started_at_unix_ms,
                 completed_at_unix_ms: result.completed_at_unix_ms,
                 all_passed: result.all_passed,
@@ -558,8 +566,8 @@ fn rustc_version(toolchain_root: &Path) -> Result<String> {
     if !output.status.success() {
         bail!("selected Rust toolchain could not report its version");
     }
-    let version = String::from_utf8(output.stdout)
-        .context("selected rustc version output is not UTF-8")?;
+    let version =
+        String::from_utf8(output.stdout).context("selected rustc version output is not UTF-8")?;
     let version = version.trim();
     if version.is_empty() {
         bail!("selected Rust toolchain returned an empty version");
@@ -1006,7 +1014,11 @@ mod tests {
             max_output_bytes: 256 * 1024,
         })
         .expect_err("substituted patch bytes must be rejected");
-        assert!(error.to_string().contains("does not match the model response"));
+        assert!(
+            error
+                .to_string()
+                .contains("does not match the model response")
+        );
         fs::remove_dir_all(directory)?;
         Ok(())
     }
