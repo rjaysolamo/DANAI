@@ -4,12 +4,13 @@ use anyhow::{Context, Result, bail};
 use clap::{Subcommand, ValueEnum};
 use danai_audit::AuditLog;
 use danai_core::evaluation::{
-    BenchmarkFixture, BenchmarkFixtureSet, BenchmarkManifest, EvaluationComparison, EvaluationRun,
-    MAX_BENCHMARK_FIXTURE_BYTES, MAX_BENCHMARK_FIXTURE_SET_BYTES,
+    BenchmarkCategory, BenchmarkFixture, BenchmarkFixtureSet, BenchmarkManifest,
+    EvaluationComparison, EvaluationRun, MAX_BENCHMARK_FIXTURE_BYTES,
+    MAX_BENCHMARK_FIXTURE_SET_BYTES,
 };
 use danai_evaluation_runner::{
     EvaluationRunnerOptions, MAX_EVALUATION_RUN_TASKS, SandboxedPatchEvaluationOptions,
-    evaluate_patch_in_sandbox, run_benchmark,
+    evaluate_patch_in_sandbox, run_benchmark_with_patch_outputs,
 };
 use danai_evaluation_store::{
     EvaluationStore, SandboxVerificationCheckKind, SandboxVerificationCheckResult,
@@ -20,6 +21,7 @@ use danai_planner::{PathScope, VerificationCheck};
 use danai_provider_openai::{http::OpenAiHttpTransport, responses::OpenAiResponsesProvider};
 use danai_worker::SandboxConfig;
 use danai_workspace::WorkspaceBinding;
+use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -130,6 +132,9 @@ pub enum EvaluationCommand {
         /// Estimated micro-USD per 1,000 output tokens; zero leaves cost unconfigured.
         #[arg(long, default_value_t = 0)]
         output_cost_microusd_per_1k_tokens: u64,
+        /// Existing private directory (mode 0700 on Unix) for exact patch-correctness model outputs.
+        #[arg(long)]
+        patch_output_dir: Option<PathBuf>,
     },
     /// Apply a model-generated patch to a disposable snapshot and run typed sandbox checks.
     VerifyPatch {
