@@ -87,7 +87,13 @@ fn handle_connection(
         }
         request_bytes.extend_from_slice(&line);
         if request_bytes.len() > MAX_HEADER_BYTES {
-            return write_response(&mut stream, 431, "Request Header Fields Too Large", "", None);
+            return write_response(
+                &mut stream,
+                431,
+                "Request Header Fields Too Large",
+                "",
+                None,
+            );
         }
         if line == b"\r\n" {
             break;
