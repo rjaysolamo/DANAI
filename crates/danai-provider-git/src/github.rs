@@ -265,8 +265,6 @@ fn link_has_next(value: &str) -> bool {
     })
 }
 
-
-
 #[derive(Deserialize)]
 struct GitHubRepositoryLocation {
     name: String,
