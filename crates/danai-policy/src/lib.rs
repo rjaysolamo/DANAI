@@ -28,6 +28,8 @@ pub struct Policy {
     #[serde(default)]
     pub allow_private_repository_reads: bool,
     pub allow_sensitive_local_processing: bool,
+    /// Default-deny gate for cloud/model-provider processing. The caller must
+    /// obtain fresh user consent for each outbound request and its data scope.
     pub allow_external_model_processing: bool,
     pub allow_training_data_use: bool,
     pub allow_training_data_export: bool,
