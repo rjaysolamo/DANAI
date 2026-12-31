@@ -6,7 +6,7 @@ use anyhow::{Context, Result, bail};
 use danai_core::git::{AccountIdentity, Page, PageRequest, RepositorySummary};
 use danai_provider_git::{
     CredentialKey, CredentialPurpose, CredentialStore, GitHubProvider, GitLabProvider,
-    InMemoryCredentialStore, OAuthAuthorizationRequest, OAuthCodeGrant, OAuthProviderConfig,
+    OsCredentialStore, OAuthAuthorizationRequest, OAuthCodeGrant, OAuthProviderConfig,
     OAuthTokenClient, OAuthTransactionStore, SecretString, disconnect_account,
 };
 use std::collections::HashMap;
@@ -47,7 +47,7 @@ pub struct GitProviderHost {
     gitlab_instance_url: Option<String>,
     transactions: OAuthTransactionStore,
     token_client: OAuthTokenClient,
-    credentials: Arc<InMemoryCredentialStore>,
+    credentials: Arc<dyn CredentialStore>,
     connected: HashMap<String, ProviderAdapter>,
 }
 
@@ -90,7 +90,7 @@ impl GitProviderHost {
             gitlab_instance_url,
             transactions: OAuthTransactionStore::new(),
             token_client: OAuthTokenClient::new().context("create OAuth token client")?,
-            credentials: Arc::new(InMemoryCredentialStore::new()),
+            credentials: Arc::new(OsCredentialStore::new()),
             connected: HashMap::new(),
         })
     }
