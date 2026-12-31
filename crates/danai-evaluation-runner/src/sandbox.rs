@@ -18,8 +18,8 @@ use danai_planner::{PathScope, PlanStep, RiskLevel, VerificationCheck};
 use danai_policy::{ActionKind, AuthorizationRequest, Policy, PolicySession};
 use danai_worker::{SandboxConfig, VerificationWorker};
 use danai_workspace::{
-    GitWorktree, WorkspaceBinding, WorkspaceRoot, MAX_WORKSPACE_FILE_BYTES,
-    MAX_WORKSPACE_SNAPSHOT_BYTES, MAX_WORKSPACE_SNAPSHOT_FILES, validate_relative_path,
+    GitWorktree, MAX_WORKSPACE_FILE_BYTES, MAX_WORKSPACE_SNAPSHOT_BYTES,
+    MAX_WORKSPACE_SNAPSHOT_FILES, WorkspaceBinding, WorkspaceRoot, validate_relative_path,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -95,7 +95,10 @@ impl Display for SandboxedPatchEvaluationError {
                 "patch evaluation requires separate high-risk and patch-application approvals",
             ),
             Self::InvalidConfiguration(message) => {
-                write!(formatter, "invalid sandboxed patch evaluation configuration: {message}")
+                write!(
+                    formatter,
+                    "invalid sandboxed patch evaluation configuration: {message}"
+                )
             }
             Self::InvalidRepositorySnapshot(message) => {
                 write!(formatter, "repository snapshot is invalid: {message}")
@@ -139,10 +142,8 @@ pub fn evaluate_patch_in_sandbox(
         .worktree()?
         .open_workspace_root()
         .map_err(operation_error)?;
-    let scratch = ScratchWorkspace::create(
-        &options.workspace_parent,
-        &options.binding.workspace_id,
-    )?;
+    let scratch =
+        ScratchWorkspace::create(&options.workspace_parent, &options.binding.workspace_id)?;
     let (source_files, copied_bytes) = copy_tracked_snapshot(
         worktree_guard.worktree()?.path(),
         &source_root,
@@ -164,7 +165,9 @@ pub fn evaluate_patch_in_sandbox(
     let step = PlanStep {
         id: "m031-patch-verification".to_owned(),
         title: "M031 sandboxed patch verification".to_owned(),
-        description: "Apply one digest-bound candidate patch and execute the declared typed checks.".to_owned(),
+        description:
+            "Apply one digest-bound candidate patch and execute the declared typed checks."
+                .to_owned(),
         dependencies: Vec::new(),
         path_scopes: options.path_scopes.clone(),
         verification: options.verification_checks.clone(),
@@ -182,13 +185,8 @@ pub fn evaluate_patch_in_sandbox(
     })
     .map_err(operation_error)?;
 
-    let approval = confirm_patch_application(
-        &options.patch,
-        &patch_binding,
-        &step,
-        &source_files,
-    )
-    .map_err(operation_error)?;
+    let approval = confirm_patch_application(&options.patch, &patch_binding, &step, &source_files)
+        .map_err(operation_error)?;
     let applied = apply_reviewed_patch_to_snapshot(
         PatchApplicationRequest {
             patch: &options.patch,
@@ -203,15 +201,10 @@ pub fn evaluate_patch_in_sandbox(
     )
     .map_err(operation_error)?;
 
-    let mut scratch_root = WorkspaceRoot::open(scratch.path(), options.binding.clone())
-        .map_err(operation_error)?;
+    let mut scratch_root =
+        WorkspaceRoot::open(scratch.path(), options.binding.clone()).map_err(operation_error)?;
     scratch_root
-        .apply_patch_result_audited(
-            &source_files,
-            &applied,
-            &patch_binding,
-            audit,
-        )
+        .apply_patch_result_audited(&source_files, &applied, &patch_binding, audit)
         .map_err(operation_error)?;
 
     let worker = VerificationWorker::new(options.sandbox.clone()).map_err(operation_error)?;
@@ -250,9 +243,9 @@ pub fn evaluate_patch_in_sandbox(
 
     let completed_at_unix_ms = unix_timestamp_ms()?;
     let all_passed = !check_results.is_empty()
-        && check_results.iter().all(|result| {
-            result.success && !result.timed_out && !result.output_truncated
-        });
+        && check_results
+            .iter()
+            .all(|result| result.success && !result.timed_out && !result.output_truncated);
     let evaluation = SandboxedPatchEvaluation {
         base_revision: options.binding.base_revision.clone(),
         workspace_id: options.binding.workspace_id.clone(),
@@ -357,7 +350,10 @@ fn copy_tracked_snapshot(
     let output = Command::new("git")
         .env_clear()
         .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", if cfg!(windows) { "NUL" } else { "/dev/null" })
+        .env(
+            "GIT_CONFIG_GLOBAL",
+            if cfg!(windows) { "NUL" } else { "/dev/null" },
+        )
         .env("GIT_TERMINAL_PROMPT", "0")
         .arg("-C")
         .arg(repository)
@@ -378,7 +374,11 @@ fn copy_tracked_snapshot(
     let mut source_files = BTreeMap::new();
     let mut total_bytes = 0usize;
     let mut copied_files = 0usize;
-    for entry in output.stdout.split(|byte| *byte == 0).filter(|entry| !entry.is_empty()) {
+    for entry in output
+        .stdout
+        .split(|byte| *byte == 0)
+        .filter(|entry| !entry.is_empty())
+    {
         let entry = std::str::from_utf8(entry).map_err(|_| {
             SandboxedPatchEvaluationError::InvalidRepositorySnapshot(
                 "Git index contains a non-UTF-8 path".to_owned(),
@@ -502,7 +502,11 @@ impl ScratchWorkspace {
         let mut attempt = 0usize;
         loop {
             let sequence = NEXT_SCRATCH.fetch_add(1, Ordering::Relaxed);
-            let path = parent.join(format!("sandbox-{}-{}-{sequence}", &safe_id[..12], std::process::id()));
+            let path = parent.join(format!(
+                "sandbox-{}-{}-{sequence}",
+                &safe_id[..12],
+                std::process::id()
+            ));
             #[cfg(unix)]
             {
                 use std::os::unix::fs::DirBuilderExt;
@@ -519,7 +523,9 @@ impl ScratchWorkspace {
                     Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                         attempt += 1;
                         if attempt >= 16 {
-                            return Err(operation_error("could not allocate a unique scratch directory"));
+                            return Err(operation_error(
+                                "could not allocate a unique scratch directory",
+                            ));
                         }
                     }
                     Err(error) => return Err(operation_error(error.to_string())),
@@ -537,7 +543,9 @@ impl ScratchWorkspace {
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                     attempt += 1;
                     if attempt >= 16 {
-                        return Err(operation_error("could not allocate a unique scratch directory"));
+                        return Err(operation_error(
+                            "could not allocate a unique scratch directory",
+                        ));
                     }
                 }
                 Err(error) => return Err(operation_error(error.to_string())),
@@ -550,9 +558,12 @@ impl ScratchWorkspace {
     }
 
     fn remove(mut self) -> Result<(), SandboxedPatchEvaluationError> {
-        let canonical = fs::canonicalize(&self.path)
-            .map_err(|error| operation_error(error.to_string()))?;
-        if canonical != self.path || canonical == self.parent || !canonical.starts_with(&self.parent) {
+        let canonical =
+            fs::canonicalize(&self.path).map_err(|error| operation_error(error.to_string()))?;
+        if canonical != self.path
+            || canonical == self.parent
+            || !canonical.starts_with(&self.parent)
+        {
             return Err(SandboxedPatchEvaluationError::InvalidRepositorySnapshot(
                 "scratch workspace escaped its private parent".to_owned(),
             ));
@@ -589,9 +600,9 @@ impl WorktreeCleanup {
     }
 
     fn worktree(&self) -> Result<&GitWorktree, SandboxedPatchEvaluationError> {
-        self.worktree.as_ref().ok_or_else(|| {
-            operation_error("worktree cleanup guard has already been disarmed")
-        })
+        self.worktree
+            .as_ref()
+            .ok_or_else(|| operation_error("worktree cleanup guard has already been disarmed"))
     }
 
     fn remove(mut self) -> Result<(), SandboxedPatchEvaluationError> {
@@ -668,10 +679,8 @@ mod tests {
     #[test]
     fn rejects_duplicate_or_empty_verification_checks() {
         let mut value = options();
-        value.verification_checks = vec![
-            VerificationCheck::CargoCheck,
-            VerificationCheck::CargoCheck,
-        ];
+        value.verification_checks =
+            vec![VerificationCheck::CargoCheck, VerificationCheck::CargoCheck];
         assert!(validate_options(&value).is_err());
         value.verification_checks.clear();
         assert!(validate_options(&value).is_err());
