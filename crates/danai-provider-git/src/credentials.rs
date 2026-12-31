@@ -259,7 +259,9 @@ impl OsCredentialStore {
     fn read_bundle(entry: &keyring::Entry) -> Result<StoredTokenBundle, CredentialError> {
         match entry.get_password() {
             Ok(serialized) => {
-                serde_json::from_str(&serialized).map_err(|_| CredentialError::StoreUnavailable)
+                let serialized = Zeroizing::new(serialized);
+                serde_json::from_str(serialized.as_str())
+                    .map_err(|_| CredentialError::StoreUnavailable)
             }
             Err(keyring::Error::NoEntry) => Ok(StoredTokenBundle::default()),
             Err(_) => Err(CredentialError::StoreUnavailable),
