@@ -597,8 +597,7 @@ impl GitWorktree {
             return Err(GitWorktreeError::EscapedWorkspace);
         }
         #[cfg(windows)]
-        let git_worktree_path =
-            windows_git_path(&current).map_err(GitWorktreeError::Git)?;
+        let git_worktree_path = windows_git_path(&current).map_err(GitWorktreeError::Git)?;
         #[cfg(not(windows))]
         let git_worktree_path = current.clone();
 
@@ -703,8 +702,14 @@ fn windows_git_path(path: &Path) -> Result<PathBuf, String> {
     let wide: Vec<u16> = path.as_os_str().encode_wide().collect();
     const EXTENDED_PREFIX: [u16; 4] = [b'\\' as u16, b'\\' as u16, b'?' as u16, b'\\' as u16];
     const EXTENDED_UNC_PREFIX: [u16; 8] = [
-        b'\\' as u16, b'\\' as u16, b'?' as u16, b'\\' as u16,
-        b'U' as u16, b'N' as u16, b'C' as u16, b'\\' as u16,
+        b'\\' as u16,
+        b'\\' as u16,
+        b'?' as u16,
+        b'\\' as u16,
+        b'U' as u16,
+        b'N' as u16,
+        b'C' as u16,
+        b'\\' as u16,
     ];
 
     if wide.starts_with(&EXTENDED_UNC_PREFIX) {
