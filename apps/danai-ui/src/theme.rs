@@ -44,4 +44,29 @@ pub(crate) const STYLE_SHEET: &str = r##"
 .host-connection-status{margin:12px 0 0;color:var(--danai-muted);font:9px ui-monospace,monospace}
 @media(max-width:760px){.host-connect-fields{grid-template-columns:1fr}.host-connect-fields button{justify-self:start}}
 
+.provider-connections-card{margin-bottom:18px}
+.provider-connections-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+.provider-connection{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0;padding:13px;border:1px solid var(--danai-border);border-radius:6px;background:var(--danai-raised)}
+.provider-identity{display:grid;gap:5px;min-width:0}
+.provider-identity strong{font-size:12px;color:var(--danai-text)}
+.provider-identity small{font:9px ui-monospace,monospace;color:var(--danai-muted);overflow-wrap:anywhere}
+.provider-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:5px}
+.quiet-button{border:1px solid var(--danai-border);border-radius:5px;background:transparent;color:var(--danai-muted);padding:7px 9px;font-size:9px;cursor:pointer}
+.quiet-button:hover{border-color:var(--danai-accent);color:var(--danai-text)}
+.provider-toolbar{display:flex;flex-wrap:wrap;gap:7px;margin-top:12px}
+.repository-browser{margin-top:14px;padding-top:13px;border-top:1px solid var(--danai-border)}
+.repository-browser-heading{display:flex;justify-content:space-between;gap:12px;margin-bottom:8px}
+.repository-browser-heading strong{font-size:11px}
+.repository-browser-heading span{font:9px ui-monospace,monospace;color:var(--danai-muted)}
+.repository-row-container{display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--danai-border)}
+.repository-row{display:flex;align-items:center;flex:1;min-width:0;text-align:left;padding:9px 8px;border:0;background:transparent;color:var(--danai-text);cursor:pointer}
+.repository-row.selected{background:var(--danai-raised);outline:1px solid var(--danai-accent)}
+.repository-row-main{display:grid;gap:4px;min-width:0}
+.repository-row-main strong{font-size:10px;overflow-wrap:anywhere}
+.repository-row-main small{font:9px ui-monospace,monospace;color:var(--danai-muted)}
+.repository-open-link{flex:none;color:var(--danai-muted);font:9px ui-monospace,monospace;text-decoration:none;padding:8px}
+.repository-open-link:hover{color:var(--danai-accent)}
+@media(max-width:760px){.provider-connections-grid{grid-template-columns:1fr}.provider-connection{align-items:flex-start;flex-direction:column}.provider-actions{justify-content:flex-start}}
+
+
 "##;

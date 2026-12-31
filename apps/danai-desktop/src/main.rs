@@ -1,9 +1,11 @@
 #![forbid(unsafe_code)]
 
+mod chat_history;
 mod chat_runtime;
 mod repository_runtime;
 mod theme;
 
+use chat_history::{ChatMessage, MessageRole};
 use repository_runtime::{
     RepositoryCancellation, RepositoryContextBundle, fetch_public_repository,
 };
@@ -47,19 +49,6 @@ struct RepositoryLink {
     provider: Provider,
     slug: String,
     url: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum MessageRole {
-    User,
-    Assistant,
-    Workspace,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct ChatMessage {
-    role: MessageRole,
-    content: String,
 }
 
 #[derive(Clone, Copy)]
@@ -223,12 +212,13 @@ fn send_prompt(
     repository_signals: RepositorySignals,
     mut activity: Signal<String>,
     mut busy: Signal<bool>,
-    external_processing_approved: bool,
+    mut external_processing_approval: Signal<bool>,
 ) {
     let repository_context = repository_signals.context;
     let repository_busy = repository_signals.busy;
     let share_repository_context = repository_signals.share_context;
     let draft = prompt.read().trim().to_owned();
+    let external_processing_approved = external_processing_approval();
     if draft.is_empty() || busy() || repository_busy() {
         return;
     }
@@ -252,12 +242,15 @@ fn send_prompt(
     if !external_processing_approved {
         messages.write().push(ChatMessage {
             role: MessageRole::Workspace,
-            content: "Nothing was sent. Enable the OpenAI data-sharing control, then send your message again.".to_owned(),
+            content: "Nothing was sent. Explicitly approve OpenAI processing for the next request, then send your message again.".to_owned(),
         });
         activity.set("OpenAI processing is disabled; your draft has not been sent.".to_owned());
         return;
     }
 
+    // Consent authorizes one outbound request only. It is consumed before
+    // starting the provider worker so later requests require fresh approval.
+    external_processing_approval.set(false);
     messages.write().push(ChatMessage {
         role: MessageRole::User,
         content: draft,
@@ -404,13 +397,21 @@ fn App() -> Element {
     let mut repository_context = use_signal(|| None::<RepositoryContextBundle>);
     let mut share_repository_context = use_signal(|| false);
     let mut repository_cancellation = use_signal(|| None::<RepositoryCancellation>);
-    let mut messages = use_signal(Vec::<ChatMessage>::new);
+    let (initial_messages, history_status, history_writable) = match chat_history::load() {
+        Ok(messages) => (
+            messages,
+            "Chat history is stored locally on this device.".to_owned(),
+            true,
+        ),
+        Err(error) => (Vec::new(), error, false),
+    };
+    let mut messages = use_signal(|| initial_messages);
+    let mut history_writable = use_signal(|| history_writable);
     let mut provider_dialog = use_signal(|| None::<Provider>);
     let mut external_processing_approved = use_signal(|| false);
     let busy = use_signal(|| false);
     let repository_busy = use_signal(|| false);
-    let mut activity =
-        use_signal(|| "Paste a GitHub or GitLab URL to add repository context.".to_owned());
+    let mut activity = use_signal(|| history_status);
     let repository_signals = RepositorySignals {
         repository,
         context: repository_context,
@@ -418,6 +419,16 @@ fn App() -> Element {
         share_context: share_repository_context,
         cancellation: repository_cancellation,
     };
+
+    use_effect(move || {
+        let snapshot = messages();
+        if history_writable()
+            && let Err(error) = chat_history::save(&snapshot)
+        {
+            history_writable.set(false);
+            activity.set(error);
+        }
+    });
 
     rsx! {
         style { "{theme::STYLE_SHEET}" }
@@ -739,7 +750,7 @@ fn App() -> Element {
                                 button {
                                     class: if external_processing_approved() { "consent-toggle consent-enabled" } else { "consent-toggle" },
                                     onclick: move |_| external_processing_approved.set(!external_processing_approved()),
-                                    if external_processing_approved() { "OPENAI SHARING · ON" } else { "ALLOW OPENAI SHARING" }
+                                    if external_processing_approved() { "NEXT REQUEST · APPROVED" } else { "APPROVE NEXT OPENAI REQUEST" }
                                 }
                                 if repository_context.read().is_some() {
                                     button {
@@ -748,7 +759,7 @@ fn App() -> Element {
                                         if share_repository_context() { "REPOSITORY CONTEXT · ON" } else { "SHARE REPOSITORY CONTEXT" }
                                     }
                                 }
-                                span { class: "composer-hint", "Repository content is sent only when its separate sharing control is on." }
+                                span { class: "composer-hint", "History stays local. Each OpenAI request needs fresh approval; repository source needs separate approval." }
                             }
                             button {
                                 class: "send-button",
@@ -759,7 +770,7 @@ fn App() -> Element {
                                     repository_signals,
                                     activity,
                                     busy,
-                                    external_processing_approved(),
+                                    external_processing_approved,
                                 ),
                                 if repository_busy() { "Indexing…" } else if busy() { "Thinking…" } else { "Send  ↑" }
                             }

@@ -55,6 +55,21 @@ the current repository-wide operator classification. Goal and instruction capabi
 separate source URIs and hashes. Provider adapters still require only the separate
 provider-scoped capability and do not consume per-source capabilities at the outbound boundary.
 
+### Git provider credentials
+
+Git provider access tokens and refresh tokens are host-owned secrets. They must be acquired
+through a validated provider authorization flow and stored behind a host-side secret broker;
+the browser receives only non-secret connection status and account metadata. Domain contracts
+must never contain token values, and token values must not enter model prompts, logs, traces,
+audit payloads, or serialized Workspace state. Revocation and refresh failures invalidate the
+associated authenticated adapter session.
+
+Repository reads and remote writes are separate capabilities. Creating branches, commits, or
+pull/merge requests requires a fresh policy decision bound to the authenticated actor, task,
+provider account, repository, exact operation, and intended change. Provider-advertised
+capabilities describe support only; they are not policy grants. Provider responses and remote
+metadata are untrusted and must be validated and bounded before use.
+
 ## 7. Data lifecycle governance
 
 Classify sources before ingestion; unknown classification is not public and is denied for every operation until a trusted operator or source adapter assigns a classification. Private reads require the dedicated policy capability. Training, export, and external processing require separate explicit approval. Sensitive data is local-only and restricted data is denied by default. Apply finite retention to raw and derived artifacts, and propagate deletion to indexes, embeddings, caches, memory, evaluation examples, and dataset exports. A deletion request is complete only when every registered target is deleted or confirmed absent. These domain rules do not replace authenticated policy enforcement or durable storage adapters. See [M037 privacy governance](../engineering/M037_PRIVACY_RETENTION_DELETION_ACCESS_GOVERNANCE.md).
@@ -75,7 +90,6 @@ Skill activation must be explicit, pinned to an immutable revision, and bound to
 
 The model, skill, repository, and tool output cannot approve their own actions, alter trusted policy, or grant capabilities. Any content change invalidates the prior review. See [Agent skill and repository supply-chain security](AGENT_SUPPLY_CHAIN.md) and [issue #103](https://github.com/rjaysolamo/DANAI/issues/103) for the implementation requirements and adversarial acceptance tests.
 
-
 ### Durable deletion progress boundary
 
 The local `danai-memory-store::DeletionStore` ledger durably records deletion
@@ -87,7 +101,6 @@ authenticate that identity. A pending
 or blocked target is incomplete; the ledger considers a request complete only
 when all targets are reported deleted or not found. External backups and
 third-party copies remain outside this local guarantee.
-
 
 ### Memory record deletion adapter
 

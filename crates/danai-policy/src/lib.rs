@@ -28,11 +28,16 @@ pub struct Policy {
     #[serde(default)]
     pub allow_private_repository_reads: bool,
     pub allow_sensitive_local_processing: bool,
+    /// Default-deny gate for cloud/model-provider processing. The caller must
+    /// obtain fresh user consent for each outbound request and its data scope.
     pub allow_external_model_processing: bool,
     pub allow_training_data_use: bool,
     pub allow_training_data_export: bool,
     pub allow_patch_proposals: bool,
     pub allow_patch_application: bool,
+    /// Whether explicitly approved remote Git writes may be authorized.
+    #[serde(default)]
+    pub allow_remote_git_writes: bool,
     pub allow_verification: bool,
     pub require_high_risk_approval: bool,
     pub max_patch_bytes: usize,
@@ -52,6 +57,7 @@ impl Default for Policy {
             allow_training_data_export: false,
             allow_patch_proposals: true,
             allow_patch_application: false,
+            allow_remote_git_writes: false,
             allow_verification: true,
             require_high_risk_approval: true,
             max_patch_bytes: DEFAULT_MAX_PATCH_BYTES,
@@ -68,6 +74,101 @@ pub enum ActionKind {
     ProposePatch,
     ApplyPatch,
     RunVerification,
+}
+
+/// A remote Git side effect that requires a separate operator approval.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GitWriteAction {
+    CreateBranch,
+    CreateCommit,
+    CreateChangeRequest,
+}
+
+/// Exact target claims for one remote Git write authorization.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitWriteRequest {
+    pub provider_id: String,
+    pub account_id: String,
+    pub repository_id: String,
+    pub task_id: String,
+    pub action: GitWriteAction,
+    pub base_revision: String,
+    pub branch: String,
+    pub change_digest: String,
+}
+
+impl GitWriteRequest {
+    pub fn validate(&self) -> Result<(), PolicyError> {
+        for value in [
+            &self.provider_id,
+            &self.account_id,
+            &self.repository_id,
+            &self.task_id,
+            &self.branch,
+        ] {
+            validate_authorization_scope(value)?;
+        }
+        if self.provider_id.len() > 64
+            || self.account_id.len() > 256
+            || self.repository_id.len() > 256
+            || self.task_id.len() > 128
+            || self.branch.len() > 255
+            || !(self.base_revision.len() == 40 || self.base_revision.len() == 64)
+            || !self
+                .base_revision
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit())
+            || self.change_digest.len() != 64
+            || !self
+                .change_digest
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit())
+            || !valid_git_branch(&self.branch)
+        {
+            return Err(PolicyError::new(
+                PolicyErrorKind::InvalidGitWriteScope,
+                "remote Git write scope is invalid or unbounded",
+            ));
+        }
+        Ok(())
+    }
+}
+
+fn valid_git_branch(value: &str) -> bool {
+    !value.starts_with('-')
+        && !value.ends_with(['.', '/'])
+        && !value.contains("..")
+        && !value.contains("@{")
+        && !value.contains("//")
+        && !value
+            .split('/')
+            .any(|part| part.is_empty() || part.starts_with('.') || part.ends_with(".lock"))
+        && !value.chars().any(|character| {
+            character.is_control()
+                || character.is_whitespace()
+                || matches!(character, '~' | '^' | ':' | '?' | '*' | '[' | '\\' | ']')
+        })
+}
+
+/// Non-cloneable, in-memory authorization for one exact remote Git operation.
+/// Passing it by value makes the grant single-use across provider adapter calls.
+#[derive(Debug, PartialEq, Eq)]
+pub struct GitWriteAuthorization {
+    request: GitWriteRequest,
+    expires_at_unix_seconds: u64,
+}
+
+impl GitWriteAuthorization {
+    #[must_use]
+    pub fn matches(&self, request: &GitWriteRequest, now_unix_seconds: u64) -> bool {
+        self.expires_at_unix_seconds > now_unix_seconds && self.request == *request
+    }
+
+    #[must_use]
+    pub fn request(&self) -> &GitWriteRequest {
+        &self.request
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -125,6 +226,9 @@ pub enum PolicyErrorKind {
     TrainingDataExportDenied,
     InvalidAuthorizationScope,
     InvalidSourceRevision,
+    RemoteGitWritesDisabled,
+    RemoteWriteApprovalRequired,
+    InvalidGitWriteScope,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -385,6 +489,63 @@ impl Policy {
 }
 
 impl PolicySession {
+    /// Issues a short-lived grant for one exact remote Git write.
+    ///
+    /// This requires a policy opt-in and an explicit operator-approved signal.
+    /// The host must derive that signal from authenticated user consent; model
+    /// output and provider capabilities cannot set it.
+    pub fn authorize_remote_git_write(
+        &mut self,
+        request: GitWriteRequest,
+        operator_approved: bool,
+    ) -> Result<GitWriteAuthorization, PolicyError> {
+        request.validate()?;
+        if !self.policy.allow_remote_git_writes {
+            return Err(PolicyError::new(
+                PolicyErrorKind::RemoteGitWritesDisabled,
+                "remote Git writes are disabled by policy",
+            ));
+        }
+        if !operator_approved {
+            return Err(PolicyError::new(
+                PolicyErrorKind::RemoteWriteApprovalRequired,
+                "remote Git writes require explicit operator approval",
+            ));
+        }
+        let used = self
+            .actions_by_step
+            .get(&request.task_id)
+            .copied()
+            .unwrap_or_default();
+        if used >= self.policy.max_actions_per_step {
+            return Err(PolicyError::new(
+                PolicyErrorKind::ActionLimitReached,
+                "task remote Git write budget has been exhausted",
+            ));
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| {
+                PolicyError::new(
+                    PolicyErrorKind::InvalidRequest,
+                    "system clock is before the Unix epoch",
+                )
+            })?
+            .as_secs();
+        let expires_at_unix_seconds = now.checked_add(300).ok_or_else(|| {
+            PolicyError::new(
+                PolicyErrorKind::InvalidRequest,
+                "remote Git authorization expiry overflowed",
+            )
+        })?;
+        self.actions_by_step
+            .insert(request.task_id.clone(), used + 1);
+        Ok(GitWriteAuthorization {
+            request,
+            expires_at_unix_seconds,
+        })
+    }
+
     /// Issues a provider-scoped external model processing capability.
     pub fn authorize_external_model_processing(
         &self,
@@ -1172,6 +1333,107 @@ mod tests {
                 .expect_err("unbounded patch limit")
                 .kind,
             PolicyErrorKind::InvalidPolicy
+        );
+    }
+
+    #[test]
+    fn remote_git_writes_require_policy_opt_in_and_operator_approval() {
+        let request = GitWriteRequest {
+            provider_id: "github".to_owned(),
+            account_id: "account-1".to_owned(),
+            repository_id: "repo-1".to_owned(),
+            task_id: "task-1".to_owned(),
+            action: GitWriteAction::CreateBranch,
+            base_revision: "a".repeat(40),
+            branch: "feature/integration".to_owned(),
+            change_digest: "b".repeat(64),
+        };
+
+        let mut default_session =
+            PolicySession::new(Policy::default()).expect("valid default policy");
+        assert_eq!(
+            default_session
+                .authorize_remote_git_write(request.clone(), true)
+                .expect_err("default policy denies remote writes")
+                .kind,
+            PolicyErrorKind::RemoteGitWritesDisabled
+        );
+
+        let mut enabled_session = PolicySession::new(Policy {
+            allow_remote_git_writes: true,
+            ..Policy::default()
+        })
+        .expect("valid enabled policy");
+        assert_eq!(
+            enabled_session
+                .authorize_remote_git_write(request.clone(), false)
+                .expect_err("operator approval is required")
+                .kind,
+            PolicyErrorKind::RemoteWriteApprovalRequired
+        );
+
+        let grant = enabled_session
+            .authorize_remote_git_write(request.clone(), true)
+            .expect("approved exact-scope grant");
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system time")
+            .as_secs();
+        assert!(grant.matches(&request, now));
+
+        let wrong_repository = GitWriteRequest {
+            repository_id: "other-repository".to_owned(),
+            ..request.clone()
+        };
+        assert!(!grant.matches(&wrong_repository, now));
+        assert!(!grant.matches(&request, now + 301));
+    }
+
+    #[test]
+    fn remote_git_write_grants_reject_invalid_scope_and_consume_budget() {
+        let policy = Policy {
+            allow_remote_git_writes: true,
+            max_actions_per_step: 1,
+            ..Policy::default()
+        };
+        let mut session = PolicySession::new(policy).expect("valid policy");
+        let invalid = GitWriteRequest {
+            provider_id: "github".to_owned(),
+            account_id: "account-1".to_owned(),
+            repository_id: "repo-1".to_owned(),
+            task_id: "task-1".to_owned(),
+            action: GitWriteAction::CreateCommit,
+            base_revision: "not-a-revision".to_owned(),
+            branch: "feature/integration".to_owned(),
+            change_digest: "b".repeat(64),
+        };
+        assert_eq!(
+            session
+                .authorize_remote_git_write(invalid, true)
+                .expect_err("invalid revision")
+                .kind,
+            PolicyErrorKind::InvalidGitWriteScope
+        );
+
+        let valid = GitWriteRequest {
+            provider_id: "github".to_owned(),
+            account_id: "account-1".to_owned(),
+            repository_id: "repo-1".to_owned(),
+            task_id: "task-1".to_owned(),
+            action: GitWriteAction::CreateBranch,
+            base_revision: "a".repeat(40),
+            branch: "feature/integration".to_owned(),
+            change_digest: "b".repeat(64),
+        };
+        session
+            .authorize_remote_git_write(valid.clone(), true)
+            .expect("first write grant");
+        assert_eq!(
+            session
+                .authorize_remote_git_write(valid, true)
+                .expect_err("action budget exhausted")
+                .kind,
+            PolicyErrorKind::ActionLimitReached
         );
     }
 }

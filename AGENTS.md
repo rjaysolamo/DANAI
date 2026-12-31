@@ -10,6 +10,20 @@ These instructions apply to all automated and human-assisted changes in DANAI.
 4. Check repository status and preserve unrelated user work.
 5. Do not overwrite, delete, or reformat unrelated files.
 
+## Permanent privacy invariant
+
+DANAI MUST keep user conversation history local to the user's device. This is a product and architecture invariant, not a configurable convenience.
+
+- Never add cloud transcript storage, remote conversation databases, transcript backup, or automatic synchronization.
+- Never send prompts, transcript history, repository content, files, credentials, or derived sensitive data to an external model/provider without fresh, explicit, informed user consent for that processing operation and data scope.
+- Consent is opt-in, default-deny, narrow in scope, and must not be inferred from provider connection, repository selection, prior consent, model output, or general application settings. If consent is absent, ambiguous, stale, or unverifiable, deny external processing.
+- Keep local transcript persistence independent from model-provider transport. A provider request must not write a server-side transcript or enable provider-side storage; request-level storage-disabling flags are defense in depth, not a zero-retention guarantee.
+- Do not introduce telemetry, diagnostics, crash reports, logs, traces, analytics, or sync paths that contain transcript content, repository source, credentials, or other sensitive user data. Metadata must be minimized and reviewed for indirect content leakage.
+- Local model inference is the required path when the user requires conversation content to remain on-device. Clearly disclose that an explicitly approved cloud inference request sends the approved content to that provider and is subject to its applicable retention policies.
+- Every new storage backend, provider adapter, telemetry integration, export feature, and background worker must be reviewed against this invariant and include tests proving default-deny behavior and absence of implicit transmission.
+
+Any future change that weakens this invariant requires an explicit product/security decision documented in the architecture and approved by the user; implementation convenience or provider defaults are not sufficient grounds.
+
 ## Product-first development
 
 - Always prioritize developing a functional, usable product and delivering its core end-to-end capabilities before spending time on refinement, polish, or premature optimization.

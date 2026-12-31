@@ -5,10 +5,47 @@ mod theme;
 
 use leptos::prelude::*;
 
+#[derive(Clone, serde::Deserialize)]
+struct GitAccountUi {
+    provider: String,
+    username: String,
+}
+
+#[derive(serde::Deserialize)]
+struct GitAccountsPayload {
+    accounts: Vec<GitAccountUi>,
+}
+
+#[derive(Clone, serde::Deserialize)]
+struct GitRepositoryUi {
+    remote_id: String,
+    namespace: String,
+    name: String,
+    default_branch: Option<String>,
+    visibility: String,
+    archived: bool,
+    web_url: String,
+}
+
+#[derive(serde::Deserialize)]
+struct GitRepositoriesPayload {
+    items: Vec<GitRepositoryUi>,
+}
+
 /// WASM entrypoint. The native Dioxus host owns the containing webview document.
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn mount() {
+    if let Some(window) = web_sys::window() {
+        if window
+            .location()
+            .search()
+            .unwrap_or_default()
+            .contains("git_status=")
+        {
+            let _ = window.close();
+        }
+    }
     leptos::mount::mount_to_body(App);
 }
 
@@ -19,6 +56,13 @@ pub fn App() -> impl IntoView {
     let (host_endpoint, set_host_endpoint) = signal("http://127.0.0.1:8765".to_owned());
     let (host_token, set_host_token) = signal(String::new());
     let (host_status, set_host_status) = signal("Disconnected".to_owned());
+    let (git_accounts, set_git_accounts) = signal(Vec::<GitAccountUi>::new());
+    let (git_account_status, set_git_account_status) =
+        signal("Connect the local host first.".to_owned());
+    let (git_repositories, set_git_repositories) = signal(Vec::<GitRepositoryUi>::new());
+    let (git_repository_status, set_git_repository_status) =
+        signal("No repository list loaded.".to_owned());
+    let (selected_repository_id, set_selected_repository_id) = signal(String::new());
     let (task_filter, set_task_filter) = signal("All tasks");
     let (show_intake, set_show_intake) = signal(false);
     let nav_items = [
@@ -101,15 +145,183 @@ pub fn App() -> impl IntoView {
                                 let endpoint = host_endpoint.get();
                                 let token = host_token.get();
                                 set_host_status.set("Connecting…".to_owned());
+                                let accounts_endpoint = endpoint.clone();
+                                let accounts_token = token.clone();
                                 host_client::connect(endpoint, token, move |result| {
-                                    set_host_status.set(match result {
-                                        Ok(()) => "Connected · local host health verified".to_owned(),
-                                        Err(error) => format!("Disconnected · {error}"),
-                                    });
+                                    match result {
+                                        Ok(()) => {
+                                            set_host_status.set("Connected · local host health verified".to_owned());
+                                            host_client::fetch_accounts(
+                                                accounts_endpoint,
+                                                accounts_token,
+                                                move |accounts_result| match accounts_result {
+                                                    Ok(body) => match serde_json::from_str::<GitAccountsPayload>(&body) {
+                                                        Ok(payload) => {
+                                                            set_git_accounts.set(payload.accounts);
+                                                            set_git_account_status.set("Provider accounts loaded.".to_owned());
+                                                        }
+                                                        Err(_) => set_git_account_status.set("The local host returned invalid account data.".to_owned()),
+                                                    },
+                                                    Err(error) => set_git_account_status.set(error),
+                                                },
+                                            );
+                                        }
+                                        Err(error) => set_host_status.set(format!("Disconnected · {error}")),
+                                    }
                                 });
                             }>"Connect to host"</button>
                         </div>
                         <p class="host-connection-status">{move || host_status.get()}</p>
+                    </section>
+
+                    <section class="work-card provider-connections-card">
+                        <div class="card-heading">
+                            <div><p class="eyebrow">"SOURCE CONTROL"</p><h2>"Git provider connections"</h2></div>
+                            <span class="status">{move || format!("{} CONNECTED", git_accounts.get().len())}</span>
+                        </div>
+                        <p class="card-copy">"Connect GitHub and GitLab through the native Rust host. OAuth runs in a separate window; provider tokens remain host-side."</p>
+                        <div class="provider-connections-grid">
+                            <article class="provider-connection">
+                                <div class="provider-identity"><strong>"GitHub"</strong><small>{move || git_accounts.get().iter().find(|account| account.provider == "github").map(|account| format!("Connected as @{}", account.username)).unwrap_or_else(|| "Not connected".to_owned())}</small></div>
+                                <div class="provider-actions">
+                                    <button class="secondary-button" on:click=move |_| {
+                                        let endpoint = host_endpoint.get();
+                                        let token = host_token.get();
+                                        set_git_account_status.set("Opening GitHub authorization…".to_owned());
+                                        host_client::start_oauth(endpoint, token, "github".to_owned(), move |result| {
+                                            set_git_account_status.set(result.map_or_else(|error| error, |_| "Finish authorization in the GitHub popup, then refresh accounts.".to_owned()));
+                                        });
+                                    }>"Connect"</button>
+                                    <button class="quiet-button" on:click=move |_| {
+                                        let endpoint = host_endpoint.get();
+                                        let token = host_token.get();
+                                        set_git_account_status.set("Refreshing GitHub token…".to_owned());
+                                        host_client::refresh_provider(endpoint, token, "github".to_owned(), move |result| {
+                                            set_git_account_status.set(result.map_or_else(|error| error, |_| "GitHub token refreshed.".to_owned()));
+                                        });
+                                    }>"Refresh"</button>
+                                    <button class="quiet-button" on:click=move |_| {
+                                        let endpoint = host_endpoint.get();
+                                        let token = host_token.get();
+                                        host_client::disconnect_provider(endpoint, token, "github".to_owned(), move |result| {
+                                            match result {
+                                                Ok(()) => {
+                                                    set_git_account_status.set("GitHub disconnected.".to_owned());
+                                                    set_git_accounts.update(|accounts| accounts.retain(|account| account.provider != "github"));
+                                                }
+                                                Err(error) => set_git_account_status.set(error),
+                                            }
+                                        });
+                                    }>"Disconnect"</button>
+                                </div>
+                            </article>
+                            <article class="provider-connection">
+                                <div class="provider-identity"><strong>"GitLab"</strong><small>{move || git_accounts.get().iter().find(|account| account.provider == "gitlab").map(|account| format!("Connected as @{}", account.username)).unwrap_or_else(|| "Not connected".to_owned())}</small></div>
+                                <div class="provider-actions">
+                                    <button class="secondary-button" on:click=move |_| {
+                                        let endpoint = host_endpoint.get();
+                                        let token = host_token.get();
+                                        set_git_account_status.set("Opening GitLab authorization…".to_owned());
+                                        host_client::start_oauth(endpoint, token, "gitlab".to_owned(), move |result| {
+                                            set_git_account_status.set(result.map_or_else(|error| error, |_| "Finish authorization in the GitLab popup, then refresh accounts.".to_owned()));
+                                        });
+                                    }>"Connect"</button>
+                                    <button class="quiet-button" on:click=move |_| {
+                                        let endpoint = host_endpoint.get();
+                                        let token = host_token.get();
+                                        set_git_account_status.set("Refreshing GitLab token…".to_owned());
+                                        host_client::refresh_provider(endpoint, token, "gitlab".to_owned(), move |result| {
+                                            set_git_account_status.set(result.map_or_else(|error| error, |_| "GitLab token refreshed.".to_owned()));
+                                        });
+                                    }>"Refresh"</button>
+                                    <button class="quiet-button" on:click=move |_| {
+                                        let endpoint = host_endpoint.get();
+                                        let token = host_token.get();
+                                        host_client::disconnect_provider(endpoint, token, "gitlab".to_owned(), move |result| {
+                                            match result {
+                                                Ok(()) => {
+                                                    set_git_account_status.set("GitLab disconnected.".to_owned());
+                                                    set_git_accounts.update(|accounts| accounts.retain(|account| account.provider != "gitlab"));
+                                                }
+                                                Err(error) => set_git_account_status.set(error),
+                                            }
+                                        });
+                                    }>"Disconnect"</button>
+                                </div>
+                            </article>
+                        </div>
+                        <div class="provider-toolbar">
+                            <button class="quiet-button" on:click=move |_| {
+                                let endpoint = host_endpoint.get();
+                                let token = host_token.get();
+                                host_client::fetch_accounts(endpoint, token, move |result| match result {
+                                    Ok(body) => match serde_json::from_str::<GitAccountsPayload>(&body) {
+                                        Ok(payload) => {
+                                            set_git_accounts.set(payload.accounts);
+                                            set_git_account_status.set("Provider accounts refreshed.".to_owned());
+                                        }
+                                        Err(_) => set_git_account_status.set("The local host returned invalid account data.".to_owned()),
+                                    },
+                                    Err(error) => set_git_account_status.set(error),
+                                });
+                            }>"Refresh account list"</button>
+                            <button class="quiet-button" on:click=move |_| {
+                                let endpoint = host_endpoint.get();
+                                let token = host_token.get();
+                                host_client::fetch_repositories(endpoint, token, "github".to_owned(), move |result| match result {
+                                    Ok(body) => match serde_json::from_str::<GitRepositoriesPayload>(&body) {
+                                        Ok(payload) => {
+                                            set_git_repositories.set(payload.items);
+                                            set_git_repository_status.set("GitHub repositories loaded.".to_owned());
+                                            set_selected_repository_id.set(String::new());
+                                        }
+                                        Err(_) => set_git_repository_status.set("The local host returned invalid repository data.".to_owned()),
+                                    },
+                                    Err(error) => set_git_repository_status.set(error),
+                                });
+                            }>"Load GitHub repositories"</button>
+                            <button class="quiet-button" on:click=move |_| {
+                                let endpoint = host_endpoint.get();
+                                let token = host_token.get();
+                                host_client::fetch_repositories(endpoint, token, "gitlab".to_owned(), move |result| match result {
+                                    Ok(body) => match serde_json::from_str::<GitRepositoriesPayload>(&body) {
+                                        Ok(payload) => {
+                                            set_git_repositories.set(payload.items);
+                                            set_git_repository_status.set("GitLab repositories loaded.".to_owned());
+                                            set_selected_repository_id.set(String::new());
+                                        }
+                                        Err(_) => set_git_repository_status.set("The local host returned invalid repository data.".to_owned()),
+                                    },
+                                    Err(error) => set_git_repository_status.set(error),
+                                });
+                            }>"Load GitLab repositories"</button>
+                        </div>
+                        <p class="host-connection-status">{move || git_account_status.get()}</p>
+                        <div class="repository-browser">
+                            <div class="repository-browser-heading"><strong>"Repositories"</strong><span>{move || git_repository_status.get()}</span></div>
+                            {move || {
+                                git_repositories.get().into_iter().map(|repository| {
+                                    let id_for_style = repository.remote_id.clone();
+                                    let id_for_click = repository.remote_id.clone();
+                                    let title = format!("{}/{}", repository.namespace, repository.name);
+                                    let branch = repository.default_branch.clone().unwrap_or_else(|| "default branch unknown".to_owned());
+                                    let metadata = format!("{} · {}{}", repository.visibility, branch, if repository.archived { " · archived" } else { "" });
+                                    let url = repository.web_url.clone();
+                                    view! {
+                                        <div class="repository-row-container">
+                                            <button
+                                                class=move || if selected_repository_id.get() == id_for_style { "repository-row selected" } else { "repository-row" }
+                                                on:click=move |_| set_selected_repository_id.set(id_for_click.clone())
+                                            >
+                                                <span class="repository-row-main"><strong>{title}</strong><small>{metadata}</small></span>
+                                            </button>
+                                            <a class="repository-open-link" href=url target="_blank" rel="noreferrer">"Open ↗"</a>
+                                        </div>
+                                    }
+                                }).collect_view()
+                            }}
+                            <p class="host-connection-status">{move || if selected_repository_id.get().is_empty() { "Select a repository to use it in a future task.".to_owned() } else { format!("Selected repository ID: {}", selected_repository_id.get()) }}</p>
+                        </div>
                     </section>
                     <div class="preview-note"><strong>"Preview state"</strong><span>" UI is running locally; task, policy, worker, and audit services are not connected."</span></div>
                     <Show when=move || active_view.get() == "Overview">
