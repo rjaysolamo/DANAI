@@ -332,6 +332,7 @@ fn execute(command: EvaluationCommand) -> Result<Value> {
             max_tasks,
             input_cost_microusd_per_1k_tokens,
             output_cost_microusd_per_1k_tokens,
+            patch_output_dir,
         } => {
             if !allow_external_provider {
                 bail!(
@@ -358,6 +359,20 @@ fn execute(command: EvaluationCommand) -> Result<Value> {
             let manifest = store.get_manifest(&manifest_sha256)?;
             if manifest.tasks.len() > max_tasks {
                 bail!("manifest task count exceeds the configured --max-tasks limit");
+            }
+            let patch_task_count = manifest
+                .tasks
+                .iter()
+                .filter(|task| task.category == BenchmarkCategory::PatchCorrectness)
+                .count();
+            match (patch_task_count, patch_output_dir.is_some()) {
+                (0, true) => bail!(
+                    "--patch-output-dir was supplied but the pinned manifest has no patch_correctness tasks"
+                ),
+                (count, false) if count > 0 => bail!(
+                    "the pinned manifest contains {count} patch_correctness task(s); pass --patch-output-dir to save exact model patches securely"
+                ),
+                _ => {}
             }
             let fixture_set = read_fixture_set(&manifest, &fixtures)?;
 
@@ -387,16 +402,43 @@ fn execute(command: EvaluationCommand) -> Result<Value> {
                 input_cost_microusd_per_1k_tokens,
                 output_cost_microusd_per_1k_tokens,
             };
-            let run = run_benchmark(&client, &manifest, &fixture_set, &options)?;
+            let execution = run_benchmark_with_patch_outputs(
+                &client,
+                &manifest,
+                &fixture_set,
+                &options,
+                patch_output_dir.is_some(),
+            )?;
+            let (run, patch_outputs) = execution.into_parts();
+            let mut patch_artifacts = if patch_outputs.is_empty() {
+                None
+            } else {
+                let output_dir = patch_output_dir.as_deref().ok_or_else(|| {
+                    anyhow::anyhow!("patch outputs were captured without a patch output directory")
+                })?;
+                Some(write_patch_output_artifacts(output_dir, &run, &patch_outputs)?)
+            };
             let report = run.report(&manifest)?;
             let run_id = store.record_run(run.clone())?;
+            let patch_output_directory = patch_artifacts
+                .as_ref()
+                .map(|artifacts| artifacts.directory.display().to_string());
+            let patch_output_files = patch_artifacts
+                .as_ref()
+                .map(PatchOutputArtifacts::file_records)
+                .unwrap_or_default();
+            if let Some(artifacts) = patch_artifacts.as_mut() {
+                artifacts.retain();
+            }
             Ok(json!({
                 "recorded": true,
                 "run_id": run_id,
                 "manifest_sha256": run.manifest_sha256,
                 "configuration": run.configuration,
                 "report": report,
-                "raw_model_output_persisted": false,
+                "raw_model_output_persisted_to_ledger": false,
+                "patch_output_directory": patch_output_directory,
+                "patch_outputs": patch_output_files,
                 "scoring": "deterministic_term_checks_with_optional_exact_citation_metrics",
             }))
         }
@@ -911,6 +953,7 @@ mod tests {
             max_tasks: 10,
             input_cost_microusd_per_1k_tokens: 0,
             output_cost_microusd_per_1k_tokens: 0,
+            patch_output_dir: None,
         })
         .expect_err("provider consent is mandatory");
         assert!(
