@@ -34,13 +34,22 @@ Sending repository content to OpenAI requires two independent controls: external
 
 Public repository fetching does not require account OAuth. Private repository access is not implemented yet; GitHub/GitLab Connect controls remain setup affordances until OAuth authorization, callback handling, account identity, secure token storage, and private-source authorization are implemented. Do not display a provider account as connected until the backend has completed and verified that operation.
 
-## Conversation history and data locality
+## Permanent privacy invariant and conversation data locality
+
+DANAI conversation history is local-only by default and permanently so. This is an architecture invariant enforced at the application and policy boundaries, not a user preference that can be silently changed by a provider, integration, or deployment.
 
 - Desktop conversation history is persisted only by the native desktop process to the current user's local application-data directory: macOS `~/Library/Application Support/DANAI/chat-history.json`, Windows `%LOCALAPPDATA%\\DANAI\\chat-history.json`, and Linux `$XDG_DATA_HOME/DANAI/chat-history.json` (or `~/.local/share/DANAI/chat-history.json`).
-- The history writer has no network client, cloud database, telemetry upload, or synchronization integration. It uses bounded JSON, private local file permissions where supported, and atomic replacement. It rejects oversized or invalid history rather than silently overwriting it.
+- DANAI must not implement cloud transcript storage, remote conversation databases, automatic transcript backup, or synchronization. Local persistence remains independent of provider transports.
+- The local history writer has no network client, cloud database, telemetry upload, or synchronization integration. It uses bounded JSON, private local file permissions where supported, and atomic replacement. It rejects oversized or invalid history rather than silently overwriting it.
 - Starting a new session clears the locally persisted active transcript. The transcript is not uploaded to a DANAI-operated service.
-- Cloud model processing is separate and opt-in. When the operator enables OpenAI sharing, the current bounded conversation history is transmitted to OpenAI for inference. The Responses API request sets `store: false` to disable stored response records, but this is not a guarantee of zero provider-side retention: OpenAI's applicable API abuse-monitoring and data-retention policies still govern transmitted content. Users requiring that no conversation content leave the device must keep OpenAI sharing disabled and use a local model runtime.
-- Repository source sharing remains a separate opt-in control and is not implied by enabling chat processing.
+- External model processing is default-deny. Prompts, transcript history, repository content, files, credentials, and derived sensitive data may leave the device only after fresh, explicit, informed user consent for the specific provider, operation, and data scope. Consent is not implied by connecting an account, selecting a repository, prior approval, or model output.
+- Repository source sharing is a separate data scope and requires separate authorization; enabling external chat processing does not authorize repository content.
+- The OpenAI Responses request sets `store: false` as defense in depth. This disables stored response records but does not guarantee zero provider-side retention; applicable provider abuse-monitoring and data-retention policies still govern explicitly transmitted content.
+- When the user requires that no conversation content leave the device, external processing must remain disabled and DANAI must use a local model runtime. If local inference is unavailable, DANAI must refuse the model operation rather than silently falling back to a cloud provider.
+- Telemetry, diagnostics, logs, traces, analytics, and crash reports must not contain transcript content, repository source, credentials, or sensitive user data. Any metadata collection must be minimized and reviewed for indirect content leakage.
+- Every new persistence backend, provider adapter, telemetry integration, export path, and background worker must include privacy review and tests for default-deny behavior and absence of implicit transmission.
+
+A change that weakens this invariant requires an explicit product/security decision documented in the architecture and explicit user approval. Provider defaults or implementation convenience cannot override it.
 
 ## Safety boundary
 
