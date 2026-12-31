@@ -49,28 +49,37 @@ pub struct EvaluationRunnerOptions {
     pub output_cost_microusd_per_1k_tokens: u64,
 }
 
+/// A completed benchmark run plus optional raw patch-correctness responses.
+///
+/// The raw responses are returned only when the caller explicitly requests
+/// capture. They are not part of the serializable evaluation ledger record.
 pub struct BenchmarkExecution {
     run: EvaluationRun,
     patch_outputs: std::collections::BTreeMap<String, Vec<u8>>,
 }
 
 impl BenchmarkExecution {
+    /// Return the durable, serializable benchmark evidence record.
     #[must_use]
     pub fn run(&self) -> &EvaluationRun {
         &self.run
     }
 
+    /// Return exact raw response bytes for captured patch-correctness tasks.
+    ///
+    /// These bytes are sensitive local artifacts and must not be copied into the
+    /// append-only evaluation ledger.
     #[must_use]
     pub fn patch_outputs(&self) -> &std::collections::BTreeMap<String, Vec<u8>> {
         &self.patch_outputs
     }
 
+    /// Consume the execution and separate the ledger record from raw patch bytes.
     #[must_use]
     pub fn into_parts(self) -> (EvaluationRun, std::collections::BTreeMap<String, Vec<u8>>) {
         (self.run, self.patch_outputs)
     }
 }
-
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum EvaluationRunnerError {
@@ -691,10 +700,10 @@ mod tests {
             }],
         )
         .expect("valid patch manifest");
-        let fixture = BenchmarkFixture::new("patch-task", input, rubric)
-            .expect("valid patch fixture");
-        let fixtures = BenchmarkFixtureSet::new(&manifest, vec![fixture])
-            .expect("valid patch fixture set");
+        let fixture =
+            BenchmarkFixture::new("patch-task", input, rubric).expect("valid patch fixture");
+        let fixtures =
+            BenchmarkFixtureSet::new(&manifest, vec![fixture]).expect("valid patch fixture set");
         let output = "diff --git a/src/lib.rs b/src/lib.rs\n--- a/src/lib.rs\n+++ b/src/lib.rs";
         let execution = run_benchmark_with_patch_outputs(
             &client(output, FinishReason::Stop),
@@ -723,7 +732,10 @@ mod tests {
             &options(),
         )
         .expect("regular benchmark");
-        assert_eq!(regular_run.results[0].response_sha256.as_deref(), Some(digest(output.as_bytes()).as_str()));
+        assert_eq!(
+            regular_run.results[0].response_sha256.as_deref(),
+            Some(digest(output.as_bytes()).as_str())
+        );
     }
 
     #[test]
