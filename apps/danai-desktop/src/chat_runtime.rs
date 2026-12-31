@@ -140,7 +140,6 @@ mod tests {
         assert!(error.contains("not explicitly authorized"));
     }
 
-
     #[test]
     fn repository_context_requires_both_explicit_sharing_controls() {
         let context = RepositoryContextBundle {
