@@ -283,13 +283,13 @@ impl DeterministicRubric {
         } else {
             correct
                 .checked_mul(10_000)
+                .and_then(|value| value.checked_div(emitted_count))
                 .ok_or(EvaluationRunnerError::MetricOverflow)?
-                / emitted_count
         };
         let recall = correct
             .checked_mul(10_000)
-            .ok_or(EvaluationRunnerError::MetricOverflow)?
-            / expected_count;
+            .and_then(|value| value.checked_div(expected_count))
+            .ok_or(EvaluationRunnerError::MetricOverflow)?;
         Ok(Some((
             u16::try_from(precision).map_err(|_| EvaluationRunnerError::MetricOverflow)?,
             u16::try_from(recall).map_err(|_| EvaluationRunnerError::MetricOverflow)?,
