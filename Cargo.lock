@@ -566,8 +566,10 @@ name = "danai-worker"
 version = "0.1.0"
 dependencies = [
  "danai-audit",
+ "danai-core",
  "danai-planner",
  "danai-policy",
+ "sha2",
 ]
 
 [[package]]
