@@ -1148,7 +1148,9 @@ dependencies = [
 name = "danai-provider-git"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "danai-core",
+ "danai-policy",
  "reqwest",
  "serde",
  "serde_json",
