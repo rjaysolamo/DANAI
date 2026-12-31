@@ -455,10 +455,19 @@ mod tests {
             .get_args()
             .map(|argument| argument.to_string_lossy().to_string())
             .collect::<Vec<_>>();
-        assert!(arguments.windows(2).any(|pair| pair == ["core.hooksPath", disabled_hooks.to_string_lossy()]));
-        assert!(arguments.windows(2).any(|pair| pair == ["protocol.file.allow", "never"]));
-        assert!(arguments.windows(2).any(|pair| pair == ["protocol.ext.allow", "never"]));
-        assert!(arguments.windows(2).any(|pair| pair == ["filter.lfs.smudge", ""]));
+        assert!(arguments.windows(2).any(|pair| {
+            pair[0] == "core.hooksPath"
+                && pair[1] == disabled_hooks.to_string_lossy().as_ref()
+        }));
+        assert!(arguments.windows(2).any(|pair| {
+            pair[0] == "protocol.file.allow" && pair[1] == "never"
+        }));
+        assert!(arguments.windows(2).any(|pair| {
+            pair[0] == "protocol.ext.allow" && pair[1] == "never"
+        }));
+        assert!(arguments.windows(2).any(|pair| {
+            pair[0] == "filter.lfs.smudge" && pair[1].is_empty()
+        }));
     }
 
     #[test]
