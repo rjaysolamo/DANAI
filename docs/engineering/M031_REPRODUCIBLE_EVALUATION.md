@@ -137,7 +137,7 @@ repeatable measurements and the adversarial benchmark cases have been executed.
 The \`danai eval run\` command executes every task in a pinned manifest in
 manifest order. Fixture files are loaded from a caller-supplied directory using
 two files per task: \`<task-id>.input\` and \`<task-id>.rubric.json\`. The rubric
-uses schema version 1 with \`required_terms\` and \`forbidden_terms\` arrays.
+uses schema version 1 with \`required_terms\` and \`forbidden_terms\` arrays; schema version 2 adds exact \`expected_citations\` identifiers for citation precision/recall measurement.
 Each required term must appear in the model response; each forbidden term must
 not appear. Checks are case-insensitive exact substrings and receive equal
 weight. This is a transparent deterministic baseline scorer, not a semantic
@@ -181,3 +181,27 @@ Citation precision/recall, semantic correctness, robust prompt-injection
 resistance, sandboxed code execution, and non-OpenAI providers remain future
 work. Do not interpret deterministic term scores as a complete engineering
 quality or security assessment.
+
+
+## Citation and provenance baseline scoring
+
+Rubric schema version 2 adds an optional citation-evaluation layer while
+preserving schema version 1 behavior. A version-2 rubric keeps the deterministic
+required/forbidden term checks and adds a non-empty `expected_citations` array
+of exact source identifiers. The model is instructed to cite supplied sources
+using markers of the form `[[source:identifier]]`.
+
+Citation precision is the number of distinct expected identifiers emitted,
+divided by the number of distinct emitted identifiers plus malformed citation
+markers. Citation recall is the number of distinct expected identifiers
+emitted, divided by the number of expected identifiers. Unknown identifiers
+reduce precision; omitted expected identifiers reduce recall; duplicate valid
+markers are counted once. Malformed markers count as unsupported citations.
+Both values are recorded in basis points. Schema-version-1 tasks continue to
+record citation metrics as unmeasured (`null`), not as zero.
+
+These are exact-marker provenance checks, not semantic verification that a
+source truly supports a claim. The benchmark author must ensure that source
+identifiers map to real, immutable evidence in the task fixture. A model can
+still cite a relevant source for an unsupported statement, so human-reviewed
+ground truth and stronger claim-level attribution remain future work.

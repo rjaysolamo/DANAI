@@ -284,7 +284,7 @@ fn execute(command: EvaluationCommand) -> Result<Value> {
                 "configuration": run.configuration,
                 "report": report,
                 "raw_model_output_persisted": false,
-                "scoring": "deterministic_case_insensitive_term_checks",
+                "scoring": "deterministic_term_checks_with_optional_exact_citation_metrics",
             }))
         }
     }
