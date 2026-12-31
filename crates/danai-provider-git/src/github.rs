@@ -6,7 +6,7 @@ use crate::credentials::{
     CredentialKey, CredentialPurpose, CredentialStore,
 };
 use crate::http::{
-    http_client, map_http_status, parse_json, provider_error, validate_https_resource_url,
+    http_client, parse_json, provider_error, validate_https_resource_url,
     validate_safe_text,
 };
 use crate::oauth::{OAuthTokenBundle, OAuthTokenMetadata};
@@ -19,7 +19,6 @@ use serde::Deserialize;
 use std::sync::Arc;
 
 const API_BASE: &str = "https://api.github.com";
-const API_HOST: &str = "api.github.com";
 const WEB_HOST: &str = "github.com";
 const USER_AGENT: &str = "DANAI-Git-Integration";
 
@@ -224,7 +223,7 @@ impl GitProvider for GitHubProvider {
     fn capabilities(&self) -> GitCapabilities {
         GitCapabilities {
             list_repositories: true,
-            read_repository: true,
+            read_repository: false,
             create_branch: false,
             create_commit: false,
             create_change_request: false,
