@@ -77,21 +77,12 @@ pub(crate) fn save(messages: &[ChatMessage]) -> Result<(), String> {
     if serialized.len() as u64 > MAX_HISTORY_BYTES {
         return Err("Local chat history exceeds its size limit.".to_owned());
     }
-    let temporary = path.with_extension("json.tmp");
-    let mut options = OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
-    }
-    let mut file = options.open(&temporary)
+    let mut file = tempfile::NamedTempFile::new_in(parent)
         .map_err(|_| "Local chat history temporary file could not be created.")?;
     file.write_all(&serialized)
-        .and_then(|()| file.sync_all())
+        .and_then(|()| file.as_file().sync_all())
         .map_err(|_| "Local chat history could not be written safely.")?;
-    drop(file);
-    fs::rename(&temporary, &path)
+    file.persist(&path)
         .map_err(|_| "Local chat history could not be committed atomically.")?;
     Ok(())
 }
