@@ -278,11 +278,11 @@ fn send_prompt(
         })
         .collect();
 
-    let context_for_model = if share_repository_context() {
-        repository_context.read().clone()
-    } else {
-        None
-    };
+    let context_for_model = chat_runtime::repository_context_for_request(
+        repository_context.read().clone(),
+        external_processing_approved,
+        share_repository_context(),
+    );
     let (sender, receiver) = futures_channel::oneshot::channel();
     busy.set(true);
     activity.set("Waiting for the OpenAI response…".to_owned());
