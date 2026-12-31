@@ -7,8 +7,7 @@ use danai_core::git::{AccountIdentity, Page, PageRequest, RepositorySummary};
 use danai_provider_git::{
     CredentialKey, CredentialPurpose, CredentialStore, GitHubProvider, GitLabProvider,
     InMemoryCredentialStore, OAuthAuthorizationRequest, OAuthCodeGrant, OAuthProviderConfig,
-    OAuthTokenClient, OAuthTransactionStore, SecretString,
-    disconnect_account,
+    OAuthTokenClient, OAuthTransactionStore, SecretString, disconnect_account,
 };
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -187,10 +186,33 @@ impl GitProviderHost {
     }
 
     pub fn disconnect(&mut self, provider: &str) -> Result<(), String> {
-        let Some(adapter) = self.connected.remove(provider) else {
+        let Some(adapter) = self.connected.get(provider) else {
             return Ok(());
         };
         let account = adapter.account();
+        let access_key = CredentialKey::new(
+            account.provider.clone(),
+            account.remote_id.clone(),
+            CredentialPurpose::AccessToken,
+        );
+        let access_token = self
+            .credentials
+            .load(&access_key)
+            .map_err(|_| "Host credential store is unavailable".to_owned())?;
+
+        if let Some(access_token) = access_token {
+            let config = self
+                .configs
+                .get(provider)
+                .ok_or_else(|| "Git provider is not configured on this host".to_owned())?;
+            if let Err(error) = self.token_client.revoke_access_token(config, &access_token) {
+                if error.kind != danai_provider_git::OAuthErrorKind::ProviderRejected {
+                    return Err(error.to_string());
+                }
+            }
+        }
+
+        self.connected.remove(provider);
         disconnect_account(
             self.credentials.as_ref(),
             &account.provider,
