@@ -178,6 +178,10 @@ fn handle_connection(
                     Err(_) => callback_redirect(allowed_origin, "failed", None),
                 }
             }
+            (Some(state), _) => {
+                let _ = git_host.cancel_callback(state);
+                callback_redirect(allowed_origin, "failed", None)
+            }
             _ => callback_redirect(allowed_origin, "failed", None),
         };
         return match redirect {
