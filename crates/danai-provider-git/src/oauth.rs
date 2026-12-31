@@ -453,8 +453,9 @@ impl OAuthTokenBundle {
         self.access_token.expose_secret()
     }
 
-    /// Stores credentials under a provider/account key. If writing a refresh
-    /// token fails, the newly written access token is removed as rollback.
+    /// Atomically rotates access and optional refresh tokens under a
+    /// provider/account key. If the provider omits a replacement refresh token,
+    /// the previous refresh token is retained by the credential store.
     pub fn store(
         self,
         store: &dyn CredentialStore,
@@ -465,20 +466,14 @@ impl OAuthTokenBundle {
             account.clone(),
             CredentialPurpose::AccessToken,
         );
-        let refresh_key =
-            CredentialKey::new(self.provider, account, CredentialPurpose::RefreshToken);
+        let refresh_key = CredentialKey::new(
+            self.provider,
+            account,
+            CredentialPurpose::RefreshToken,
+        );
         store
-            .store(access_key.clone(), self.access_token)
+            .rotate(access_key, self.access_token, refresh_key, self.refresh_token)
             .map_err(|_| OAuthError::new(OAuthErrorKind::CredentialStore))?;
-        if let Some(refresh_token) = self.refresh_token {
-            if store.store(refresh_key.clone(), refresh_token).is_err() {
-                let _ = store.remove(&access_key);
-                return Err(OAuthError::new(OAuthErrorKind::CredentialStore));
-            }
-        } else if store.remove(&refresh_key).is_err() {
-            let _ = store.remove(&access_key);
-            return Err(OAuthError::new(OAuthErrorKind::CredentialStore));
-        }
         Ok(self.metadata)
     }
 }
