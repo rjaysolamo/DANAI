@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod chat_runtime;
 mod theme;
 
 use dioxus::desktop::{Config, WindowBuilder};
@@ -42,6 +43,7 @@ struct RepositoryLink {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MessageRole {
     User,
+    Assistant,
     Workspace,
 }
 
@@ -117,18 +119,20 @@ fn send_prompt(
     mut messages: Signal<Vec<ChatMessage>>,
     mut repository: Signal<Option<RepositoryLink>>,
     mut activity: Signal<String>,
+    mut busy: Signal<bool>,
+    external_processing_approved: bool,
 ) {
     let draft = prompt.read().trim().to_owned();
-    if draft.is_empty() {
+    if draft.is_empty() || busy() {
         return;
     }
 
-    messages.write().push(ChatMessage {
-        role: MessageRole::User,
-        content: draft.clone(),
-    });
-
     if draft.starts_with("https://github.com/") || draft.starts_with("https://gitlab.com/") {
+        prompt.set(String::new());
+        messages.write().push(ChatMessage {
+            role: MessageRole::User,
+            content: draft.clone(),
+        });
         match parse_repository_url(&draft) {
             Ok(link) => {
                 repository.set(Some(link.clone()));
@@ -136,7 +140,7 @@ fn send_prompt(
                 messages.write().push(ChatMessage {
                     role: MessageRole::Workspace,
                     content: format!(
-                        "Repository URL added: {}. This preview has not cloned or fetched the remote repository.",
+                        "Repository URL added: {}. Remote clone and analysis are not connected yet.",
                         link.url
                     ),
                 });
@@ -146,15 +150,74 @@ fn send_prompt(
                 content: error,
             }),
         }
-    } else {
-        messages.write().push(ChatMessage {
-            role: MessageRole::Workspace,
-            content: "Your message is visible in this local session. The DANAI model runtime is not connected yet, so no AI response or repository action has been performed.".to_owned(),
-        });
-        activity.set("Message saved in the local preview.".to_owned());
+        return;
     }
 
+    if !external_processing_approved {
+        messages.write().push(ChatMessage {
+            role: MessageRole::Workspace,
+            content: "Nothing was sent. Enable the OpenAI data-sharing control, then send your message again.".to_owned(),
+        });
+        activity.set("OpenAI processing is disabled; your draft has not been sent.".to_owned());
+        return;
+    }
+
+    messages.write().push(ChatMessage {
+        role: MessageRole::User,
+        content: draft,
+    });
     prompt.set(String::new());
+
+    let history: Vec<(bool, String)> = messages
+        .read()
+        .iter()
+        .filter_map(|message| match message.role {
+            MessageRole::User
+                if !message.content.starts_with("https://github.com/")
+                    && !message.content.starts_with("https://gitlab.com/") =>
+            {
+                Some((false, message.content.clone()))
+            }
+            MessageRole::Assistant => Some((true, message.content.clone())),
+            MessageRole::User | MessageRole::Workspace => None,
+        })
+        .collect();
+
+    let (sender, receiver) = futures_channel::oneshot::channel();
+    busy.set(true);
+    activity.set("Waiting for the OpenAI response…".to_owned());
+
+    std::thread::spawn(move || {
+        let result = chat_runtime::complete_chat(history, external_processing_approved);
+        let _ = sender.send(result);
+    });
+
+    spawn(async move {
+        match receiver.await {
+            Ok(Ok(output)) => {
+                messages.write().push(ChatMessage {
+                    role: MessageRole::Assistant,
+                    content: output,
+                });
+                activity.set("OpenAI response received.".to_owned());
+            }
+            Ok(Err(error)) => {
+                messages.write().push(ChatMessage {
+                    role: MessageRole::Workspace,
+                    content: format!("The model request could not be completed: {error}"),
+                });
+                activity.set("OpenAI request failed. Check the local configuration.".to_owned());
+            }
+            Err(_) => {
+                messages.write().push(ChatMessage {
+                    role: MessageRole::Workspace,
+                    content: "The model worker stopped before returning a response.".to_owned(),
+                });
+                activity.set("OpenAI worker stopped unexpectedly.".to_owned());
+            }
+        }
+        busy.set(false);
+    });
 }
 
 #[component]
@@ -177,13 +240,18 @@ fn SidebarItem(
 #[component]
 fn MessageBubble(message: ChatMessage) -> Element {
     let is_user = message.role == MessageRole::User;
+    let author = match message.role {
+        MessageRole::User => "YOU",
+        MessageRole::Assistant => "DANAI",
+        MessageRole::Workspace => "DANAI WORKSPACE",
+    };
     rsx! {
         div {
             class: if is_user { "message-row user-message" } else { "message-row workspace-message" },
             div { class: "message-avatar", if is_user { "YOU" } else { "D" } }
             div {
                 class: "message-body",
-                span { class: "message-author", if is_user { "YOU" } else { "DANAI WORKSPACE" } }
+                span { class: "message-author", "{author}" }
                 p { "{message.content}" }
             }
         }
@@ -219,6 +287,8 @@ fn App() -> Element {
     let mut repository = use_signal(|| None::<RepositoryLink>);
     let mut messages = use_signal(Vec::<ChatMessage>::new);
     let mut provider_dialog = use_signal(|| None::<Provider>);
+    let mut external_processing_approved = use_signal(|| false);
+    let busy = use_signal(|| false);
     let mut activity =
         use_signal(|| "Paste a GitHub or GitLab URL to add repository context.".to_owned());
 
@@ -525,14 +595,25 @@ fn App() -> Element {
                         div {
                             class: "composer-toolbar",
                             div {
-                                span { class: "composer-hint", "Enter a task or attach a repository URL" }
-                                span { class: "composer-shortcut", "RUST-NATIVE" }
+                                button {
+                                    class: if external_processing_approved() { "consent-toggle consent-enabled" } else { "consent-toggle" },
+                                    onclick: move |_| external_processing_approved.set(!external_processing_approved()),
+                                    if external_processing_approved() { "OPENAI SHARING · ON" } else { "ALLOW OPENAI SHARING" }
+                                }
+                                span { class: "composer-hint", "Set DANAI_OPENAI_API_KEY before launch. Only chat text is sent." }
                             }
                             button {
                                 class: "send-button",
-                                disabled: prompt.read().trim().is_empty(),
-                                onclick: move |_| send_prompt(prompt, messages, repository, activity),
-                                "Send  ↑"
+                                disabled: prompt.read().trim().is_empty() || busy(),
+                                onclick: move |_| send_prompt(
+                                    prompt,
+                                    messages,
+                                    repository,
+                                    activity,
+                                    busy,
+                                    external_processing_approved(),
+                                ),
+                                if busy() { "Thinking…" } else { "Send  ↑" }
                             }
                         }
                     }
