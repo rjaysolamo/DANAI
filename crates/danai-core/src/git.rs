@@ -396,9 +396,10 @@ mod tests {
         assert!(ProviderId::new("git-lab").is_ok());
         assert!(ProviderId::new("../github").is_err());
         assert!(ProviderId::new("GitHub").is_err());
-        assert!(serde_json::from_str::<ProviderId>("\\\"../bad\\\"").is_err());
+        assert!(serde_json::from_str::<ProviderId>("\"../bad\"").is_err());
         assert!(RemoteId::new("12345").is_ok());
         assert!(RemoteId::new("bad\nidentity").is_err());
+        assert!(serde_json::from_str::<RemoteId>("\"bad\\nidentity\"").is_err());
     }
 
     #[test]
