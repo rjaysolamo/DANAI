@@ -578,12 +578,13 @@ impl OAuthTokenClient {
                 }
             }
             "gitlab" => {
+                let revoke_endpoint = config
+                    .token_endpoint
+                    .join("revoke")
+                    .map_err(|_| OAuthError::new(OAuthErrorKind::InvalidConfiguration))?;
                 let response = self
                     .client
-                    .post(format!(
-                        "{}/oauth/revoke",
-                        config.token_endpoint.origin().ascii_serialization()
-                    ))
+                    .post(revoke_endpoint)
                     .form(&[
                         ("client_id", config.client_id.as_str()),
                         ("client_secret", config.client_secret.expose_secret()),
@@ -649,10 +650,7 @@ fn parse_token_response(
         return Err(OAuthError::new(OAuthErrorKind::ResponseTooLarge));
     }
     if !status.is_success() {
-        return Err(OAuthError::with_status(
-            OAuthErrorKind::ProviderRejected,
-            status.as_u16(),
-        ));
+        return Err(provider_rejection(status.as_u16(), &body));
     }
 
     let mut token: OAuthTokenResponse = serde_json::from_slice(&body)
@@ -758,6 +756,23 @@ fn base64_url_no_padding(input: &[u8]) -> String {
     output
 }
 
+
+#[derive(Deserialize)]
+struct OAuthTokenErrorResponse {
+    error: Option<String>,
+}
+
+fn provider_rejection(status: u16, body: &[u8]) -> OAuthError {
+    let error = serde_json::from_slice::<OAuthTokenErrorResponse>(body)
+        .ok()
+        .and_then(|response| response.error);
+    if matches!(error.as_deref(), Some("invalid_grant" | "invalid_token")) {
+        OAuthError::with_status(OAuthErrorKind::InvalidGrant, status)
+    } else {
+        OAuthError::with_status(OAuthErrorKind::ProviderRejected, status)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OAuthErrorKind {
     InvalidConfiguration,
@@ -767,6 +782,7 @@ pub enum OAuthErrorKind {
     TooManyPendingAuthorizations,
     Network,
     ProviderRejected,
+    InvalidGrant,
     InvalidTokenResponse,
     ResponseTooLarge,
     CredentialStore,
