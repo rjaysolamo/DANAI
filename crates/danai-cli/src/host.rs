@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 use crate::git_host::GitProviderHost;
+use danai_core::git::PageRequest;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::io::{self, BufRead, BufReader, Read, Write};
