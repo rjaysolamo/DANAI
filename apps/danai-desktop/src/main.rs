@@ -56,6 +56,14 @@ struct ChatMessage {
     content: String,
 }
 
+#[derive(Clone, Copy)]
+struct RepositorySignals {
+    repository: Signal<Option<RepositoryLink>>,
+    context: Signal<Option<RepositoryContextBundle>>,
+    busy: Signal<bool>,
+    share_context: Signal<bool>,
+}
+
 fn parse_repository_url(input: &str) -> Result<RepositoryLink, String> {
     let value = input.trim();
     if value.is_empty() {
@@ -119,13 +127,15 @@ fn parse_repository_url(input: &str) -> Result<RepositoryLink, String> {
 
 fn begin_repository_fetch(
     link: RepositoryLink,
-    mut repository: Signal<Option<RepositoryLink>>,
-    mut repository_context: Signal<Option<RepositoryContextBundle>>,
+    repository_signals: RepositorySignals,
     mut messages: Signal<Vec<ChatMessage>>,
     mut activity: Signal<String>,
-    mut repository_busy: Signal<bool>,
-    mut share_repository_context: Signal<bool>,
 ) {
+    let mut repository = repository_signals.repository;
+    let mut repository_context = repository_signals.context;
+    let mut repository_busy = repository_signals.busy;
+    let mut share_repository_context = repository_signals.share_context;
+
     if repository_busy() {
         return;
     }
@@ -186,14 +196,14 @@ fn begin_repository_fetch(
 fn send_prompt(
     mut prompt: Signal<String>,
     mut messages: Signal<Vec<ChatMessage>>,
-    repository: Signal<Option<RepositoryLink>>,
-    repository_context: Signal<Option<RepositoryContextBundle>>,
+    repository_signals: RepositorySignals,
     mut activity: Signal<String>,
     mut busy: Signal<bool>,
-    repository_busy: Signal<bool>,
-    share_repository_context: Signal<bool>,
     external_processing_approved: bool,
 ) {
+    let repository_context = repository_signals.context;
+    let repository_busy = repository_signals.busy;
+    let share_repository_context = repository_signals.share_context;
     let draft = prompt.read().trim().to_owned();
     if draft.is_empty() || busy() || repository_busy() {
         return;
@@ -206,15 +216,7 @@ fn send_prompt(
             content: draft.clone(),
         });
         match parse_repository_url(&draft) {
-            Ok(link) => begin_repository_fetch(
-                link,
-                repository,
-                repository_context,
-                messages,
-                activity,
-                repository_busy,
-                share_repository_context,
-            ),
+            Ok(link) => begin_repository_fetch(link, repository_signals, messages, activity),
             Err(error) => messages.write().push(ChatMessage {
                 role: MessageRole::Workspace,
                 content: error,
@@ -384,6 +386,12 @@ fn App() -> Element {
     let repository_busy = use_signal(|| false);
     let mut activity =
         use_signal(|| "Paste a GitHub or GitLab URL to add repository context.".to_owned());
+    let repository_signals = RepositorySignals {
+        repository,
+        context: repository_context,
+        busy: repository_busy,
+        share_context: share_repository_context,
+    };
 
     rsx! {
         style { "{theme::STYLE_SHEET}" }
@@ -507,15 +515,7 @@ fn App() -> Element {
                                 match parse_repository_url(&candidate) {
                                     Ok(link) => {
                                         repository_url.set(String::new());
-                                        begin_repository_fetch(
-                                            link,
-                                            repository,
-                                            repository_context,
-                                            messages,
-                                            activity,
-                                            repository_busy,
-                                            share_repository_context,
-                                        );
+                                        begin_repository_fetch(link, repository_signals, messages, activity);
                                     }
                                     Err(error) => activity.set(error),
                                 }
@@ -714,12 +714,9 @@ fn App() -> Element {
                                 onclick: move |_| send_prompt(
                                     prompt,
                                     messages,
-                                    repository,
-                                    repository_context,
+                                    repository_signals,
                                     activity,
                                     busy,
-                                    repository_busy,
-                                    share_repository_context,
                                     external_processing_approved(),
                                 ),
                                 if repository_busy() { "Indexing…" } else if busy() { "Thinking…" } else { "Send  ↑" }
