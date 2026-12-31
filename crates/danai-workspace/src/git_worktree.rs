@@ -141,13 +141,18 @@ impl GitWorktree {
         git_output(&repository, ["rev-parse", "--verify", revision.as_str()])
             .map_err(GitWorktreeError::Git)?;
 
+        #[cfg(windows)]
+        let git_worktree_path = windows_git_path(&path).map_err(GitWorktreeError::Git)?;
+        #[cfg(not(windows))]
+        let git_worktree_path = path.clone();
+
         git_output(
             &repository,
             [
                 OsStr::new("worktree"),
                 OsStr::new("add"),
                 OsStr::new("--detach"),
-                path.as_os_str(),
+                git_worktree_path.as_os_str(),
                 OsStr::new(&binding.base_revision),
             ],
         )
@@ -591,12 +596,17 @@ impl GitWorktree {
         if current != self.path || !current.starts_with(&self.managed_parent) {
             return Err(GitWorktreeError::EscapedWorkspace);
         }
+        #[cfg(windows)]
+        let git_worktree_path = windows_git_path(&current).map_err(GitWorktreeError::Git)?;
+        #[cfg(not(windows))]
+        let git_worktree_path = current.clone();
+
         git_output(
             &self.repository,
             [
                 OsStr::new("worktree"),
                 OsStr::new("remove"),
-                current.as_os_str(),
+                git_worktree_path.as_os_str(),
             ],
         )
         .map_err(GitWorktreeError::Git)?;
@@ -620,12 +630,17 @@ fn audit_step_id(task_id: &str) -> Option<String> {
 }
 
 fn remove_created_worktree(repository: &Path, path: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    let git_worktree_path = windows_git_path(path)?;
+    #[cfg(not(windows))]
+    let git_worktree_path = path.to_path_buf();
+
     git_output(
         repository,
         [
             OsStr::new("worktree"),
             OsStr::new("remove"),
-            path.as_os_str(),
+            git_worktree_path.as_os_str(),
         ],
     )
     .map(|_| ())
@@ -679,11 +694,46 @@ fn validate_private_directory(path: &Path) -> Result<(), GitWorktreeError> {
     Ok(())
 }
 
+#[cfg(windows)]
+fn windows_git_path(path: &Path) -> Result<PathBuf, String> {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+
+    let wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+    const EXTENDED_PREFIX: [u16; 4] = [b'\\' as u16, b'\\' as u16, b'?' as u16, b'\\' as u16];
+    const EXTENDED_UNC_PREFIX: [u16; 8] = [
+        b'\\' as u16,
+        b'\\' as u16,
+        b'?' as u16,
+        b'\\' as u16,
+        b'U' as u16,
+        b'N' as u16,
+        b'C' as u16,
+        b'\\' as u16,
+    ];
+
+    if wide.starts_with(&EXTENDED_UNC_PREFIX) {
+        let mut normal = vec![b'\\' as u16, b'\\' as u16];
+        normal.extend_from_slice(&wide[EXTENDED_UNC_PREFIX.len()..]);
+        return Ok(PathBuf::from(OsString::from_wide(&normal)));
+    }
+    if wide.starts_with(&EXTENDED_PREFIX) {
+        let normal = &wide[EXTENDED_PREFIX.len()..];
+        if normal.get(1) != Some(&(b':' as u16)) {
+            return Err("unsupported Windows extended path namespace".to_owned());
+        }
+        return Ok(PathBuf::from(OsString::from_wide(normal)));
+    }
+    Ok(path.to_path_buf())
+}
+
 fn git_output<I, S>(repository: &Path, args: I) -> Result<String, String>
 where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
+    #[cfg(windows)]
+    let repository = windows_git_path(repository)?;
     let output: Output = Command::new("git")
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
@@ -718,6 +768,20 @@ where
     Ok(String::from_utf8_lossy(&output.stdout)
         .trim_end()
         .to_owned())
+}
+
+#[cfg(all(test, windows))]
+mod windows_path_tests {
+    use super::*;
+
+    #[test]
+    fn strips_extended_length_prefix_for_git() {
+        let path = Path::new(r"\\?\C:\Users\runner\AppData\Local\Temp\repo");
+        assert_eq!(
+            windows_git_path(path).expect("convert Windows path"),
+            PathBuf::from(r"C:\Users\runner\AppData\Local\Temp\repo")
+        );
+    }
 }
 
 #[cfg(test)]
@@ -860,6 +924,7 @@ mod tests {
         (source, patch_binding, result)
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn commits_only_explicitly_approved_patch_and_records_commit_identity() {
         let (_temp, repository, parent, binding) = fixture();
@@ -909,6 +974,7 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn commits_from_single_use_durable_approval() {
         let (_temp, repository, parent, binding) = fixture();

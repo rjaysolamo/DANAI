@@ -248,12 +248,6 @@ fn authorized_check(
 }
 
 fn validate_config(config: &SandboxConfig) -> Result<(), WorkerError> {
-    if !cfg!(target_os = "linux") {
-        return Err(WorkerError::new(
-            WorkerErrorKind::UnsupportedPlatform,
-            "bubblewrap verification workers are supported on Linux only",
-        ));
-    }
     if config.timeout.is_zero()
         || config.timeout > MAX_TIMEOUT
         || config.max_output_bytes == 0
@@ -301,6 +295,12 @@ fn validate_config(config: &SandboxConfig) -> Result<(), WorkerError> {
                 ));
             }
         }
+    }
+    if !cfg!(target_os = "linux") {
+        return Err(WorkerError::new(
+            WorkerErrorKind::UnsupportedPlatform,
+            "bubblewrap verification workers are supported on Linux only",
+        ));
     }
     Ok(())
 }

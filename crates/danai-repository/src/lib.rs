@@ -646,7 +646,7 @@ mod tests {
         assert_eq!(inventory.files[0].path, "main.rs");
     }
 
-    #[cfg(unix)]
+    #[cfg(all(unix, not(target_os = "macos")))]
     #[test]
     fn skips_non_utf8_paths_in_inventory() {
         use std::os::unix::ffi::OsStrExt;

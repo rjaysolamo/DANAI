@@ -1,4 +1,5 @@
 [package]
+license.workspace = true
 name = "danai-language"
 version = "0.1.0"
 edition.workspace = true
@@ -6,8 +7,8 @@ rust-version.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-danai-docs = { path = "../danai-docs" }
 proc-macro2.workspace = true
+danai-docs = { path = "../danai-docs" }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
