@@ -421,10 +421,10 @@ fn copy_tracked_snapshot(
             ));
         }
         write_private_file(destination, path, &bytes, mode == "100755")?;
-        if let Ok(contents) = String::from_utf8(bytes) {
-            if !contents.contains('\0') {
-                source_files.insert(path.to_owned(), contents);
-            }
+        if let Ok(contents) = String::from_utf8(bytes)
+            && !contents.contains('\0')
+        {
+            source_files.insert(path.to_owned(), contents);
         }
     }
     Ok((source_files, total_bytes))
@@ -615,10 +615,10 @@ impl WorktreeCleanup {
 
 impl Drop for WorktreeCleanup {
     fn drop(&mut self) {
-        if let Some(worktree) = self.worktree.take() {
-            if worktree.inspect().is_ok_and(|state| state.clean) {
-                let _ = worktree.remove();
-            }
+        if let Some(worktree) = self.worktree.take()
+            && worktree.inspect().is_ok_and(|state| state.clean)
+        {
+            let _ = worktree.remove();
         }
     }
 }
