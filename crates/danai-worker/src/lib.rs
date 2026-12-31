@@ -7,7 +7,12 @@
 #![forbid(unsafe_code)]
 
 use danai_audit::{AuditEvent, AuditEventKind, AuditLog, AuditOutcome};
+use danai_core::{
+    DiagnosticEvidence, DiagnosticEvidenceKind, DiagnosticFact, DiagnosticReport,
+    DiagnosticReportError, TaskId,
+};
 use danai_planner::VerificationCheck;
+use sha2::{Digest, Sha256};
 use danai_policy::{ActionKind, AuthorizationDecision};
 use std::error::Error;
 use std::ffi::{OsStr, OsString};
@@ -102,6 +107,94 @@ pub struct VerificationResult {
     pub stdout: String,
     pub stderr: String,
     pub output_truncated: bool,
+}
+
+/// Converts one bounded worker result into a provenance-linked diagnostic report.
+///
+/// The caller supplies the immutable repository revision and a stable evidence
+/// locator. Raw worker output is never copied into the report; only its digest
+/// and structured outcome facts are retained.
+pub fn diagnostic_report_from_verification(
+    task_id: TaskId,
+    repository_revision: impl Into<String>,
+    created_at_unix_ms: u64,
+    evidence_locator: impl Into<String>,
+    result: &VerificationResult,
+) -> Result<DiagnosticReport, DiagnosticReportError> {
+    let mut evidence_bytes = Vec::with_capacity(result.stdout.len() + result.stderr.len() + 1);
+    evidence_bytes.extend_from_slice(result.stdout.as_bytes());
+    evidence_bytes.push(0);
+    evidence_bytes.extend_from_slice(result.stderr.as_bytes());
+    let digest = format!("{:x}", Sha256::digest(&evidence_bytes));
+
+    let evidence_kind = match result.check {
+        VerificationCheck::CargoTest => DiagnosticEvidenceKind::TestResult,
+        VerificationCheck::CargoFmt
+        | VerificationCheck::CargoCheck
+        | VerificationCheck::CargoClippy => DiagnosticEvidenceKind::BuildDiagnostic,
+    };
+    let check_name = match result.check {
+        VerificationCheck::CargoFmt => "cargo fmt",
+        VerificationCheck::CargoCheck => "cargo check",
+        VerificationCheck::CargoClippy => "cargo clippy",
+        VerificationCheck::CargoTest => "cargo test",
+    };
+    let outcome = if result.success { "succeeded" } else { "failed" };
+    let mut observed_facts = vec![
+        DiagnosticFact {
+            statement: format!("{check_name} verification {outcome}."),
+            evidence_indices: vec![0],
+        },
+        DiagnosticFact {
+            statement: format!(
+                "Verification process exit code: {}; timed out: {}.",
+                result
+                    .exit_code
+                    .map_or_else(|| "unavailable".to_owned(), |code| code.to_string()),
+                result.timed_out
+            ),
+            evidence_indices: vec![0],
+        },
+    ];
+    if result.output_truncated {
+        observed_facts.push(DiagnosticFact {
+            statement: "Captured verification output was truncated by the worker limit.".to_owned(),
+            evidence_indices: vec![0],
+        });
+    }
+
+    let report = DiagnosticReport {
+        schema_version: danai_core::DIAGNOSTIC_SCHEMA_VERSION,
+        task_id,
+        repository_revision: repository_revision.into(),
+        created_at_unix_ms,
+        evidence: vec![DiagnosticEvidence {
+            kind: evidence_kind,
+            locator: evidence_locator.into(),
+            repository_revision: String::new(),
+            sha256: digest,
+        }],
+        observed_facts,
+        hypotheses: Vec::new(),
+        remediation_steps: if result.success {
+            Vec::new()
+        } else {
+            vec![
+                "Inspect the referenced bounded verification output before assigning a root cause."
+                    .to_owned(),
+            ]
+        },
+        limitations: vec![
+            "This report records the typed verification outcome and does not infer a root cause."
+                .to_owned(),
+        ],
+    };
+    let mut report = report;
+    if let Some(evidence) = report.evidence.first_mut() {
+        evidence.repository_revision = report.repository_revision.clone();
+    }
+    report.validate()?;
+    Ok(report)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
