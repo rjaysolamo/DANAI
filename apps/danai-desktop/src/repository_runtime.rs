@@ -8,8 +8,8 @@
 
 use crate::RepositoryLink;
 use danai_context::{ContextFile, ContextOptions, build_repository_context};
-use std::fs;
 use std::ffi::OsStr;
+use std::fs;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::{
@@ -385,8 +385,7 @@ mod tests {
     #[test]
     fn workspace_budget_rejects_oversized_repository_files() {
         let root = tempfile::tempdir().expect("temporary repository workspace");
-        fs::write(root.path().join("oversized.pack"), vec![0_u8; 17])
-            .expect("oversized pack");
+        fs::write(root.path().join("oversized.pack"), vec![0_u8; 17]).expect("oversized pack");
 
         let error = check_workspace_budget(
             root.path(),
@@ -442,10 +441,18 @@ mod tests {
         let command = isolated_git_command(OsStr::new("git"), &global_config, &disabled_hooks);
         let variables = command
             .get_envs()
-            .map(|(key, value)| (key.to_string_lossy().to_string(), value.map(|value| value.to_string_lossy().to_string())))
+            .map(|(key, value)| {
+                (
+                    key.to_string_lossy().to_string(),
+                    value.map(|value| value.to_string_lossy().to_string()),
+                )
+            })
             .collect::<std::collections::HashMap<_, _>>();
 
-        assert_eq!(variables.get("GIT_CONFIG_NOSYSTEM"), Some(&Some("1".to_owned())));
+        assert_eq!(
+            variables.get("GIT_CONFIG_NOSYSTEM"),
+            Some(&Some("1".to_owned()))
+        );
         assert_eq!(
             variables.get("GIT_CONFIG_GLOBAL"),
             Some(&Some(global_config.to_string_lossy().to_string()))
@@ -484,9 +491,21 @@ mod tests {
                 .iter()
                 .any(|argument| argument == &format!("core.hooksPath={}", disabled_hooks.display()))
         );
-        assert!(arguments.iter().any(|argument| argument == "protocol.file.allow=never"));
-        assert!(arguments.iter().any(|argument| argument == "protocol.ext.allow=never"));
-        assert!(arguments.iter().any(|argument| argument == "filter.lfs.smudge="));
+        assert!(
+            arguments
+                .iter()
+                .any(|argument| argument == "protocol.file.allow=never")
+        );
+        assert!(
+            arguments
+                .iter()
+                .any(|argument| argument == "protocol.ext.allow=never")
+        );
+        assert!(
+            arguments
+                .iter()
+                .any(|argument| argument == "filter.lfs.smudge=")
+        );
     }
 
     #[test]
@@ -551,7 +570,11 @@ mod tests {
         cancellation.store(true, Ordering::Release);
         let result = worker.join().expect("clone worker should exit");
 
-        assert!(result.expect_err("cancelled clone must fail").contains("cancelled"));
+        assert!(
+            result
+                .expect_err("cancelled clone must fail")
+                .contains("cancelled")
+        );
     }
 
     #[cfg(unix)]
@@ -618,8 +641,7 @@ mod tests {
             "*.rs filter=attacker-smudge\n",
         )
         .expect("untrusted attributes fixture");
-        fs::write(root.path().join("README.md"), "# Safe content\n")
-            .expect("readme");
+        fs::write(root.path().join("README.md"), "# Safe content\n").expect("readme");
 
         let context = build_repository_context(root.path(), ContextOptions::default())
             .expect("context assembly");
