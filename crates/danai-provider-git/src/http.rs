@@ -106,7 +106,5 @@ pub(crate) fn validate_https_resource_url(
 }
 
 pub(crate) fn validate_safe_text(value: &str, max_bytes: usize) -> bool {
-    !value.trim().is_empty()
-        && value.len() <= max_bytes
-        && !value.chars().any(char::is_control)
+    !value.trim().is_empty() && value.len() <= max_bytes && !value.chars().any(char::is_control)
 }
