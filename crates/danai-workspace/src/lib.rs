@@ -9,8 +9,8 @@
 use danai_audit::{AuditEvent, AuditEventKind, AuditLog, AuditOutcome};
 use danai_patch::{MAX_PATCH_FILES, PatchApplicationBinding, PatchApplicationResult};
 use danai_scope::{Capability, TaskScope};
-use sha2::{Digest, Sha256};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::fmt::{Display, Formatter};
@@ -786,7 +786,10 @@ mod linux {
                 || scope.repository_revision != self.binding.base_revision
                 || scope.repository_root_digest != self.root_digest
                 || !scope.allows(Capability::ApplyPatch)
-                || result.changed_paths().iter().any(|path| !scope.allows_path(path).unwrap_or(false))
+                || result
+                    .changed_paths()
+                    .iter()
+                    .any(|path| !scope.allows_path(path).unwrap_or(false))
             {
                 return Err(WorkspaceError::new(
                     WorkspaceErrorKind::ScopeDenied,
@@ -884,8 +887,16 @@ impl WorkspaceRoot {
         ))
     }
 
-    pub fn read_file_scoped(&self, _scope: &TaskScope, _path: &str, _max_bytes: usize) -> Result<Vec<u8>, WorkspaceError> {
-        Err(WorkspaceError::new(WorkspaceErrorKind::UnsupportedPlatform, "scoped reads require Linux openat2 support"))
+    pub fn read_file_scoped(
+        &self,
+        _scope: &TaskScope,
+        _path: &str,
+        _max_bytes: usize,
+    ) -> Result<Vec<u8>, WorkspaceError> {
+        Err(WorkspaceError::new(
+            WorkspaceErrorKind::UnsupportedPlatform,
+            "scoped reads require Linux openat2 support",
+        ))
     }
 
     pub fn apply_patch_result_scoped(
@@ -895,7 +906,10 @@ impl WorkspaceRoot {
         _result: &PatchApplicationResult,
         _patch_binding: &PatchApplicationBinding,
     ) -> Result<(), WorkspaceError> {
-        Err(WorkspaceError::new(WorkspaceErrorKind::UnsupportedPlatform, "scoped patch materialization requires Linux openat2 support"))
+        Err(WorkspaceError::new(
+            WorkspaceErrorKind::UnsupportedPlatform,
+            "scoped patch materialization requires Linux openat2 support",
+        ))
     }
 
     pub fn apply_patch_result_audited(
@@ -972,8 +986,14 @@ mod tests {
             repository_revision: "base-1".to_owned(),
             repository_root_digest: root_digest.to_owned(),
             objective: "Read a scoped workspace file".to_owned(),
-            allowed_paths: vec![PathRule { path: "src".to_owned(), include_descendants: true }],
-            denied_paths: vec![PathRule { path: "src/secrets".to_owned(), include_descendants: true }],
+            allowed_paths: vec![PathRule {
+                path: "src".to_owned(),
+                include_descendants: true,
+            }],
+            denied_paths: vec![PathRule {
+                path: "src/secrets".to_owned(),
+                include_descendants: true,
+            }],
             capabilities: capabilities.iter().copied().collect(),
             limits: ResourceLimits {
                 wall_time_seconds: 60, tool_calls: 10, model_calls: 0, model_tokens: 0,
