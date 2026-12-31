@@ -23,6 +23,8 @@ serde_json.workspace = true
 danai-model = { path = "../danai-model" }
 danai-runtime = { path = "../danai-runtime" }
 danai-provider-openai = { path = "../danai-provider-openai" }
+danai-provider-git = { path = "../danai-provider-git" }
+url.workspace = true
 danai-patch = { path = "../danai-patch" }
 danai-policy = { path = "../danai-policy" }
 libc.workspace = true
