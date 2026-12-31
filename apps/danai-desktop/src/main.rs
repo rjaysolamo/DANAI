@@ -288,7 +288,7 @@ fn App() -> Element {
     let mut messages = use_signal(Vec::<ChatMessage>::new);
     let mut provider_dialog = use_signal(|| None::<Provider>);
     let mut external_processing_approved = use_signal(|| false);
-    let mut busy = use_signal(|| false);
+    let busy = use_signal(|| false);
     let mut activity =
         use_signal(|| "Paste a GitHub or GitLab URL to add repository context.".to_owned());
 
