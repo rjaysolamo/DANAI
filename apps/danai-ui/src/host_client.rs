@@ -23,7 +23,7 @@ pub fn connect(
 
 #[cfg(target_arch = "wasm32")]
 async fn check_host(endpoint: &str, token: &str) -> Result<(), String> {
-    use wasm_bindgen::{JsCast, JsValue};
+    use wasm_bindgen::JsCast;
     use wasm_bindgen_futures::JsFuture;
     use web_sys::{Request, RequestInit, RequestMode, Response};
 
