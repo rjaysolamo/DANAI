@@ -8,39 +8,39 @@ pub mod palette {
     use katang_visual::Color;
 
     pub fn canvas() -> Color {
-        Color::new(0.055, 0.067, 0.063, 1.0)
+        Color::new(0.055, 0.047, 0.039, 1.0)
     }
 
     pub fn surface() -> Color {
-        Color::new(0.090, 0.102, 0.094, 1.0)
+        Color::new(0.090, 0.078, 0.067, 1.0)
     }
 
     pub fn surface_raised() -> Color {
-        Color::new(0.120, 0.137, 0.125, 1.0)
+        Color::new(0.137, 0.110, 0.095, 1.0)
     }
 
     pub fn border() -> Color {
-        Color::new(0.170, 0.190, 0.175, 1.0)
+        Color::new(0.239, 0.180, 0.145, 1.0)
     }
 
     pub fn text() -> Color {
-        Color::new(0.925, 0.940, 0.910, 1.0)
+        Color::new(0.949, 0.922, 0.898, 1.0)
     }
 
     pub fn muted() -> Color {
-        Color::new(0.570, 0.615, 0.575, 1.0)
+        Color::new(0.635, 0.565, 0.510, 1.0)
     }
 
     pub fn accent() -> Color {
-        Color::new(0.790, 0.950, 0.470, 1.0)
+        Color::new(0.839, 0.353, 0.192, 1.0)
     }
 
     pub fn warning() -> Color {
-        Color::new(0.900, 0.710, 0.400, 1.0)
+        Color::new(0.906, 0.694, 0.435, 1.0)
     }
 
     pub fn danger() -> Color {
-        Color::new(0.900, 0.480, 0.440, 1.0)
+        Color::new(0.863, 0.431, 0.353, 1.0)
     }
 }
 
