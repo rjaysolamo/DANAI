@@ -152,13 +152,17 @@ pub fn start_oauth(
                 Ok(authorization) => authorization,
                 Err(_) => {
                     let _ = popup.close();
-                    on_result(Err("The local host returned an invalid OAuth response.".to_owned()));
+                    on_result(Err(
+                        "The local host returned an invalid OAuth response.".to_owned()
+                    ));
                     return;
                 }
             };
             if !valid_authorization_url(&authorization.authorization_url, &provider) {
                 let _ = popup.close();
-                on_result(Err("The OAuth authorization URL failed validation.".to_owned()));
+                on_result(Err(
+                        "The OAuth authorization URL failed validation.".to_owned()
+                    ));
                 return;
             }
             match popup.location().set_href(&authorization.authorization_url) {
@@ -323,10 +327,7 @@ fn valid_authorization_url(value: &str, provider: &str) -> bool {
         return false;
     }
     match provider {
-        "github" => {
-            url.host_str() == Some("github.com")
-                && url.path() == "/login/oauth/authorize"
-        }
+        "github" => url.host_str() == Some("github.com") && url.path() == "/login/oauth/authorize",
         "gitlab" => url.path().ends_with("/oauth/authorize"),
         _ => false,
     }
