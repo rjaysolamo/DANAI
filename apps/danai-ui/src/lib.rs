@@ -57,9 +57,11 @@ pub fn App() -> impl IntoView {
     let (host_token, set_host_token) = signal(String::new());
     let (host_status, set_host_status) = signal("Disconnected".to_owned());
     let (git_accounts, set_git_accounts) = signal(Vec::<GitAccountUi>::new());
-    let (git_account_status, set_git_account_status) = signal("Connect the local host first.".to_owned());
+    let (git_account_status, set_git_account_status) =
+        signal("Connect the local host first.".to_owned());
     let (git_repositories, set_git_repositories) = signal(Vec::<GitRepositoryUi>::new());
-    let (git_repository_status, set_git_repository_status) = signal("No repository list loaded.".to_owned());
+    let (git_repository_status, set_git_repository_status) =
+        signal("No repository list loaded.".to_owned());
     let (selected_repository_id, set_selected_repository_id) = signal(String::new());
     let (task_filter, set_task_filter) = signal("All tasks");
     let (show_intake, set_show_intake) = signal(false);
