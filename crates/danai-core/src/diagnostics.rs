@@ -152,7 +152,7 @@ impl DiagnosticReport {
             validate_indices(
                 &hypothesis.contradicting_fact_indices,
                 self.observed_facts.len(),
-            )?
+            )?;
             for unknown in &hypothesis.unknowns {
                 validate_text(unknown)?;
             }
