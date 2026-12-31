@@ -8,7 +8,8 @@
 
 use danai_audit::{AuditEvent, AuditEventKind, AuditLog, AuditOutcome};
 use danai_patch::{MAX_PATCH_FILES, PatchApplicationBinding, PatchApplicationResult};
-use danai_scope::{Capability, TaskScope};
+use danai_scope::{Capability, PathRule, TaskScope};
+use sha2::{Digest, Sha256};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::error::Error;
@@ -398,6 +399,7 @@ mod linux {
         root: OwnedFd,
         binding: WorkspaceBinding,
         display_path: PathBuf,
+        root_digest: String,
         invalid: bool,
     }
 
@@ -462,16 +464,25 @@ mod linux {
                 ));
             }
 
+            let root_identity = format!("{}:{}", metadata.st_dev, metadata.st_ino);
+            let root_digest = format!("{:x}", Sha256::digest(root_identity.as_bytes()));
             Ok(Self {
                 root,
                 binding,
                 display_path: path.to_path_buf(),
+                root_digest,
                 invalid: false,
             })
         }
 
         pub fn binding(&self) -> &WorkspaceBinding {
             &self.binding
+        }
+
+        /// SHA-256 identity of the retained directory inode (device and inode).
+        /// Scope creation must bind this value, not the display path.
+        pub fn root_digest(&self) -> &str {
+            &self.root_digest
         }
 
         /// A display-only path. Operations never resolve paths through it.
@@ -746,6 +757,7 @@ mod linux {
             })?;
             if scope.task_id != self.binding.task_id
                 || scope.repository_revision != self.binding.base_revision
+                || scope.repository_root_digest != self.root_digest
                 || !scope.allows(Capability::ReadRepository)
                 || !scope.allows_path(path).unwrap_or(false)
             {
@@ -772,6 +784,7 @@ mod linux {
             })?;
             if scope.task_id != self.binding.task_id
                 || scope.repository_revision != self.binding.base_revision
+                || scope.repository_root_digest != self.root_digest
                 || !scope.allows(Capability::ApplyPatch)
                 || result.changed_paths().iter().any(|path| !scope.allows_path(path).unwrap_or(false))
             {
@@ -950,13 +963,13 @@ mod tests {
         }
     }
 
-    fn task_scope(capabilities: &[Capability]) -> TaskScope {
+    fn task_scope(capabilities: &[Capability], root_digest: &str) -> TaskScope {
         TaskScope {
             schema_version: danai_scope::SCOPE_SCHEMA_VERSION,
             task_id: "task-1".to_owned(),
             plan_digest: "a".repeat(64),
             repository_revision: "base-1".to_owned(),
-            repository_root_digest: "b".repeat(64),
+            repository_root_digest: root_digest.to_owned(),
             objective: "Read a scoped workspace file".to_owned(),
             allowed_paths: vec![PathRule { path: "src".to_owned(), include_descendants: true }],
             denied_paths: vec![PathRule { path: "src/secrets".to_owned(), include_descendants: true }],
@@ -977,13 +990,13 @@ mod tests {
         fs::write(temp.0.join("src/lib.rs"), b"safe").expect("write source");
         fs::write(temp.0.join("src/secrets/key.pem"), b"secret").expect("write secret");
         let root = WorkspaceRoot::open(&temp.0, binding()).expect("open root");
-        let scope = task_scope(&[Capability::ReadRepository]);
+        let scope = task_scope(&[Capability::ReadRepository], root.root_digest());
         assert_eq!(root.read_file_scoped(&scope, "src/lib.rs", 128).expect("scoped read"), b"safe");
         assert_eq!(root.read_file_scoped(&scope, "src/secrets/key.pem", 128).expect_err("denied secret").kind, WorkspaceErrorKind::ScopeDenied);
         assert_eq!(root.read_file_scoped(&scope, "outside.txt", 128).expect_err("outside scope").kind, WorkspaceErrorKind::ScopeDenied);
-        let no_read = task_scope(&[Capability::ProposePatch]);
+        let no_read = task_scope(&[Capability::ProposePatch], root.root_digest());
         assert_eq!(root.read_file_scoped(&no_read, "src/lib.rs", 128).expect_err("missing capability").kind, WorkspaceErrorKind::ScopeDenied);
-        let mut mismatched = task_scope(&[Capability::ReadRepository]);
+        let mut mismatched = task_scope(&[Capability::ReadRepository], root.root_digest());
         mismatched.task_id = "other-task".to_owned();
         assert_eq!(root.read_file_scoped(&mismatched, "src/lib.rs", 128).expect_err("wrong task").kind, WorkspaceErrorKind::ScopeDenied);
     }
