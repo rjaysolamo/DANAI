@@ -1,0 +1,10 @@
+[package]
+name = "danai-design"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT"
+
+[dependencies]
+katang-style.workspace = true
+katang-visual.workspace = true

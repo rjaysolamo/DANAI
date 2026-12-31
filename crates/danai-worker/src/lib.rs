@@ -388,13 +388,13 @@ fn validate_config(config: &SandboxConfig) -> Result<(), WorkerError> {
         ("Cargo registry cache", config.cargo_registry.as_ref()),
         ("Cargo git cache", config.cargo_git.as_ref()),
     ] {
-        if let Some(path) = path {
-            if !path.is_absolute() || !path.is_dir() {
-                return Err(WorkerError::new(
-                    WorkerErrorKind::InvalidConfiguration,
-                    format!("{name} must be an existing absolute directory"),
-                ));
-            }
+        if let Some(path) = path
+            && (!path.is_absolute() || !path.is_dir())
+        {
+            return Err(WorkerError::new(
+                WorkerErrorKind::InvalidConfiguration,
+                format!("{name} must be an existing absolute directory"),
+            ));
         }
     }
     Ok(())
@@ -633,15 +633,15 @@ fn terminate_and_reap(
     context: &str,
 ) -> Result<ExitStatus, WorkerError> {
     let child_id = child.id();
-    if let Err(error) = kill_result {
-        if error.kind() != std::io::ErrorKind::InvalidInput {
-            return Err(WorkerError::new(
-                WorkerErrorKind::WaitFailed,
-                format!(
-                    "{context} (pid {child_id}) could not be terminated; refusing an unbounded wait: {error}",
-                ),
-            ));
-        }
+    if let Err(error) = kill_result
+        && error.kind() != std::io::ErrorKind::InvalidInput
+    {
+        return Err(WorkerError::new(
+            WorkerErrorKind::WaitFailed,
+            format!(
+                "{context} (pid {child_id}) could not be terminated; refusing an unbounded wait: {error}",
+            ),
+        ));
     }
 
     wait_for_child_exit(|| child.try_wait(), child_id, CHILD_REAP_TIMEOUT, context)
