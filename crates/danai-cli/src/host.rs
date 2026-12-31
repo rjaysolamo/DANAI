@@ -39,7 +39,10 @@ pub fn serve(bind: &str, allowed_origin: &str, token: &str) -> anyhow::Result<()
     println!("DANAI browser host listening on http://{address}");
     println!("Allowed Workspace origin: {allowed_origin}");
     println!("Health endpoint: http://{address}/v1/health");
-    println!("Git provider host configured providers: {}", git_host.configured_providers().join(","));
+    println!(
+        "Git provider host configured providers: {}",
+        git_host.configured_providers().join(",")
+    );
     println!("Session token is configured; its value is not logged.");
 
     for incoming in listener.incoming() {
@@ -225,7 +228,13 @@ fn handle_connection(
         ),
         ("GET", "/v1/git/providers") => {
             let providers = git_host.configured_providers();
-            write_json(&mut stream, 200, "OK", &json!({ "providers": providers }), allowed_origin)
+            write_json(
+                &mut stream,
+                200,
+                "OK",
+                &json!({ "providers": providers }),
+                allowed_origin,
+            )
         }
         ("GET", "/v1/git/oauth/start") => {
             let Some(provider) = query.get("provider") else {
@@ -260,7 +269,13 @@ fn handle_connection(
         }
         ("GET", "/v1/git/accounts") => {
             let accounts = git_host.accounts();
-            write_json(&mut stream, 200, "OK", &json!({ "accounts": accounts }), allowed_origin)
+            write_json(
+                &mut stream,
+                200,
+                "OK",
+                &json!({ "accounts": accounts }),
+                allowed_origin,
+            )
         }
         ("GET", "/v1/git/repositories") => {
             let Some(provider) = query.get("provider") else {
@@ -369,7 +384,10 @@ fn handle_connection(
 fn parse_query(url: &Url) -> Result<HashMap<String, String>, ()> {
     let mut query = HashMap::new();
     for (key, value) in url.query_pairs() {
-        if key.len() > 128 || value.len() > 4096 || query.insert(key.into_owned(), value.into_owned()).is_some() {
+        if key.len() > 128
+            || value.len() > 4096
+            || query.insert(key.into_owned(), value.into_owned()).is_some()
+        {
             return Err(());
         }
     }
@@ -482,12 +500,19 @@ mod tests {
 
     #[test]
     fn request_query_rejects_duplicate_and_oversized_values() {
-        let duplicate = Url::parse("http://127.0.0.1:8765/v1/git/accounts?provider=github&provider=gitlab")
-            .expect("valid URL");
+        let duplicate =
+            Url::parse("http://127.0.0.1:8765/v1/git/accounts?provider=github&provider=gitlab")
+                .expect("valid URL");
         assert!(parse_query(&duplicate).is_err());
-        let valid = Url::parse("http://127.0.0.1:8765/v1/git/accounts?provider=github")
-            .expect("valid URL");
-        assert_eq!(parse_query(&valid).expect("query").get("provider").map(String::as_str), Some("github"));
+        let valid =
+            Url::parse("http://127.0.0.1:8765/v1/git/accounts?provider=github").expect("valid URL");
+        assert_eq!(
+            parse_query(&valid)
+                .expect("query")
+                .get("provider")
+                .map(String::as_str),
+            Some("github")
+        );
     }
 
     #[test]
@@ -498,6 +523,12 @@ mod tests {
         )
         .expect("URL");
         assert_eq!(url.origin().ascii_serialization(), "http://127.0.0.1:8080");
-        assert_eq!(url.query_pairs().find(|(key, _)| key == "git_provider").unwrap().1, "github");
+        assert_eq!(
+            url.query_pairs()
+                .find(|(key, _)| key == "git_provider")
+                .unwrap()
+                .1,
+            "github"
+        );
     }
 }
