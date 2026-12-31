@@ -26,7 +26,7 @@ Katang is not a DOM renderer or CSS compiler. The Rust design adapter translates
 
 The Dioxus desktop shell follows a three-pane engineering workspace: project/Git/DevOps navigation, repository/session context, and an assistant conversation with a persistent composer. Sidebar navigation and the local conversation are interactive. GitHub and GitLab repository URLs are validated and may be pinned to the current local session UI.
 
-This UI-only repository attachment does not clone, fetch, scan, or read remote source. The current chat stores messages only in in-memory local session state and does not invoke a model provider. GitHub and GitLab connection controls are setup affordances only; OAuth authorization, callback handling, account identity, token storage, provider API adapters, remote repository operations, and model runtime integration are not implemented by the UI shell. Do not display a provider or repository as connected until the backend has completed and verified that operation.
+Repository URL attachment validates and pins URL metadata in the current in-memory session; it does not clone, fetch, scan, or read remote source. The chat can invoke the existing OpenAI Responses provider when the user explicitly enables the in-app external-processing control. Only chat messages are sent; repository source is not attached. The API key is read from DANAI_OPENAI_API_KEY and is never collected in the UI or persisted by this desktop shell. Provider calls run on a worker thread, use the existing bounded HTTPS transport, and retain a limited conversation history. Model tool calling is disabled. GitHub and GitLab connection controls are setup affordances only; OAuth authorization, callback handling, account identity, token storage, provider API adapters, and remote repository operations are not implemented. Do not display a provider or repository as connected until the backend has completed and verified that operation.
 
 ## Safety boundary
 
@@ -38,7 +38,7 @@ The Leptos navigation includes an Architecture view. It presents the current app
 
 ## Current status
 
-The project has a Rust-native Leptos UI scaffold and an interactive Dioxus desktop workspace shell. The native shell supports local navigation, local message display, GitHub/GitLab URL validation, and repository context pinned in the current in-memory session. It does not claim live OAuth authorization, remote repository access, AI responses, task execution, policy decisions, worker results, or audit verification. The Leptos WebAssembly bundle is not yet loaded by the Dioxus host.
+The project has a Rust-native Leptos UI scaffold and an interactive Dioxus desktop workspace shell. The native shell supports local navigation, GitHub/GitLab URL validation, repository context pinned in the current in-memory session, and OpenAI chat when external processing is explicitly enabled and DANAI_OPENAI_API_KEY is configured. It does not claim live OAuth authorization, remote repository access, tool execution, task execution, policy decisions, worker results, or audit verification. The Leptos WebAssembly bundle is not yet loaded by the Dioxus host.
 
 ## Validation required before merge
 

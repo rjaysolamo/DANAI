@@ -167,7 +167,12 @@ fn send_prompt(
         .read()
         .iter()
         .filter_map(|message| match message.role {
-            MessageRole::User => Some((false, message.content.clone())),
+            MessageRole::User
+                if !message.content.starts_with("https://github.com/")
+                    && !message.content.starts_with("https://gitlab.com/") =>
+            {
+                Some((false, message.content.clone()))
+            }
             MessageRole::Assistant => Some((true, message.content.clone())),
             MessageRole::Workspace => None,
         })
@@ -590,7 +595,7 @@ fn App() -> Element {
                                     onclick: move |_| external_processing_approved.set(!external_processing_approved()),
                                     if external_processing_approved() { "OPENAI SHARING · ON" } else { "ALLOW OPENAI SHARING" }
                                 }
-                                span { class: "composer-hint", "Only chat text is sent; repository files are not attached." }
+                                span { class: "composer-hint", "Set DANAI_OPENAI_API_KEY before launch. Only chat text is sent." }
                             }
                             button {
                                 class: "send-button",

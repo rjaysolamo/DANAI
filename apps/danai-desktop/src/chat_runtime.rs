@@ -111,6 +111,9 @@ mod tests {
         assert_eq!(request.messages.len(), MAX_HISTORY_MESSAGES + 1);
         assert_eq!(request.messages[0].role, ModelRole::System);
         assert_eq!(request.messages[1].content, "message 8");
-        assert_eq!(request.messages.last().map(|message| message.content.as_str()), Some("message 47"));
+        assert_eq!(
+            request.messages.last().map(|message| message.content.as_str()),
+            Some("message 47")
+        );
     }
 }
