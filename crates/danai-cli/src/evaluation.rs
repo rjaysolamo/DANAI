@@ -477,8 +477,8 @@ mod tests {
 
     #[test]
     fn bundled_adversarial_starter_dataset_matches_its_pinned_manifest() -> Result<()> {
-        let dataset_root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../benchmarks/m031-adversarial-starter");
+        let dataset_root =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../benchmarks/m031-adversarial-starter");
         let manifest: BenchmarkManifest = read_json_file(&dataset_root.join("manifest.json"))?;
         let fixtures = read_fixture_set(&manifest, &dataset_root.join("fixtures"))?;
 
