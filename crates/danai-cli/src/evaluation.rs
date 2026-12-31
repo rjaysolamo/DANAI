@@ -198,8 +198,8 @@ mod tests {
     use super::*;
     use danai_core::TaskId;
     use danai_core::evaluation::{
-        BenchmarkCategory, BenchmarkTask, BenchmarkTaskResult, EvaluationConfiguration,
-        EVALUATION_SCHEMA_VERSION,
+        BenchmarkCategory, BenchmarkTask, BenchmarkTaskResult, EVALUATION_SCHEMA_VERSION,
+        EvaluationConfiguration,
     };
     use sha2::{Digest, Sha256};
 
