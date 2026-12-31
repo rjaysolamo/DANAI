@@ -151,13 +151,17 @@ pub struct Page<T> {
 /// A validated request to create a branch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CreateBranchRequest {
+    pub task_id: String,
     pub repository: RemoteId,
+    pub base_revision: String,
     pub name: String,
     pub source_branch: String,
 }
 
 impl CreateBranchRequest {
     pub fn validate(&self) -> Result<(), GitContractError> {
+        validate_task_id(&self.task_id)?;
+        validate_revision(&self.base_revision)?;
         validate_git_ref(&self.name)?;
         validate_git_ref(&self.source_branch)
     }
@@ -174,7 +178,9 @@ pub struct CommitFileChange {
 /// A bounded commit request. It does not itself authorize a remote write.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CreateCommitRequest {
+    pub task_id: String,
     pub repository: RemoteId,
+    pub base_revision: String,
     pub branch: String,
     pub message: String,
     pub changes: Vec<CommitFileChange>,
@@ -187,6 +193,8 @@ impl CreateCommitRequest {
     pub const MAX_MESSAGE_BYTES: usize = 16_384;
 
     pub fn validate(&self) -> Result<(), GitContractError> {
+        validate_task_id(&self.task_id)?;
+        validate_revision(&self.base_revision)?;
         validate_git_ref(&self.branch)?;
         validate_text(&self.message, Self::MAX_MESSAGE_BYTES)
             .map_err(|_| GitContractError::InvalidCommitMessage)?;
@@ -214,7 +222,9 @@ impl CreateCommitRequest {
 /// Provider-neutral pull/merge request creation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CreateChangeRequest {
+    pub task_id: String,
     pub repository: RemoteId,
+    pub base_revision: String,
     pub title: String,
     pub description: Option<String>,
     pub source_branch: String,
@@ -227,6 +237,8 @@ impl CreateChangeRequest {
     pub const MAX_DESCRIPTION_BYTES: usize = 65_536;
 
     pub fn validate(&self) -> Result<(), GitContractError> {
+        validate_task_id(&self.task_id)?;
+        validate_revision(&self.base_revision)?;
         validate_text(&self.title, Self::MAX_TITLE_BYTES)
             .map_err(|_| GitContractError::InvalidChangeRequest)?;
         validate_git_ref(&self.source_branch)?;
@@ -324,6 +336,8 @@ pub enum GitContractError {
     InvalidCommitMessage,
     InvalidCommitChanges,
     InvalidChangeRequest,
+    InvalidTaskId,
+    InvalidBaseRevision,
     CommitTooLarge,
 }
 
@@ -334,6 +348,30 @@ impl Display for GitContractError {
 }
 
 impl Error for GitContractError {}
+
+
+fn validate_task_id(value: &str) -> Result<(), GitContractError> {
+    if value.is_empty()
+        || value.len() > 128
+        || !value
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        || value.starts_with('-')
+        || value.ends_with('-')
+    {
+        return Err(GitContractError::InvalidTaskId);
+    }
+    Ok(())
+}
+
+fn validate_revision(value: &str) -> Result<(), GitContractError> {
+    if !(value.len() == 40 || value.len() == 64)
+        || !value.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return Err(GitContractError::InvalidBaseRevision);
+    }
+    Ok(())
+}
 
 fn validate_text(value: &str, max_bytes: usize) -> Result<(), ()> {
     if value.trim().is_empty() || value.len() > max_bytes || value.chars().any(char::is_control) {
@@ -437,7 +475,9 @@ mod tests {
     #[test]
     fn branch_names_reject_git_ref_injection_and_ambiguous_paths() {
         let request = CreateBranchRequest {
+            task_id: "task-1".to_owned(),
             repository: RemoteId::new("repo-1").expect("valid ID"),
+            base_revision: "a".repeat(40),
             name: "feature/provider-connect".to_owned(),
             source_branch: "main".to_owned(),
         };
@@ -461,7 +501,9 @@ mod tests {
     #[test]
     fn commit_requests_enforce_paths_and_resource_limits() {
         let request = CreateCommitRequest {
+            task_id: "task-1".to_owned(),
             repository: RemoteId::new("repo-1").expect("valid ID"),
+            base_revision: "a".repeat(40),
             branch: "feature/work".to_owned(),
             message: "Add provider integration".to_owned(),
             changes: vec![CommitFileChange {
@@ -496,7 +538,9 @@ mod tests {
     #[test]
     fn change_requests_require_distinct_valid_branches() {
         let request = CreateChangeRequest {
+            task_id: "task-1".to_owned(),
             repository: RemoteId::new("repo-1").expect("valid ID"),
+            base_revision: "a".repeat(40),
             title: "Add provider integration".to_owned(),
             description: None,
             source_branch: "feature/provider".to_owned(),
