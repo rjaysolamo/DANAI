@@ -322,16 +322,24 @@ mod tests {
     }
 
     #[test]
-    fn record_run_does_not_create_a_missing_ledger() {
+    fn record_run_does_not_create_a_missing_ledger() -> Result<()> {
         let directory = std::env::temp_dir().join(format!("danai-eval-missing-{}", TaskId::new()));
+        fs::create_dir(&directory)?;
         let ledger = directory.join("missing.jsonl");
         let run_path = directory.join("run.json");
+        fs::write(
+            &run_path,
+            serde_json::to_vec(&measured_run(&manifest(), 9_000))?,
+        )?;
+
         let result = execute(EvaluationCommand::RecordRun {
             ledger: ledger.clone(),
             run: run_path,
         });
         assert!(result.is_err());
         assert!(!ledger.exists());
+        fs::remove_dir_all(directory)?;
+        Ok(())
     }
 
     #[cfg(unix)]

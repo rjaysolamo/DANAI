@@ -90,7 +90,7 @@ performance claims are introduced by this slice.
 
 ## CLI evidence workflow
 
-The initial product-facing workflow is available through the \`danai eval\`
+The initial product-facing workflow is available through the `danai eval`
 command. It manages completed evaluation evidence without fabricating scores
 or granting execution permission:
 

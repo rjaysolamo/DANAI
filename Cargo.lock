@@ -318,6 +318,7 @@ dependencies = [
  "danai-context",
  "danai-core",
  "danai-docs",
+ "danai-evaluation-store",
  "danai-language",
  "danai-model",
  "danai-patch",
