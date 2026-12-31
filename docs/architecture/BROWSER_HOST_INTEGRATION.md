@@ -67,7 +67,7 @@ The Workspace opens OAuth in a separate popup so its host-session token remains 
 - GitHub tokens are accepted only from GitHub's configured issuer host. GitLab tokens are bound to the exact selected GitLab instance host.
 - Access and refresh tokens are stored in a host-only credential interface, wrapped in zeroizing redacted secret types. Tokens never appear in domain types, browser state, API responses, model prompts, or logs.
 - Disconnect attempts provider-side token revocation before deleting local token references. A rejected refresh invalidates the stale local provider session.
-- The current credential-store implementation is **in-memory only**. Connected accounts do not survive a host restart; an operating-system keychain/secret-service adapter is required before durable use. This is a known limitation, not a persistent credential solution.
+- The native host uses the `keyring` credential-store abstraction: macOS Keychain (`apple-native`), Windows Credential Manager (`windows-native`), and the freedesktop Secret Service on Linux (`sync-secret-service`). There is no plaintext-file or in-memory fallback: if the platform vault is unavailable or locked, credential operations fail closed and the operator must make the OS vault available. Access and refresh tokens for one provider account are stored together as one zeroizing serialized bundle in one vault item, so refresh rotation replaces the bundle in one vault write. The in-memory store remains available for unit tests only.
 - GitHub OAuth `repo` and GitLab OAuth `api` scopes are broader than ideal. A GitHub App installation flow and narrower GitLab scope strategy are production hardening follow-ups.
 
 ## Repository metadata and remote writes
@@ -83,8 +83,8 @@ The native host HTTP router does not yet expose arbitrary remote-write or clone 
 - The synchronous loopback listener serves one request at a time and is an initial development integration, not a hardened multi-user or network-facing server.
 - It binds only to IPv4 loopback. Do not expose it to LAN/public interfaces or through a reverse proxy.
 - Workspace session tokens are ephemeral; reloading the page requires entering the token again.
-- In-memory OAuth credentials and connected adapters are lost on host restart.
-- Manual OAuth, refresh, revocation, provider rate-limit, and end-to-end repository-operation checks are still required before the PR can be considered complete.
+- OAuth credentials persist in the platform vault across host restarts; the in-memory connected-adapter/session map is rebuilt by re-authentication at present, so account discovery and session restoration after restart are not yet implemented.
+- Manual OAuth, refresh, revocation, platform-vault availability/permission, provider rate-limit, and end-to-end repository-operation checks are still required before the PR can be considered complete.
 
 ## Verification
 
