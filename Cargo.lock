@@ -1205,7 +1205,6 @@ dependencies = [
  "danai-provider-openai",
  "dioxus",
  "futures-channel",
- "libc",
  "serde",
  "serde_json",
  "tempfile",
