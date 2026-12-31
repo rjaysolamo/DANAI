@@ -7,3 +7,10 @@ license = "MIT"
 
 [dependencies]
 dioxus.workspace = true
+danai-context = { path = "../../crates/danai-context" }
+danai-core = { path = "../../crates/danai-core" }
+danai-model = { path = "../../crates/danai-model" }
+danai-policy = { path = "../../crates/danai-policy" }
+danai-provider-openai = { path = "../../crates/danai-provider-openai" }
+futures-channel = "0.3"
+tempfile = "3"

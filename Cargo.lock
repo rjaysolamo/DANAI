@@ -1030,7 +1030,14 @@ dependencies = [
 name = "danai-desktop"
 version = "0.1.0"
 dependencies = [
+ "danai-context",
+ "danai-core",
+ "danai-model",
+ "danai-policy",
+ "danai-provider-openai",
  "dioxus",
+ "futures-channel",
+ "tempfile",
 ]
 
 [[package]]

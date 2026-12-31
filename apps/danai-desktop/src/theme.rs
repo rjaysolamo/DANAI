@@ -137,6 +137,9 @@ button{cursor:pointer}
 .composer-toolbar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-top:7px;border-top:1px solid rgba(61,46,37,.7)}
 .composer-toolbar>div{display:flex;align-items:center;gap:12px}
 .composer-hint,.composer-shortcut{color:#8e7b6e;font-size:7px}
+.consent-toggle{height:25px;padding:0 8px;border:1px solid #59402f;border-radius:4px;background:#1a1511;color:#b69a87;font:7px ui-monospace,SFMono-Regular,monospace;letter-spacing:.25px}
+.consent-toggle:hover{border-color:#a65334;color:#efb091}
+.consent-toggle.consent-enabled{border-color:#a65334;background:rgba(183,65,14,.18);color:#f0a17e}
 .composer-shortcut{font:7px ui-monospace,SFMono-Regular,monospace;letter-spacing:.5px}
 .send-button{height:27px;padding:0 12px;border:1px solid #c15a34;border-radius:5px;background:linear-gradient(135deg,#b7410e,#8d3516);color:#fff1e9;font-size:8px;font-weight:650}
 .send-button:hover:not(:disabled){filter:brightness(1.12)}

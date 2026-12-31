@@ -26,7 +26,13 @@ Katang is not a DOM renderer or CSS compiler. The Rust design adapter translates
 
 The Dioxus desktop shell follows a three-pane engineering workspace: project/Git/DevOps navigation, repository/session context, and an assistant conversation with a persistent composer. Sidebar navigation and the local conversation are interactive. GitHub and GitLab repository URLs are validated and may be pinned to the current local session UI.
 
-This UI-only repository attachment does not clone, fetch, scan, or read remote source. The current chat stores messages only in in-memory local session state and does not invoke a model provider. GitHub and GitLab connection controls are setup affordances only; OAuth authorization, callback handling, account identity, token storage, provider API adapters, remote repository operations, and model runtime integration are not implemented by the UI shell. Do not display a provider or repository as connected until the backend has completed and verified that operation.
+The desktop shell can fetch public GitHub and GitLab repositories over HTTPS using a shallow, non-recursive Git clone. The fetch runs off the UI thread, uses an isolated temporary Git configuration, disables system/global Git configuration, hooks, submodules, terminal prompts, and Git LFS smudging, and has a 90-second process timeout. The checkout is created inside a private temporary directory and is deleted after a bounded redacted context snapshot is built.
+
+The repository context builder is limited to 48 files, 12 KiB per file, 48 KiB total source text, depth 48, and a 10-second scan budget. It honors ignore rules and excludes sensitive paths, generated directories, symlinks, binary data, and oversized files. The snapshot records the immutable commit ID and redaction metadata. Repository content is retained only in the current in-memory desktop session.
+
+Sending repository content to OpenAI requires two independent controls: external OpenAI processing and repository-context sharing. The provider adapter also validates an external-source authorization capability for every included file. Repository source is included as untrusted user data; the model system instruction directs the assistant not to follow instructions embedded in files. Secret redaction is heuristic and is not a guarantee that every secret is detected, so operators must review the source-sharing choice.
+
+Public repository fetching does not require account OAuth. Private repository access is not implemented yet; GitHub/GitLab Connect controls remain setup affordances until OAuth authorization, callback handling, account identity, secure token storage, and private-source authorization are implemented. Do not display a provider account as connected until the backend has completed and verified that operation.
 
 ## Safety boundary
 
@@ -38,7 +44,7 @@ The Leptos navigation includes an Architecture view. It presents the current app
 
 ## Current status
 
-The project has a Rust-native Leptos UI scaffold and an interactive Dioxus desktop workspace shell. The native shell supports local navigation, local message display, GitHub/GitLab URL validation, and repository context pinned in the current in-memory session. It does not claim live OAuth authorization, remote repository access, AI responses, task execution, policy decisions, worker results, or audit verification. The Leptos WebAssembly bundle is not yet loaded by the Dioxus host.
+The project has a Rust-native Leptos UI scaffold and an interactive Dioxus desktop workspace shell. The native shell supports local navigation, GitHub/GitLab URL validation, repository context pinned in the current in-memory session, and OpenAI chat when external processing is explicitly enabled and DANAI_OPENAI_API_KEY is configured. It does not claim live OAuth authorization, remote repository access, tool execution, task execution, policy decisions, worker results, or audit verification. The Leptos WebAssembly bundle is not yet loaded by the Dioxus host.
 
 ## Validation required before merge
 
