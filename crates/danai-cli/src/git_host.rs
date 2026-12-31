@@ -193,7 +193,7 @@ impl GitProviderHost {
                 .get(provider)
                 .ok_or_else(|| "Git provider is not configured on this host".to_owned())?;
             if let Err(error) = self.token_client.revoke_access_token(config, &access_token) {
-                if error.kind != danai_provider_git::OAuthErrorKind::ProviderRejected {
+                if error.kind != danai_provider_git::OAuthErrorKind::InvalidGrant {
                     return Err(error.to_string());
                 }
             }
@@ -238,7 +238,7 @@ impl GitProviderHost {
         let bundle = match self.token_client.refresh(config, &refresh_token) {
             Ok(bundle) => bundle,
             Err(error) => {
-                if error.kind == danai_provider_git::OAuthErrorKind::ProviderRejected {
+                if error.kind == danai_provider_git::OAuthErrorKind::InvalidGrant {
                     self.invalidate_account(provider, &account);
                     return Err(
                         "Provider rejected the refresh token; reconnect this account".to_owned(),
