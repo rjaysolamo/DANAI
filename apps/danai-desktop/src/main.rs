@@ -4,8 +4,14 @@ mod chat_runtime;
 mod repository_runtime;
 mod theme;
 
-use repository_runtime::{RepositoryContextBundle, fetch_public_repository};
+use repository_runtime::{
+    RepositoryCancellation, RepositoryContextBundle, fetch_public_repository,
+};
 
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use dioxus::desktop::{Config, WindowBuilder};
 use dioxus::prelude::*;
 
@@ -62,6 +68,7 @@ struct RepositorySignals {
     context: Signal<Option<RepositoryContextBundle>>,
     busy: Signal<bool>,
     share_context: Signal<bool>,
+    cancellation: Signal<Option<RepositoryCancellation>>,
 }
 
 fn parse_repository_url(input: &str) -> Result<RepositoryLink, String> {
@@ -135,6 +142,7 @@ fn begin_repository_fetch(
     let mut repository_context = repository_signals.context;
     let mut repository_busy = repository_signals.busy;
     let mut share_repository_context = repository_signals.share_context;
+    let mut repository_cancellation = repository_signals.cancellation;
 
     if repository_busy() {
         return;
@@ -145,15 +153,28 @@ fn begin_repository_fetch(
     share_repository_context.set(false);
     repository_busy.set(true);
     activity.set(format!("Fetching public repository {}…", link.slug));
+    let cancellation = Arc::new(AtomicBool::new(false));
+    repository_cancellation.set(Some(cancellation.clone()));
 
     let (sender, receiver) = futures_channel::oneshot::channel();
+    let worker_cancellation = cancellation.clone();
     std::thread::spawn(move || {
-        let result = fetch_public_repository(link);
+        let result = fetch_public_repository(link, worker_cancellation);
         let _ = sender.send(result);
     });
 
     spawn(async move {
-        match receiver.await {
+        let result = receiver.await;
+        if cancellation.load(Ordering::Acquire) {
+            repository_context.set(None);
+            messages.write().push(ChatMessage {
+                role: MessageRole::Workspace,
+                content: "Repository fetch cancelled. The temporary workspace was cleaned up."
+                    .to_owned(),
+            });
+            activity.set("Repository fetch cancelled.".to_owned());
+        } else {
+            match result {
             Ok(Ok(context)) => {
                 let slug = context.link.slug.clone();
                 let revision = context.revision.chars().take(12).collect::<String>();
@@ -188,7 +209,9 @@ fn begin_repository_fetch(
                 });
                 activity.set("Repository ingestion worker stopped.".to_owned());
             }
+            }
         }
+        repository_cancellation.set(None);
         repository_busy.set(false);
     });
 }
@@ -379,6 +402,8 @@ fn App() -> Element {
     let mut repository = use_signal(|| None::<RepositoryLink>);
     let mut repository_context = use_signal(|| None::<RepositoryContextBundle>);
     let mut share_repository_context = use_signal(|| false);
+    let mut repository_cancellation =
+        use_signal(|| None::<RepositoryCancellation>);
     let mut messages = use_signal(Vec::<ChatMessage>::new);
     let mut provider_dialog = use_signal(|| None::<Provider>);
     let mut external_processing_approved = use_signal(|| false);
@@ -391,6 +416,7 @@ fn App() -> Element {
         context: repository_context,
         busy: repository_busy,
         share_context: share_repository_context,
+        cancellation: repository_cancellation,
     };
 
     rsx! {
@@ -522,7 +548,19 @@ fn App() -> Element {
                             },
                             if repository_busy() { "Fetching repository…" } else { "＋  Fetch & index repository" }
                         }
-                        p { class: "input-help", "Public HTTPS repositories are fetched shallowly. Private repositories require provider OAuth, which is not configured yet." }
+                        if repository_busy() {
+                            button {
+                                class: "consent-toggle",
+                                onclick: move |_| {
+                                    if let Some(cancellation) = repository_cancellation.read().as_ref() {
+                                        cancellation.store(true, Ordering::Release);
+                                        activity.set("Cancelling repository fetch and cleaning temporary files…".to_owned());
+                                    }
+                                },
+                                "CANCEL FETCH"
+                            }
+                        }
+                        p { class: "input-help", "Public HTTPS repositories are fetched shallowly with a bounded temporary workspace. Private repositories require provider OAuth, which is not configured yet." }
                     }
 
                     div {
@@ -539,6 +577,10 @@ fn App() -> Element {
                                 total_bytes: repository_context.read().as_ref().map_or(0, |context| context.total_bytes),
                                 is_fetching: repository_busy(),
                                 on_remove: move |_| {
+                                    if let Some(cancellation) = repository_cancellation.read().as_ref() {
+                                        cancellation.store(true, Ordering::Release);
+                                    }
+                                    repository_cancellation.set(None);
                                     repository.set(None);
                                     repository_context.set(None);
                                     share_repository_context.set(false);
