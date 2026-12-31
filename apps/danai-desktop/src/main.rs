@@ -4,7 +4,7 @@ mod chat_runtime;
 mod repository_runtime;
 mod theme;
 
-use repository_runtime::{fetch_public_repository, RepositoryContextBundle};
+use repository_runtime::{RepositoryContextBundle, fetch_public_repository};
 
 use dioxus::desktop::{Config, WindowBuilder};
 use dioxus::prelude::*;
