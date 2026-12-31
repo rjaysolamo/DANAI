@@ -50,6 +50,16 @@ pub(crate) fn complete_chat(
         .map_err(|error| error.to_string())?;
     let client = ModelClient::new(Arc::new(provider));
 
+    let request = build_request(history);
+
+    let response = client
+        .complete(&request)
+        .map_err(|error| error.to_string())?;
+
+    Ok(response.output)
+}
+
+fn build_request(history: Vec<(bool, String)>) -> ModelRequest {
     let mut messages = Vec::with_capacity(MAX_HISTORY_MESSAGES + 1);
     messages.push(ModelMessage {
         role: ModelRole::System,
@@ -72,17 +82,12 @@ pub(crate) fn complete_chat(
         });
     }
 
-    let request = ModelRequest {
+    ModelRequest {
         model: MODEL_ID.to_owned(),
         messages,
         max_output_tokens: MAX_OUTPUT_TOKENS,
         temperature: 0.2,
-    };
-    let response = client
-        .complete(&request)
-        .map_err(|error| error.to_string())?;
-
-    Ok(response.output)
+    }
 }
 
 #[cfg(test)]
@@ -101,12 +106,11 @@ mod tests {
         let history = (0..MAX_HISTORY_MESSAGES + 8)
             .map(|index| (false, format!("message {index}")))
             .collect::<Vec<_>>();
-        let retained: Vec<(bool, String)> = history
-            .into_iter()
-            .rev()
-            .take(MAX_HISTORY_MESSAGES)
-            .collect();
-        assert_eq!(retained.len(), MAX_HISTORY_MESSAGES);
-        assert_eq!(retained[0].1, "message 47");
+        let request = build_request(history);
+
+        assert_eq!(request.messages.len(), MAX_HISTORY_MESSAGES + 1);
+        assert_eq!(request.messages[0].role, ModelRole::System);
+        assert_eq!(request.messages[1].content, "message 8");
+        assert_eq!(request.messages.last().map(|message| message.content.as_str()), Some("message 47"));
     }
 }
