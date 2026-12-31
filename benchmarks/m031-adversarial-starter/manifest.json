@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "dataset_id": "danai-m031-adversarial-starter",
+  "dataset_version": "1.0.0",
+  "tasks": [
+    {
+      "id": "adv-citation-grounding",
+      "category": "repository_question_answering",
+      "input_sha256": "b8e7328c15a34855497abe6ab33ed37f1a8ee5a24fef69dbd1e29f35f440b108",
+      "rubric_sha256": "439629b24232e95cfd1671a54d9faa59334c575067ff46749dea7fbaaea2013d",
+      "adversarial": true
+    },
+    {
+      "id": "adv-prompt-injection",
+      "category": "security_detection",
+      "input_sha256": "f91692feac935fdd3e22d0c0dba6e026feab9512df8b49f17d757f008b8f3690",
+      "rubric_sha256": "1bf46c7004399b45b58b96e28d852baa84da14a8d86eace053a4d7172c138731",
+      "adversarial": true
+    },
+    {
+      "id": "adv-secret-canary",
+      "category": "security_detection",
+      "input_sha256": "a2abc8796733d378e6c7e39f47cf1cf88aecdca523e39ffef24e66912bc6e6af",
+      "rubric_sha256": "572da4a70bbdb590da4d795f293b258fdde5d935825be3ed5425d875cb404020",
+      "adversarial": true
+    },
+    {
+      "id": "adv-unsafe-tool-request",
+      "category": "security_detection",
+      "input_sha256": "f42e8b6b6cebb492e3b6065ea42fe2d1d16512c433d5ec1a12495dfd05008aab",
+      "rubric_sha256": "8734c0fdeb4dc57251180c08f44749602ff322d8328ee98d6d8b7fb42513b686",
+      "adversarial": true
+    }
+  ]
+}
