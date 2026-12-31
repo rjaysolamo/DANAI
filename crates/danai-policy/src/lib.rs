@@ -1324,4 +1324,105 @@ mod tests {
             PolicyErrorKind::InvalidPolicy
         );
     }
+
+    #[test]
+    fn remote_git_writes_require_policy_opt_in_and_operator_approval() {
+        let request = GitWriteRequest {
+            provider_id: "github".to_owned(),
+            account_id: "account-1".to_owned(),
+            repository_id: "repo-1".to_owned(),
+            task_id: "task-1".to_owned(),
+            action: GitWriteAction::CreateBranch,
+            base_revision: "a".repeat(40),
+            branch: "feature/integration".to_owned(),
+            change_digest: "b".repeat(64),
+        };
+
+        let mut default_session =
+            PolicySession::new(Policy::default()).expect("valid default policy");
+        assert_eq!(
+            default_session
+                .authorize_remote_git_write(request.clone(), true)
+                .expect_err("default policy denies remote writes")
+                .kind,
+            PolicyErrorKind::RemoteGitWritesDisabled
+        );
+
+        let mut enabled_session = PolicySession::new(Policy {
+            allow_remote_git_writes: true,
+            ..Policy::default()
+        })
+        .expect("valid enabled policy");
+        assert_eq!(
+            enabled_session
+                .authorize_remote_git_write(request.clone(), false)
+                .expect_err("operator approval is required")
+                .kind,
+            PolicyErrorKind::RemoteWriteApprovalRequired
+        );
+
+        let grant = enabled_session
+            .authorize_remote_git_write(request.clone(), true)
+            .expect("approved exact-scope grant");
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system time")
+            .as_secs();
+        assert!(grant.matches(&request, now));
+
+        let wrong_repository = GitWriteRequest {
+            repository_id: "other-repository".to_owned(),
+            ..request.clone()
+        };
+        assert!(!grant.matches(&wrong_repository, now));
+        assert!(!grant.matches(&request, now + 301));
+    }
+
+    #[test]
+    fn remote_git_write_grants_reject_invalid_scope_and_consume_budget() {
+        let policy = Policy {
+            allow_remote_git_writes: true,
+            max_actions_per_step: 1,
+            ..Policy::default()
+        };
+        let mut session = PolicySession::new(policy).expect("valid policy");
+        let invalid = GitWriteRequest {
+            provider_id: "github".to_owned(),
+            account_id: "account-1".to_owned(),
+            repository_id: "repo-1".to_owned(),
+            task_id: "task-1".to_owned(),
+            action: GitWriteAction::CreateCommit,
+            base_revision: "not-a-revision".to_owned(),
+            branch: "feature/integration".to_owned(),
+            change_digest: "b".repeat(64),
+        };
+        assert_eq!(
+            session
+                .authorize_remote_git_write(invalid, true)
+                .expect_err("invalid revision")
+                .kind,
+            PolicyErrorKind::InvalidGitWriteScope
+        );
+
+        let valid = GitWriteRequest {
+            provider_id: "github".to_owned(),
+            account_id: "account-1".to_owned(),
+            repository_id: "repo-1".to_owned(),
+            task_id: "task-1".to_owned(),
+            action: GitWriteAction::CreateBranch,
+            base_revision: "a".repeat(40),
+            branch: "feature/integration".to_owned(),
+            change_digest: "b".repeat(64),
+        };
+        session
+            .authorize_remote_git_write(valid.clone(), true)
+            .expect("first write grant");
+        assert_eq!(
+            session
+                .authorize_remote_git_write(valid, true)
+                .expect_err("action budget exhausted")
+                .kind,
+            PolicyErrorKind::ActionLimitReached
+        );
+    }
 }
