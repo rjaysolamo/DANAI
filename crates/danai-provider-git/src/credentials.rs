@@ -251,25 +251,56 @@ impl OsCredentialStore {
         Self::default()
     }
 
-    fn entry(key: &CredentialKey) -> Result<keyring::Entry, CredentialError> {
+    fn entry(key: &CredentialKey) -> Result<keyring_core::Entry, CredentialError> {
+        Self::ensure_default_store()?;
         let username = format!("{}:{}", key.provider().as_str(), key.account().as_str());
-        keyring::Entry::new(Self::SERVICE, &username).map_err(|_| CredentialError::StoreUnavailable)
+        keyring_core::Entry::new(Self::SERVICE, &username)
+            .map_err(|_| CredentialError::StoreUnavailable)
     }
 
-    fn read_bundle(entry: &keyring::Entry) -> Result<StoredTokenBundle, CredentialError> {
+    fn ensure_default_store() -> Result<(), CredentialError> {
+        static INITIALIZED: Mutex<bool> = Mutex::new(false);
+        let mut initialized = INITIALIZED
+            .lock()
+            .map_err(|_| CredentialError::StoreUnavailable)?;
+        if *initialized {
+            return Ok(());
+        }
+
+        #[cfg(target_os = "macos")]
+        let store = apple_native_keyring_store::keychain::Store::new()
+            .map_err(|_| CredentialError::StoreUnavailable)?;
+        #[cfg(target_os = "windows")]
+        let store = windows_native_keyring_store::Store::new()
+            .map_err(|_| CredentialError::StoreUnavailable)?;
+        #[cfg(target_os = "linux")]
+        let store = zbus_secret_service_keyring_store::Store::new()
+            .map_err(|_| CredentialError::StoreUnavailable)?;
+
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        keyring_core::set_default_store(store);
+
+        #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+        return Err(CredentialError::StoreUnavailable);
+
+        *initialized = true;
+        Ok(())
+    }
+
+    fn read_bundle(entry: &keyring_core::Entry) -> Result<StoredTokenBundle, CredentialError> {
         match entry.get_password() {
             Ok(serialized) => {
                 let serialized = Zeroizing::new(serialized);
                 serde_json::from_str(serialized.as_str())
                     .map_err(|_| CredentialError::StoreUnavailable)
             }
-            Err(keyring::Error::NoEntry) => Ok(StoredTokenBundle::default()),
+            Err(keyring_core::Error::NoEntry) => Ok(StoredTokenBundle::default()),
             Err(_) => Err(CredentialError::StoreUnavailable),
         }
     }
 
     fn write_bundle(
-        entry: &keyring::Entry,
+        entry: &keyring_core::Entry,
         bundle: &StoredTokenBundle,
     ) -> Result<(), CredentialError> {
         let serialized = Zeroizing::new(
@@ -348,7 +379,7 @@ impl CredentialStore for OsCredentialStore {
         }
         if bundle.access_token.is_none() && bundle.refresh_token.is_none() {
             match entry.delete_credential() {
-                Ok(()) | Err(keyring::Error::NoEntry) => Ok(true),
+                Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(true),
                 Err(_) => Err(CredentialError::StoreUnavailable),
             }
         } else {
