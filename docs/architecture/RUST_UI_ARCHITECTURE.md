@@ -34,6 +34,14 @@ Sending repository content to OpenAI requires two independent controls: external
 
 Public repository fetching does not require account OAuth. Private repository access is not implemented yet; GitHub/GitLab Connect controls remain setup affordances until OAuth authorization, callback handling, account identity, secure token storage, and private-source authorization are implemented. Do not display a provider account as connected until the backend has completed and verified that operation.
 
+## Conversation history and data locality
+
+- Desktop conversation history is persisted only by the native desktop process to the current user's local application-data directory: macOS `~/Library/Application Support/DANAI/chat-history.json`, Windows `%LOCALAPPDATA%\\DANAI\\chat-history.json`, and Linux `$XDG_DATA_HOME/DANAI/chat-history.json` (or `~/.local/share/DANAI/chat-history.json`).
+- The history writer has no network client, cloud database, telemetry upload, or synchronization integration. It uses bounded JSON, private local file permissions where supported, and atomic replacement. It rejects oversized or invalid history rather than silently overwriting it.
+- Starting a new session clears the locally persisted active transcript. The transcript is not uploaded to a DANAI-operated service.
+- Cloud model processing is separate and opt-in. When the operator enables OpenAI sharing, the current bounded conversation history is transmitted to OpenAI for inference. The Responses API request sets `store: false` to disable stored response records, but this is not a guarantee of zero provider-side retention: OpenAI's applicable API abuse-monitoring and data-retention policies still govern transmitted content. Users requiring that no conversation content leave the device must keep OpenAI sharing disabled and use a local model runtime.
+- Repository source sharing remains a separate opt-in control and is not implied by enabling chat processing.
+
 ## Safety boundary
 
 The UI is a presentation client, not an authorization engine. It may display policy decisions and collect operator intent, but the Rust application/policy layer must validate approval artifacts and enforce authorization before any side effect. Repository scanning, patch application, tool invocation, verification, OAuth token handling, and remote Git actions must never run directly from view components.
