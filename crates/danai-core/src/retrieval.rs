@@ -307,17 +307,16 @@ pub fn retrieve(
 }
 
 fn validate_filter(value: Option<&str>, allow_path: bool) -> Result<(), RetrievalError> {
-    if let Some(value) = value {
-        if value.trim().is_empty()
+    if let Some(value) = value
+        && (value.trim().is_empty()
             || value.len() > 4 * 1024
             || value.chars().any(char::is_control)
             || (allow_path
                 && (value.starts_with('/')
                     || value.contains('\\')
-                    || value.split('/').any(|part| matches!(part, "." | ".."))))
-        {
-            return Err(RetrievalError::InvalidFilter);
-        }
+                    || value.split('/').any(|part| matches!(part, "." | "..")))))
+    {
+        return Err(RetrievalError::InvalidFilter);
     }
     Ok(())
 }
