@@ -195,19 +195,23 @@ pub enum EvaluationCommand {
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 pub enum VerificationCheckArg {
-    CargoFmt,
-    CargoCheck,
-    CargoClippy,
-    CargoTest,
+    #[value(name = "cargo-fmt")]
+    Fmt,
+    #[value(name = "cargo-check")]
+    Check,
+    #[value(name = "cargo-clippy")]
+    Clippy,
+    #[value(name = "cargo-test")]
+    Test,
 }
 
 impl From<VerificationCheckArg> for VerificationCheck {
     fn from(value: VerificationCheckArg) -> Self {
         match value {
-            VerificationCheckArg::CargoFmt => Self::CargoFmt,
-            VerificationCheckArg::CargoCheck => Self::CargoCheck,
-            VerificationCheckArg::CargoClippy => Self::CargoClippy,
-            VerificationCheckArg::CargoTest => Self::CargoTest,
+            VerificationCheckArg::Fmt => Self::CargoFmt,
+            VerificationCheckArg::Check => Self::CargoCheck,
+            VerificationCheckArg::Clippy => Self::CargoClippy,
+            VerificationCheckArg::Test => Self::CargoTest,
         }
     }
 }
@@ -922,7 +926,7 @@ mod tests {
             workspace_parent: PathBuf::from("missing-workspaces"),
             base_revision: "b".repeat(40),
             path_scopes: vec!["src".to_owned()],
-            checks: vec![VerificationCheckArg::CargoCheck],
+            checks: vec![VerificationCheckArg::Check],
             approve_high_risk: true,
             approve_patch_application: false,
             audit_log: PathBuf::from("missing-audit.jsonl"),
