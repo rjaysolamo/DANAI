@@ -20,7 +20,10 @@ pub fn App() -> impl IntoView {
     // Keep this inventory aligned with the Cargo workspace members.
     let crate_items = [
         ("danai-core", "Core domain types and shared contracts"),
-        ("danai-application", "Application use cases and orchestration"),
+        (
+            "danai-application",
+            "Application use cases and orchestration",
+        ),
         ("danai-runtime", "Agent and task execution runtime"),
         ("danai-policy", "Policy decisions and capability boundaries"),
         ("danai-workspace", "Isolated engineering workspaces"),
