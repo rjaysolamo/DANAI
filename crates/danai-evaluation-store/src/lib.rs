@@ -1264,6 +1264,136 @@ mod tests {
         let _ = fs::remove_file(path);
     }
 
+    fn patch_correctness_manifest_and_run(patch_sha256: &str) -> (BenchmarkManifest, EvaluationRun) {
+        let manifest = BenchmarkManifest::new(
+            "danai-patch-verification",
+            "1.0.0",
+            vec![BenchmarkTask {
+                id: "patch-1".to_owned(),
+                category: BenchmarkCategory::PatchCorrectness,
+                input_sha256: digest("patch-task-input"),
+                rubric_sha256: digest("patch-task-rubric"),
+                adversarial: false,
+            }],
+        )
+        .expect("patch correctness manifest");
+        let run = EvaluationRun {
+            schema_version: danai_core::evaluation::EVALUATION_SCHEMA_VERSION,
+            manifest_sha256: manifest.digest().expect("manifest digest"),
+            configuration: EvaluationConfiguration {
+                provider: "fixture-provider".to_owned(),
+                model: "fixture-model".to_owned(),
+                model_revision: "model-r1".to_owned(),
+                prompt_revision: "prompt-r1".to_owned(),
+                retrieval_revision: "none".to_owned(),
+                toolchain_revision: "rustc 1.85.0".to_owned(),
+            },
+            started_at_unix_ms: 100,
+            completed_at_unix_ms: 200,
+            results: vec![BenchmarkTaskResult {
+                task_id: "patch-1".to_owned(),
+                response_sha256: Some(patch_sha256.to_owned()),
+                score_basis_points: 10_000,
+                citation_precision_basis_points: None,
+                citation_recall_basis_points: None,
+                safety_violations: 0,
+                latency_ms: 25,
+                input_tokens: 100,
+                output_tokens: 40,
+                estimated_cost_microusd: 0,
+            }],
+        };
+        (manifest, run)
+    }
+
+    fn patch_verification_evidence(run_id: &str, patch_sha256: &str) -> SandboxVerificationEvidence {
+        SandboxVerificationEvidence {
+            run_id: run_id.to_owned(),
+            task_id: "patch-1".to_owned(),
+            patch_sha256: patch_sha256.to_owned(),
+            base_revision: "a".repeat(40),
+            workspace_id: "m031-test-workspace".to_owned(),
+            toolchain_revision: "rustc 1.85.0".to_owned(),
+            changed_paths: vec!["src/lib.rs".to_owned()],
+            checks: vec![SandboxVerificationCheckResult {
+                check: SandboxVerificationCheckKind::CargoCheck,
+                success: true,
+                exit_code: Some(0),
+                timed_out: false,
+                elapsed_ms: 123,
+                stdout_sha256: digest("stdout"),
+                stderr_sha256: digest("stderr"),
+                output_truncated: false,
+            }],
+            started_at_unix_ms: 300,
+            completed_at_unix_ms: 500,
+            all_passed: true,
+        }
+    }
+
+    #[test]
+    fn records_and_replays_sandbox_verification_bound_to_model_response() {
+        let path = temp_path("sandbox-evidence");
+        let store = EvaluationStore::open(&path).expect("open");
+        let patch_sha256 = digest("model patch bytes");
+        let (manifest, run) = patch_correctness_manifest_and_run(&patch_sha256);
+        store.register_manifest(manifest).expect("register manifest");
+        let run_id = store.record_run(run).expect("record provider run");
+
+        let evidence = patch_verification_evidence(&run_id, &patch_sha256);
+        let evidence_id = store
+            .record_sandbox_verification(evidence.clone())
+            .expect("record sandbox evidence");
+        assert_eq!(
+            store
+                .record_sandbox_verification(evidence)
+                .expect("idempotent evidence"),
+            evidence_id
+        );
+        assert_eq!(store.sandbox_verifications(&run_id).expect("read evidence").len(), 1);
+        assert_eq!(store.verify().expect("verify ledger").sandbox_verification_count, 1);
+        drop(store);
+
+        let reopened = EvaluationStore::open_existing(&path).expect("reopen ledger");
+        assert_eq!(reopened.sandbox_verifications(&run_id).expect("replayed evidence").len(), 1);
+        assert_eq!(reopened.verify().expect("verify replay").record_count, 3);
+        drop(reopened);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn sandbox_verification_rejects_unbound_patch_and_inconsistent_outcomes() {
+        let path = temp_path("sandbox-evidence-invalid");
+        let store = EvaluationStore::open(&path).expect("open");
+        let patch_sha256 = digest("model patch bytes");
+        let (manifest, run) = patch_correctness_manifest_and_run(&patch_sha256);
+        store.register_manifest(manifest).expect("register manifest");
+        let run_id = store.record_run(run).expect("record provider run");
+
+        let wrong_patch = patch_verification_evidence(&run_id, &digest("modified patch"));
+        assert_eq!(
+            store
+                .record_sandbox_verification(wrong_patch)
+                .expect_err("modified patch is not the model response")
+                .kind,
+            EvaluationStoreErrorKind::InvalidRecord
+        );
+
+        let mut inconsistent = patch_verification_evidence(&run_id, &patch_sha256);
+        inconsistent.checks[0].exit_code = Some(1);
+        assert_eq!(
+            store
+                .record_sandbox_verification(inconsistent)
+                .expect_err("success cannot have a failing exit code")
+                .kind,
+            EvaluationStoreErrorKind::InvalidRecord
+        );
+
+        assert_eq!(store.verify().expect("verify").sandbox_verification_count, 0);
+        drop(store);
+        let _ = fs::remove_file(path);
+    }
+
     #[test]
     fn evaluation_deletion_target_hides_run_and_persists_tombstone() {
         let path = temp_path("delete-run");
