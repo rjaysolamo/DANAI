@@ -212,6 +212,7 @@ fn clone_repository(
         disabled_hooks,
         workspace,
         cancellation,
+        CLONE_BUDGET,
     )
 }
 
@@ -223,6 +224,7 @@ fn clone_repository_with_git_binary(
     disabled_hooks: &Path,
     workspace: &Path,
     cancellation: &AtomicBool,
+    budget: CloneBudget,
 ) -> Result<(), String> {
     let mut command = isolated_git_command(git_binary, global_config, disabled_hooks);
     command
@@ -252,13 +254,13 @@ fn clone_repository_with_git_binary(
             return Err("Repository fetch was cancelled.".to_owned());
         }
 
-        if let Err(error) = check_workspace_budget(workspace, CLONE_BUDGET) {
+        if let Err(error) = check_workspace_budget(workspace, budget) {
             return Err(error);
         }
 
         match child.0.try_wait() {
             Ok(Some(status)) if status.success() => {
-                check_workspace_budget(workspace, CLONE_BUDGET)?;
+                check_workspace_budget(workspace, budget)?;
                 return Ok(());
             }
             Ok(Some(_)) => {
@@ -542,6 +544,11 @@ mod tests {
                 &hooks_path,
                 &workspace,
                 &worker_cancellation,
+                CloneBudget {
+                    max_bytes: 16,
+                    max_files: 4,
+                    max_entries: 16,
+                },
             )
         });
 
@@ -550,6 +557,51 @@ mod tests {
         let result = worker.join().expect("clone worker should exit");
 
         assert!(result.expect_err("cancelled clone must fail").contains("cancelled"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn oversized_clone_is_terminated_before_it_can_fill_the_workspace() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = tempfile::tempdir().expect("temporary repository workspace");
+        let global_config = root.path().join("empty.gitconfig");
+        let disabled_hooks = root.path().join("disabled-hooks");
+        let checkout = root.path().join("checkout");
+        let fake_git = root.path().join("fake-git");
+        fs::write(&global_config, "").expect("empty git config");
+        fs::create_dir(&disabled_hooks).expect("disabled hooks directory");
+        fs::write(
+            &fake_git,
+            "#!/bin/sh\\ndest=\"\"\\nfor arg in \"$@\"; do dest=\"$arg\"; done\\nmkdir -p \"$dest/.git/objects\"\\nprintf '0123456789abcdef0123456789abcdef' > \"$dest/.git/objects/oversized.pack\"\\nexec sleep 10\\n",
+        )
+        .expect("fake oversized clone");
+        let mut permissions = fs::metadata(&fake_git)
+            .expect("fake git metadata")
+            .permissions();
+        permissions.set_mode(0o755);
+        fs::set_permissions(&fake_git, permissions).expect("make fake git executable");
+
+        let result = clone_repository_with_git_binary(
+            fake_git.as_os_str(),
+            "https://github.com/owner/project",
+            &checkout,
+            &global_config,
+            &disabled_hooks,
+            root.path(),
+            &AtomicBool::new(false),
+            CloneBudget {
+                max_bytes: 16,
+                max_files: 4,
+                max_entries: 16,
+            },
+        );
+
+        assert!(
+            result
+                .expect_err("oversized fake pack must stop the clone")
+                .contains("workspace limit")
+        );
     }
 
     #[test]
