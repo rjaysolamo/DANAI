@@ -600,9 +600,15 @@ fn main() -> Result<()> {
 
     match cli.command {
         Command::Host { command } => match command {
-            HostCommand::Serve { bind, allowed_origin } => {
-                let token = std::env::var("DANAI_HOST_TOKEN")
-                    .map_err(|_| anyhow::anyhow!("DANAI_HOST_TOKEN must contain a random 32-byte-or-longer secret"))?;
+            HostCommand::Serve {
+                bind,
+                allowed_origin,
+            } => {
+                let token = std::env::var("DANAI_HOST_TOKEN").map_err(|_| {
+                    anyhow::anyhow!(
+                        "DANAI_HOST_TOKEN must contain a random 32-byte-or-longer secret"
+                    )
+                })?;
                 host::serve(&bind, &allowed_origin, &token)?;
             }
         },
