@@ -573,7 +573,7 @@ mod tests {
         fs::create_dir(&disabled_hooks).expect("disabled hooks directory");
         fs::write(
             &fake_git,
-            "#!/bin/sh\\ndest=\"\"\\nfor arg in \"$@\"; do dest=\"$arg\"; done\\nmkdir -p \"$dest/.git/objects\"\\nprintf '0123456789abcdef0123456789abcdef' > \"$dest/.git/objects/oversized.pack\"\\nexec sleep 10\\n",
+            "#!/bin/sh\ndest=\"\"\nfor arg in \"$@\"; do dest=\"$arg\"; done\nmkdir -p \"$dest/.git/objects\"\nprintf '0123456789abcdef0123456789abcdef' > \"$dest/.git/objects/oversized.pack\"\nexec sleep 10\n",
         )
         .expect("fake oversized clone");
         let mut permissions = fs::metadata(&fake_git)
@@ -610,20 +610,20 @@ mod tests {
         fs::create_dir_all(root.path().join(".git/hooks")).expect("git metadata directory");
         fs::write(
             root.path().join(".git/config"),
-            "[core]\\n hooksPath = /tmp/attacker-hooks\\n",
+            "[core]\n hooksPath = /tmp/attacker-hooks\n",
         )
         .expect("untrusted git configuration fixture");
         fs::write(
             root.path().join(".gitmodules"),
-            "[submodule \"payload\"]\\n path = vendor/payload\\n url = file:///tmp/payload\\n",
+            "[submodule \"payload\"]\n path = vendor/payload\n url = file:///tmp/payload\n",
         )
         .expect("untrusted submodule fixture");
         fs::write(
             root.path().join(".gitattributes"),
-            "*.rs filter=attacker-smudge\\n",
+            "*.rs filter=attacker-smudge\n",
         )
         .expect("untrusted attributes fixture");
-        fs::write(root.path().join("README.md"), "# Safe content\\n")
+        fs::write(root.path().join("README.md"), "# Safe content\n")
             .expect("readme");
 
         let context = build_repository_context(root.path(), ContextOptions::default())
