@@ -318,6 +318,7 @@ dependencies = [
  "danai-context",
  "danai-core",
  "danai-docs",
+ "danai-evaluation-store",
  "danai-language",
  "danai-model",
  "danai-patch",
@@ -330,6 +331,7 @@ dependencies = [
  "danai-worker",
  "danai-workspace",
  "libc",
+ "serde",
  "serde_json",
  "sha2",
 ]

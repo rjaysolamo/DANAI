@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+mod evaluation;
+
 use anyhow::{Result, bail};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use danai_application::Application;
@@ -98,6 +100,11 @@ enum Command {
     Task {
         #[command(subcommand)]
         command: TaskCommand,
+    },
+    /// Manage reproducible engineering benchmark evidence.
+    Eval {
+        #[command(subcommand)]
+        command: evaluation::EvaluationCommand,
     },
 }
 
@@ -573,6 +580,7 @@ fn main() -> Result<()> {
     let app = Application::new(config)?;
 
     match cli.command {
+        Command::Eval { command } => evaluation::run(command)?,
         Command::Status => {
             let status = app.status();
             println!("{} {}", status.name, status.version);

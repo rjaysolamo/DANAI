@@ -64,8 +64,8 @@ audit, worker, and workspace boundaries rather than create a parallel executor.
 ## Limitations and next steps
 
 This slice does not yet provide a fixture catalog or versioned fixture publishing workflow, provider invocation,
-isolated task execution, raw evidence storage, confidence intervals, or a
-command-line runner. Those require explicit adapters and integration tests.
+isolated task execution, raw model/tool evidence storage, confidence intervals, or a provider-backed
+benchmark executor. Those require explicit adapters and integration tests.
 No performance claim should be made until a complete run captures the pinned
 manifest, exact configuration, sample size, measured outputs, and safety
 results. Private inputs must remain excluded from external providers unless
@@ -86,3 +86,47 @@ Raw fixture bytes are not serializable through the core fixture types and are
 not copied into the ledger. This is persistence for evaluation evidence, not
 a benchmark runner: no provider calls, fixture execution, isolation, or
 performance claims are introduced by this slice.
+
+
+## CLI evidence workflow
+
+The initial product-facing workflow is available through the `danai eval`
+command. It manages completed evaluation evidence without fabricating scores
+or granting execution permission:
+
+1. Create a versioned JSON manifest with schema_version, dataset_id,
+   dataset_version, and a non-empty tasks array. Each task must contain an
+   immutable id, a supported category (repository_question_answering,
+   bug_localization, code_review, patch_correctness, test_generation,
+   ci_diagnosis, or security_detection), SHA-256 digests for its input and
+   rubric, and an adversarial boolean.
+2. Register the manifest:
+   danai eval register-manifest --ledger ./evaluation.jsonl --manifest ./manifest.json
+3. Supply a completed EvaluationRun JSON whose manifest_sha256 matches the
+   registered manifest. It must include provider/model identity, model,
+   prompt, retrieval, and toolchain revisions, start/completion timestamps,
+   and exactly one validated result for every manifest task. Each result
+   records its score in basis points, optional citation precision/recall,
+   safety violation count, latency, token counts, and estimated cost.
+4. Import the run:
+   danai eval record-run --ledger ./evaluation.jsonl --run ./run.json
+5. Generate a report using the returned run ID:
+   danai eval report --ledger ./evaluation.jsonl --run-id RUN_SHA256
+6. Compare two runs created from the same pinned manifest:
+   danai eval compare --ledger ./evaluation.jsonl --baseline-run-id BASELINE_SHA256 --candidate-run-id CANDIDATE_SHA256 --regression-threshold-basis-points 500
+7. Verify the ledger:
+   danai eval verify --ledger ./evaluation.jsonl
+
+The CLI bounds JSON input to 16 MiB, rejects symlinked and hard-linked input
+files on Unix, requires an existing ledger for run import and read operations,
+and delegates manifest/run validation and durable hash-chain checks to
+danai-evaluation-store. Manifest registration creates a private ledger when
+needed. Re-importing an identical run is idempotent.
+
+This workflow is an evidence ingestion and reporting interface, not yet a
+benchmark executor. Scores, latency, token usage, and cost must come from an
+actual evaluator; importing a JSON file does not prove that its measurements
+are truthful. The CLI does not call a model provider, execute fixture content,
+run repository code, or bypass policy, worker, audit, or workspace boundaries.
+No performance claim should be made until a provider-backed runner records
+repeatable measurements and the adversarial benchmark cases have been executed.
