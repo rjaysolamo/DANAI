@@ -2,7 +2,7 @@
 
 ## Product decision
 
-DANAI's product UI is Rust-first. The former static HTML/CSS/JavaScript preview has been removed.
+DANAI's product UI is Rust-first. The former static HTML/CSS/JavaScript preview has been removed. The Leptos UI source, WASM startup hook, and theme are authored in Rust; there is no checked-in `index.html` or `.css` source file.
 
 - **Leptos** owns UI components, view composition, state, and interaction logic.
 - **Katang** supplies renderer-independent typed design primitives and animation values. DANAI's semantic palette and reusable styles live in `danai-design`; UI code must consume this design layer rather than duplicate design tokens.
@@ -18,9 +18,9 @@ DANAI's product UI is Rust-first. The former static HTML/CSS/JavaScript preview 
 
 ## Rendering boundary
 
-Leptos renders the interface inside a webview. Dioxus Desktop is the native host. The desktop integration must package and load the Leptos WASM bundle through an explicit, versioned local asset/protocol adapter; it must not duplicate the Leptos screens in Dioxus RSX. The current Dioxus shell is only a host bootstrap and does not yet embed the Leptos bundle.
+Leptos renders the interface inside a webview. Dioxus Desktop is the native host. The desktop integration must package and load the Leptos WASM bundle through an explicit, versioned local asset/protocol adapter; it must not duplicate the Leptos screens in Dioxus RSX. The Dioxus-generated webview document is the runtime host; the Leptos crate exposes a Rust `wasm-bindgen` startup hook and does not depend on a checked-in HTML entrypoint. The current Dioxus shell is still only a host bootstrap and does not yet embed the Leptos bundle.
 
-Katang is not a DOM renderer or CSS compiler. The design adapter translates Katang's typed style, color, responsive, and transition values into Leptos-rendered style attributes/classes. Katang's host-driven timing contract remains owned by the UI/desktop host.
+Katang is not a DOM renderer or CSS compiler. The Rust design adapter translates Katang's typed values into renderer-facing style attributes; the Leptos view embeds the theme source from `src/theme.rs` rather than linking an external stylesheet. Browser rendering still uses the webview's CSS engine, but no standalone CSS source file is kept in the repository. Katang's host-driven timing contract remains owned by the UI/desktop host.
 
 ## Safety boundary
 
@@ -41,4 +41,5 @@ This PR establishes the Rust workspace crates, semantic design foundation, Lepto
 - `cargo check --locked --workspace --all-targets`
 - `cargo clippy --locked --workspace --all-targets -- -D warnings`
 - `cargo test --locked --workspace --all-targets`
-- Build the Leptos WASM target and verify the Dioxus host can load the packaged bundle on supported desktop platforms.
+- `cargo check --locked -p danai-ui --target wasm32-unknown-unknown`
+- Package the Leptos WASM module and verify the Dioxus host can load it through the local asset adapter on supported desktop platforms.
