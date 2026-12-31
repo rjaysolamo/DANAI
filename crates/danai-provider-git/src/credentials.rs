@@ -1,0 +1,256 @@
+//! Host-owned credential storage interfaces.
+//!
+//! The browser and domain layer never receive token values. Production hosts
+//! should inject an operating-system credential-store implementation. The
+//! in-memory implementation is intentionally volatile and useful for tests or
+//! ephemeral local sessions only.
+
+#![forbid(unsafe_code)]
+
+use danai_core::git::{ProviderId, RemoteId};
+use std::collections::HashMap;
+use std::error::Error;
+use std::fmt::{Debug, Display, Formatter};
+use std::sync::Mutex;
+use zeroize::Zeroizing;
+
+/// Credential purposes are separate so revoking one token does not overwrite
+/// another token belonging to the same provider account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CredentialPurpose {
+    AccessToken,
+    RefreshToken,
+}
+
+/// Non-secret reference to a credential owned by the native host.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct CredentialKey {
+    provider: ProviderId,
+    account: RemoteId,
+    purpose: CredentialPurpose,
+}
+
+impl CredentialKey {
+    #[must_use]
+    pub fn new(
+        provider: ProviderId,
+        account: RemoteId,
+        purpose: CredentialPurpose,
+    ) -> Self {
+        Self {
+            provider,
+            account,
+            purpose,
+        }
+    }
+
+    #[must_use]
+    pub fn provider(&self) -> &ProviderId {
+        &self.provider
+    }
+
+    #[must_use]
+    pub fn account(&self) -> &RemoteId {
+        &self.account
+    }
+
+    #[must_use]
+    pub const fn purpose(&self) -> CredentialPurpose {
+        self.purpose
+    }
+}
+
+/// A secret string that is zeroized when dropped and redacted from Debug output.
+pub struct SecretString(Zeroizing<String>);
+
+impl SecretString {
+    pub const MAX_BYTES: usize = 8 * 1024;
+
+    pub fn new(value: impl Into<String>) -> Result<Self, CredentialError> {
+        let value = value.into();
+        if value.is_empty()
+            || value.len() > Self::MAX_BYTES
+            || value.chars().any(char::is_control)
+        {
+            return Err(CredentialError::InvalidSecret);
+        }
+        Ok(Self(Zeroizing::new(value)))
+    }
+
+    #[must_use]
+    pub fn expose_secret(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+impl Debug for SecretString {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("SecretString([REDACTED])")
+    }
+}
+
+/// Errors returned by a host credential store. Messages never contain values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CredentialError {
+    InvalidSecret,
+    StoreUnavailable,
+    CredentialMissing,
+}
+
+impl Display for CredentialError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::InvalidSecret => "credential is empty, oversized, or contains control characters",
+            Self::StoreUnavailable => "host credential store is unavailable",
+            Self::CredentialMissing => "credential is not available",
+        })
+    }
+}
+
+impl Error for CredentialError {}
+
+/// Host-side credential custody. Implementations must never log secret values.
+pub trait CredentialStore: Send + Sync {
+    fn store(&self, key: CredentialKey, value: SecretString) -> Result<(), CredentialError>;
+
+    fn load(&self, key: &CredentialKey) -> Result<Option<SecretString>, CredentialError>;
+
+    fn remove(&self, key: &CredentialKey) -> Result<bool, CredentialError>;
+}
+
+/// Volatile credential store. No token is written to disk or serialized.
+/// Use an OS keychain/secret-service adapter for credentials that must survive
+/// a host restart.
+#[derive(Default)]
+pub struct InMemoryCredentialStore {
+    values: Mutex<HashMap<CredentialKey, SecretString>>,
+}
+
+impl InMemoryCredentialStore {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Removes access and refresh token references for one account.
+    pub fn disconnect(
+        &self,
+        provider: &ProviderId,
+        account: &RemoteId,
+    ) -> Result<(), CredentialError> {
+        let mut values = self
+            .values
+            .lock()
+            .map_err(|_| CredentialError::StoreUnavailable)?;
+        values.retain(|key, _| key.provider() != provider || key.account() != account);
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn account_count(&self) -> Result<usize, CredentialError> {
+        let values = self
+            .values
+            .lock()
+            .map_err(|_| CredentialError::StoreUnavailable)?;
+        Ok(values
+            .keys()
+            .map(|key| (key.provider().clone(), key.account().clone()))
+            .collect::<std::collections::HashSet<_>>()
+            .len())
+    }
+}
+
+impl CredentialStore for InMemoryCredentialStore {
+    fn store(&self, key: CredentialKey, value: SecretString) -> Result<(), CredentialError> {
+        let mut values = self
+            .values
+            .lock()
+            .map_err(|_| CredentialError::StoreUnavailable)?;
+        values.insert(key, value);
+        Ok(())
+    }
+
+    fn load(&self, key: &CredentialKey) -> Result<Option<SecretString>, CredentialError> {
+        let values = self
+            .values
+            .lock()
+            .map_err(|_| CredentialError::StoreUnavailable)?;
+        values
+            .get(key)
+            .map(|value| SecretString::new(value.expose_secret().to_owned()))
+            .transpose()
+    }
+
+    fn remove(&self, key: &CredentialKey) -> Result<bool, CredentialError> {
+        let mut values = self
+            .values
+            .lock()
+            .map_err(|_| CredentialError::StoreUnavailable)?;
+        Ok(values.remove(key).is_some())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn keys() -> (ProviderId, RemoteId, CredentialKey, CredentialKey) {
+        let provider = ProviderId::new("github").expect("provider");
+        let account = RemoteId::new("12345").expect("account");
+        let access = CredentialKey::new(
+            provider.clone(),
+            account.clone(),
+            CredentialPurpose::AccessToken,
+        );
+        let refresh = CredentialKey::new(
+            provider.clone(),
+            account.clone(),
+            CredentialPurpose::RefreshToken,
+        );
+        (provider, account, access, refresh)
+    }
+
+    #[test]
+    fn secrets_are_redacted_and_round_trip_only_through_store() {
+        let store = InMemoryCredentialStore::new();
+        let (_, _, access, _) = keys();
+        let secret = SecretString::new("synthetic-access-token").expect("valid token");
+
+        assert!(!format!("{secret:?}").contains("synthetic-access-token"));
+        store.store(access.clone(), secret).expect("store");
+        let loaded = store.load(&access).expect("load").expect("present");
+        assert_eq!(loaded.expose_secret(), "synthetic-access-token");
+        assert!(!format!("{loaded:?}").contains("synthetic-access-token"));
+    }
+
+    #[test]
+    fn disconnect_removes_all_token_purposes_for_one_account() {
+        let store = InMemoryCredentialStore::new();
+        let (provider, account, access, refresh) = keys();
+        store
+            .store(
+                access.clone(),
+                SecretString::new("access-token").expect("valid secret"),
+            )
+            .expect("store access");
+        store
+            .store(
+                refresh.clone(),
+                SecretString::new("refresh-token").expect("valid secret"),
+            )
+            .expect("store refresh");
+
+        store.disconnect(&provider, &account).expect("disconnect");
+
+        assert!(store.load(&access).expect("load").is_none());
+        assert!(store.load(&refresh).expect("load").is_none());
+        assert_eq!(store.account_count().expect("count"), 0);
+    }
+
+    #[test]
+    fn invalid_secrets_are_rejected_before_storage() {
+        assert!(SecretString::new("").is_err());
+        assert!(SecretString::new("bad\ntoken").is_err());
+        assert!(SecretString::new("x".repeat(SecretString::MAX_BYTES + 1)).is_err());
+    }
+}
