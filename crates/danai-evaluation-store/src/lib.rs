@@ -546,7 +546,7 @@ fn sandbox_evidence_digest(
 ) -> Result<String, EvaluationStoreError> {
     let bytes = serde_json::to_vec(evidence)?;
     let mut hasher = Sha256::new();
-    hasher.update(b"DANAI-SANDBOX-VERIFICATION-V1\\0");
+    hasher.update(b"DANAI-SANDBOX-VERIFICATION-V1\0");
     hasher.update((bytes.len() as u64).to_be_bytes());
     hasher.update(bytes);
     Ok(format!("{:x}", hasher.finalize()))
@@ -599,6 +599,9 @@ fn validate_sandbox_evidence(
     for check in &evidence.checks {
         validate_digest(&check.stdout_sha256)?;
         validate_digest(&check.stderr_sha256)?;
+        if check.success && (check.timed_out || check.exit_code != Some(0)) {
+            return Err(invalid("successful sandbox checks must have exit code zero and not time out"));
+        }
         if !checks.insert(check.check) {
             return Err(invalid("sandbox verification contains duplicate checks"));
         }
@@ -606,7 +609,7 @@ fn validate_sandbox_evidence(
     let all_passed = evidence
         .checks
         .iter()
-        .all(|check| check.success && !check.timed_out);
+        .all(|check| check.success && !check.timed_out && !check.output_truncated);
     if evidence.all_passed != all_passed {
         return Err(invalid("sandbox verification aggregate does not match its check results"));
     }
