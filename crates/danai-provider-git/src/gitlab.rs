@@ -73,6 +73,9 @@ impl GitLabProvider {
             .host_str()
             .ok_or_else(|| provider_error(GitProviderErrorKind::Validation))?
             .to_owned();
+        if bundle.issuer_host() != instance_host {
+            return Err(provider_error(GitProviderErrorKind::Validation));
+        }
         let instance_base_url = base.as_str().trim_end_matches('/').to_owned();
         let api_base_url = format!("{instance_base_url}/api/v4");
         let client = http_client()?;
