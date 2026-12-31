@@ -74,7 +74,7 @@ impl From<serde_json::Error> for EvaluationStoreError {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SandboxVerificationCheckKind {
     CargoFmt,
@@ -118,14 +118,6 @@ pub struct EvaluationStoreVerification {
     pub manifest_count: usize,
     pub run_count: usize,
     pub sandbox_verification_count: usize,
-    pub head_hash: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EvaluationStoreVerification {
-    pub record_count: u64,
-    pub manifest_count: usize,
-    pub run_count: usize,
     pub head_hash: String,
 }
 
