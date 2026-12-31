@@ -222,29 +222,40 @@ impl GitProviderHost {
     }
 
     pub fn refresh(&mut self, provider: &str) -> Result<AccountIdentity, String> {
-        let existing = self
-            .connected
-            .get(provider)
-            .ok_or_else(|| "Git provider account is not connected".to_owned())?;
+        let Some(existing) = self.connected.get(provider) else {
+            return Err("Git provider account is not connected".to_owned());
+        };
         let account = existing.account();
-        let config = self
-            .configs
-            .get(provider)
-            .ok_or_else(|| "Git provider is not configured on this host".to_owned())?;
         let refresh_key = CredentialKey::new(
             account.provider.clone(),
             account.remote_id.clone(),
             CredentialPurpose::RefreshToken,
         );
-        let refresh_token = self
-            .credentials
-            .load(&refresh_key)
-            .map_err(|_| "Host credential store is unavailable".to_owned())?
-            .ok_or_else(|| "Provider did not issue a refresh token; reconnect this account".to_owned())?;
-        let bundle = self
-            .token_client
-            .refresh(config, &refresh_token)
-            .map_err(|error| error.to_string())?;
+        let refresh_token = match self.credentials.load(&refresh_key) {
+            Ok(Some(token)) => token,
+            Ok(None) => {
+                self.invalidate_account(provider, &account);
+                return Err("Provider did not issue a refresh token; reconnect this account".to_owned());
+            }
+            Err(_) => return Err("Host credential store is unavailable".to_owned()),
+        };
+        let config = match self.configs.get(provider) {
+            Some(config) => config,
+            None => {
+                self.invalidate_account(provider, &account);
+                return Err("Git provider is not configured on this host".to_owned());
+            }
+        };
+        let bundle = match self.token_client.refresh(config, &refresh_token) {
+            Ok(bundle) => bundle,
+            Err(error) => {
+                if error.kind == danai_provider_git::OAuthErrorKind::ProviderRejected {
+                    self.invalidate_account(provider, &account);
+                    return Err("Provider rejected the refresh token; reconnect this account".to_owned());
+                }
+                return Err(error.to_string());
+            }
+        };
 
         let refreshed = match provider {
             "github" => {
@@ -268,6 +279,15 @@ impl GitProviderHost {
         let account = refreshed.account();
         self.connected.insert(provider.to_owned(), refreshed);
         Ok(account)
+    }
+
+    fn invalidate_account(&mut self, provider: &str, account: &AccountIdentity) {
+        self.connected.remove(provider);
+        let _ = disconnect_account(
+            self.credentials.as_ref(),
+            &account.provider,
+            &account.remote_id,
+        );
     }
 
     #[must_use]
