@@ -246,15 +246,13 @@ impl PlanOrchestrator {
                 started_at_unix_ms,
                 deadline_at_unix_ms,
             } = state
-            {
-                if *attempt == 0
+                && (*attempt == 0
                     || *attempt > checkpoint.limits.max_attempts_per_step
                     || started_at_unix_ms < &checkpoint.created_at_unix_ms
                     || deadline_at_unix_ms <= started_at_unix_ms
-                    || !checkpoint.steps.contains_key(id)
-                {
-                    return Err(OrchestrationError::InvalidCheckpoint);
-                }
+                    || !checkpoint.steps.contains_key(id))
+            {
+                return Err(OrchestrationError::InvalidCheckpoint);
             }
         }
         Ok(Self { checkpoint })
