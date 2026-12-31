@@ -107,30 +107,6 @@ fn App() -> Element {
                         }
                     }
                     section {
-                        class: "metrics-grid",
-                        article {
-                            class: "metric-card",
-                            span { class: "metric-label", "APPLICATION SOURCE" }
-                            strong { "Rust" }
-                            p { "UI composition, theme tokens, and application logic are authored in Rust." }
-                            span { class: "metric-foot", "01  /  SOURCE" }
-                        }
-                        article {
-                            class: "metric-card",
-                            span { class: "metric-label", "NATIVE HOST" }
-                            strong { "Ready" }
-                            p { "Dioxus has initialized the native desktop window." }
-                            span { class: "metric-foot", "02  /  DESKTOP" }
-                        }
-                        article {
-                            class: "metric-card",
-                            span { class: "metric-label", "LEPTOS BRIDGE" }
-                            strong { "Next" }
-                            p { "The Leptos WebAssembly bundle still needs to be loaded by this host." }
-                            span { class: "metric-foot", "03  /  INTEGRATION" }
-                        }
-                    }
-                    section {
                         class: "details-grid",
                         article {
                             class: "details-card",
