@@ -676,6 +676,54 @@ mod tests {
     }
 
     #[test]
+    fn returns_exact_patch_response_bytes_only_when_explicitly_requested() {
+        let input = b"Return a unified diff for src/lib.rs.".to_vec();
+        let rubric = br#"{"schema_version":1,"required_terms":["diff --git","src/lib.rs"],"forbidden_terms":[]}"#.to_vec();
+        let manifest = BenchmarkManifest::new(
+            "patch-output-test",
+            "1.0.0",
+            vec![BenchmarkTask {
+                id: "patch-task".to_owned(),
+                category: BenchmarkCategory::PatchCorrectness,
+                input_sha256: digest(&input),
+                rubric_sha256: digest(&rubric),
+                adversarial: false,
+            }],
+        )
+        .expect("valid patch manifest");
+        let fixture = BenchmarkFixture::new("patch-task", input, rubric)
+            .expect("valid patch fixture");
+        let fixtures = BenchmarkFixtureSet::new(&manifest, vec![fixture])
+            .expect("valid patch fixture set");
+        let output = "diff --git a/src/lib.rs b/src/lib.rs\n--- a/src/lib.rs\n+++ b/src/lib.rs";
+        let execution = run_benchmark_with_patch_outputs(
+            &client(output, FinishReason::Stop),
+            &manifest,
+            &fixtures,
+            &options(),
+            true,
+        )
+        .expect("patch benchmark");
+        assert_eq!(
+            execution.patch_outputs().get("patch-task"),
+            Some(&output.as_bytes().to_vec())
+        );
+        assert_eq!(
+            execution.run().results[0].response_sha256.as_deref(),
+            Some(digest(output.as_bytes()).as_str())
+        );
+
+        let regular_run = run_benchmark(
+            &client(output, FinishReason::Stop),
+            &manifest,
+            &fixtures,
+            &options(),
+        )
+        .expect("regular benchmark");
+        assert_eq!(regular_run.results[0].response_sha256.as_deref(), Some(digest(output.as_bytes()).as_str()));
+    }
+
+    #[test]
     fn schema_v2_scores_citation_precision_and_recall() {
         let rubric = r#"{"schema_version":2,"required_terms":["answer"],"forbidden_terms":[],"expected_citations":["docs/api.md","src/lib.rs"]}"#;
         let (manifest, fixtures) = manifest_and_fixtures(rubric);
