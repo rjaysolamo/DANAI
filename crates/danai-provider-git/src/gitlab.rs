@@ -18,7 +18,7 @@ use danai_core::git::{
 };
 use reqwest::blocking::Client;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::sync::Arc;
 use url::Url;
 
