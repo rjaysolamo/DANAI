@@ -1229,9 +1229,9 @@ version = "0.1.0"
 dependencies = [
  "danai-audit",
  "danai-patch",
- "danai-scope",
  "danai-planner",
  "danai-policy",
+ "danai-scope",
  "fs2",
  "libc",
  "rustix",
