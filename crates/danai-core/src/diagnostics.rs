@@ -145,8 +145,14 @@ impl DiagnosticReport {
         }
         for hypothesis in &self.hypotheses {
             validate_text(&hypothesis.statement)?;
-            validate_indices(&hypothesis.supporting_fact_indices, self.observed_facts.len())?;
-            validate_indices(&hypothesis.contradicting_fact_indices, self.observed_facts.len())?;
+            validate_indices(
+                &hypothesis.supporting_fact_indices,
+                self.observed_facts.len(),
+            )?;
+            validate_indices(
+                &hypothesis.contradicting_fact_indices,
+                self.observed_facts.len(),
+            )?
             for unknown in &hypothesis.unknowns {
                 validate_text(unknown)?;
             }
@@ -181,9 +187,10 @@ fn validate_digest(value: &str) -> Result<(), DiagnosticReportError> {
 
 fn validate_indices(indices: &[u16], upper_bound: usize) -> Result<(), DiagnosticReportError> {
     let mut unique = BTreeSet::new();
-    if indices.iter().any(|index| {
-        usize::from(*index) >= upper_bound || !unique.insert(*index)
-    }) {
+    if indices
+        .iter()
+        .any(|index| usize::from(*index) >= upper_bound || !unique.insert(*index))
+    {
         return Err(DiagnosticReportError::InvalidEvidenceReference);
     }
     Ok(())
@@ -214,7 +221,9 @@ mod tests {
                 confidence: DiagnosticConfidence::new(7_500).expect("valid confidence"),
                 supporting_fact_indices: vec![0],
                 contradicting_fact_indices: Vec::new(),
-                unknowns: vec!["The complete compiler diagnostic has not been inspected.".to_owned()],
+                unknowns: vec![
+                    "The complete compiler diagnostic has not been inspected.".to_owned(),
+                ],
             }],
             remediation_steps: vec!["Inspect the pinned compiler diagnostic.".to_owned()],
             limitations: vec!["The hypothesis is not yet confirmed.".to_owned()],
