@@ -34,10 +34,7 @@ pub(crate) fn complete_chat(
 
     if let Some(context) = repository_context.as_ref() {
         for file in &context.files {
-            let source_uri = format!(
-                "repo://{}/{}",
-                context.revision, file.content_hash
-            );
+            let source_uri = format!("repo://{}/{}", context.revision, file.content_hash);
             policy
                 .authorize_external_source_processing(
                     "openai",
