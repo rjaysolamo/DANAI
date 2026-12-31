@@ -1184,6 +1184,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "danai-scope"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+]
+[[package]]
 name = "danai-task-store"
 version = "0.1.0"
 dependencies = [
@@ -1223,6 +1231,7 @@ dependencies = [
  "danai-patch",
  "danai-planner",
  "danai-policy",
+ "danai-scope",
  "fs2",
  "libc",
  "rustix",

@@ -8,7 +8,9 @@
 
 use danai_audit::{AuditEvent, AuditEventKind, AuditLog, AuditOutcome};
 use danai_patch::{MAX_PATCH_FILES, PatchApplicationBinding, PatchApplicationResult};
+use danai_scope::{Capability, TaskScope};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::fmt::{Display, Formatter};
@@ -48,6 +50,7 @@ impl WorkspaceBinding {
 pub enum WorkspaceErrorKind {
     UnsupportedPlatform,
     InvalidBinding,
+    ScopeDenied,
     InvalidRoot,
     InvalidPath,
     Io,
@@ -396,6 +399,7 @@ mod linux {
         root: OwnedFd,
         binding: WorkspaceBinding,
         display_path: PathBuf,
+        root_digest: String,
         invalid: bool,
     }
 
@@ -460,16 +464,25 @@ mod linux {
                 ));
             }
 
+            let root_identity = format!("{}:{}", metadata.st_dev, metadata.st_ino);
+            let root_digest = format!("{:x}", Sha256::digest(root_identity.as_bytes()));
             Ok(Self {
                 root,
                 binding,
                 display_path: path.to_path_buf(),
+                root_digest,
                 invalid: false,
             })
         }
 
         pub fn binding(&self) -> &WorkspaceBinding {
             &self.binding
+        }
+
+        /// SHA-256 identity of the retained directory inode (device and inode).
+        /// Scope creation must bind this value, not the display path.
+        pub fn root_digest(&self) -> &str {
+            &self.root_digest
         }
 
         /// A display-only path. Operations never resolve paths through it.
@@ -730,6 +743,62 @@ mod linux {
             applied
         }
 
+        /// Reads a file only when the task scope authorizes repository access
+        /// and the exact path. The retained root capability still performs the
+        /// race-resistant, no-follow filesystem resolution.
+        pub fn read_file_scoped(
+            &self,
+            scope: &TaskScope,
+            path: &str,
+            max_bytes: usize,
+        ) -> Result<Vec<u8>, WorkspaceError> {
+            scope.validate().map_err(|error| {
+                WorkspaceError::new(WorkspaceErrorKind::ScopeDenied, error.to_string())
+            })?;
+            if scope.task_id != self.binding.task_id
+                || scope.repository_revision != self.binding.base_revision
+                || scope.repository_root_digest != self.root_digest
+                || !scope.allows(Capability::ReadRepository)
+                || !scope.allows_path(path).unwrap_or(false)
+            {
+                return Err(WorkspaceError::new(
+                    WorkspaceErrorKind::ScopeDenied,
+                    "task scope does not authorize this workspace read",
+                ));
+            }
+            self.read_file(path, max_bytes)
+        }
+
+        /// Applies a patch only when the task scope grants patch application
+        /// and every changed path is within the scope. Existing patch approval,
+        /// workspace binding, and filesystem transaction checks still apply.
+        pub fn apply_patch_result_scoped(
+            &mut self,
+            scope: &TaskScope,
+            source_files: &std::collections::BTreeMap<String, String>,
+            result: &PatchApplicationResult,
+            patch_binding: &PatchApplicationBinding,
+        ) -> Result<(), WorkspaceError> {
+            scope.validate().map_err(|error| {
+                WorkspaceError::new(WorkspaceErrorKind::ScopeDenied, error.to_string())
+            })?;
+            if scope.task_id != self.binding.task_id
+                || scope.repository_revision != self.binding.base_revision
+                || scope.repository_root_digest != self.root_digest
+                || !scope.allows(Capability::ApplyPatch)
+                || result
+                    .changed_paths()
+                    .iter()
+                    .any(|path| !scope.allows_path(path).unwrap_or(false))
+            {
+                return Err(WorkspaceError::new(
+                    WorkspaceErrorKind::ScopeDenied,
+                    "task scope does not authorize this patch application",
+                ));
+            }
+            self.apply_patch_result(source_files, result, patch_binding)
+        }
+
         /// Reads one bounded regular file beneath the retained root capability.
         /// Symlinks, hard-linked files, and special files are rejected.
         pub fn read_file(&self, path: &str, max_bytes: usize) -> Result<Vec<u8>, WorkspaceError> {
@@ -818,6 +887,31 @@ impl WorkspaceRoot {
         ))
     }
 
+    pub fn read_file_scoped(
+        &self,
+        _scope: &TaskScope,
+        _path: &str,
+        _max_bytes: usize,
+    ) -> Result<Vec<u8>, WorkspaceError> {
+        Err(WorkspaceError::new(
+            WorkspaceErrorKind::UnsupportedPlatform,
+            "scoped reads require Linux openat2 support",
+        ))
+    }
+
+    pub fn apply_patch_result_scoped(
+        &mut self,
+        _scope: &TaskScope,
+        _source_files: &std::collections::BTreeMap<String, String>,
+        _result: &PatchApplicationResult,
+        _patch_binding: &PatchApplicationBinding,
+    ) -> Result<(), WorkspaceError> {
+        Err(WorkspaceError::new(
+            WorkspaceErrorKind::UnsupportedPlatform,
+            "scoped patch materialization requires Linux openat2 support",
+        ))
+    }
+
     pub fn apply_patch_result_audited(
         &mut self,
         _source_files: &std::collections::BTreeMap<String, String>,
@@ -847,6 +941,7 @@ impl WorkspaceRoot {
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
+    use danai_scope::{PathRule, ResourceLimits};
     use std::fs;
     use std::os::unix::fs::symlink;
     use std::path::PathBuf;
@@ -881,6 +976,91 @@ mod tests {
             base_revision: "base-1".to_owned(),
             workspace_id: "workspace-1".to_owned(),
         }
+    }
+
+    fn task_scope(capabilities: &[Capability], root_digest: &str) -> TaskScope {
+        TaskScope {
+            schema_version: danai_scope::SCOPE_SCHEMA_VERSION,
+            task_id: "task-1".to_owned(),
+            plan_digest: "a".repeat(64),
+            repository_revision: "base-1".to_owned(),
+            repository_root_digest: root_digest.to_owned(),
+            objective: "Read a scoped workspace file".to_owned(),
+            allowed_paths: vec![PathRule {
+                path: "src".to_owned(),
+                include_descendants: true,
+            }],
+            denied_paths: vec![PathRule {
+                path: "src/secrets".to_owned(),
+                include_descendants: true,
+            }],
+            capabilities: capabilities.iter().copied().collect(),
+            limits: ResourceLimits {
+                wall_time_seconds: 60,
+                tool_calls: 10,
+                model_calls: 0,
+                model_tokens: 0,
+                files: 10,
+                context_bytes: 4096,
+                patch_bytes: 4096,
+                workers: 1,
+                output_bytes: 4096,
+                disk_bytes: 4096,
+                memory_bytes: 1024 * 1024,
+                processes: 4,
+            },
+        }
+    }
+
+    #[test]
+    fn scoped_read_enforces_capability_path_and_task_binding() {
+        let temp = TempDir::new();
+        fs::create_dir(temp.0.join("src")).expect("create src");
+        fs::create_dir(temp.0.join("src/secrets")).expect("create secrets");
+        fs::write(temp.0.join("src/lib.rs"), b"safe").expect("write source");
+        fs::write(temp.0.join("src/secrets/key.pem"), b"secret").expect("write secret");
+        let root = WorkspaceRoot::open(&temp.0, binding()).expect("open root");
+        let scope = task_scope(&[Capability::ReadRepository], root.root_digest());
+        assert_eq!(
+            root.read_file_scoped(&scope, "src/lib.rs", 128)
+                .expect("scoped read"),
+            b"safe"
+        );
+        assert_eq!(
+            root.read_file_scoped(&scope, "src/secrets/key.pem", 128)
+                .expect_err("denied secret")
+                .kind,
+            WorkspaceErrorKind::ScopeDenied
+        );
+        assert_eq!(
+            root.read_file_scoped(&scope, "outside.txt", 128)
+                .expect_err("outside scope")
+                .kind,
+            WorkspaceErrorKind::ScopeDenied
+        );
+        let no_read = task_scope(&[Capability::ProposePatch], root.root_digest());
+        assert_eq!(
+            root.read_file_scoped(&no_read, "src/lib.rs", 128)
+                .expect_err("missing capability")
+                .kind,
+            WorkspaceErrorKind::ScopeDenied
+        );
+        let mut mismatched = task_scope(&[Capability::ReadRepository], root.root_digest());
+        mismatched.task_id = "other-task".to_owned();
+        assert_eq!(
+            root.read_file_scoped(&mismatched, "src/lib.rs", 128)
+                .expect_err("wrong task")
+                .kind,
+            WorkspaceErrorKind::ScopeDenied
+        );
+        let mut wrong_root = task_scope(&[Capability::ReadRepository], root.root_digest());
+        wrong_root.repository_root_digest = "c".repeat(64);
+        assert_eq!(
+            root.read_file_scoped(&wrong_root, "src/lib.rs", 128)
+                .expect_err("wrong root")
+                .kind,
+            WorkspaceErrorKind::ScopeDenied
+        );
     }
 
     #[test]
