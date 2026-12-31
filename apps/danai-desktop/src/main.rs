@@ -212,13 +212,13 @@ fn send_prompt(
     repository_signals: RepositorySignals,
     mut activity: Signal<String>,
     mut busy: Signal<bool>,
-    mut external_processing_approved: Signal<bool>,
+    mut external_processing_approval: Signal<bool>,
 ) {
     let repository_context = repository_signals.context;
     let repository_busy = repository_signals.busy;
     let share_repository_context = repository_signals.share_context;
     let draft = prompt.read().trim().to_owned();
-    let external_processing_approved = external_processing_approved();
+    let external_processing_approved = external_processing_approval();
     if draft.is_empty() || busy() || repository_busy() {
         return;
     }
@@ -250,7 +250,7 @@ fn send_prompt(
 
     // Consent authorizes one outbound request only. It is consumed before
     // starting the provider worker so later requests require fresh approval.
-    external_processing_approved.set(false);
+    external_processing_approval.set(false);
     messages.write().push(ChatMessage {
         role: MessageRole::User,
         content: draft,
