@@ -29,7 +29,9 @@ async fn check_host(endpoint: &str, token: &str) -> Result<(), String> {
 
     let endpoint = validate_endpoint(endpoint)?;
     if token.len() < 32 || token.len() > 256 || token.chars().any(char::is_control) {
-        return Err("Enter the 32–256 byte session token printed/configured for the DANAI host.".to_owned());
+        return Err(
+            "Enter the 32–256 byte session token printed/configured for the DANAI host.".to_owned(),
+        );
     }
 
     let window = web_sys::window().ok_or_else(|| "Browser window is unavailable.".to_owned())?;
@@ -37,9 +39,8 @@ async fn check_host(endpoint: &str, token: &str) -> Result<(), String> {
     request_init.set_method("GET");
     request_init.set_mode(RequestMode::Cors);
 
-    let request =
-        Request::new_with_str_and_init(&format!("{endpoint}/v1/health"), &request_init)
-            .map_err(js_error)?;
+    let request = Request::new_with_str_and_init(&format!("{endpoint}/v1/health"), &request_init)
+        .map_err(js_error)?;
     request
         .headers()
         .set("x-danai-session-token", token)
@@ -68,7 +69,10 @@ fn validate_endpoint(endpoint: &str) -> Result<String, String> {
         "Use a local http://127.0.0.1:PORT or http://localhost:PORT endpoint.".to_owned()
     })?;
     if authority.contains(['/', '?', '#', '@']) {
-        return Err("The host endpoint must not contain a path, query, fragment, or credentials.".to_owned());
+        return Err(
+            "The host endpoint must not contain a path, query, fragment, or credentials."
+                .to_owned(),
+        );
     }
     let (host, port) = authority
         .rsplit_once(':')
