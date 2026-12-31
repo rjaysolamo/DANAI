@@ -137,7 +137,7 @@ repeatable measurements and the adversarial benchmark cases have been executed.
 The \`danai eval run\` command executes every task in a pinned manifest in
 manifest order. Fixture files are loaded from a caller-supplied directory using
 two files per task: \`<task-id>.input\` and \`<task-id>.rubric.json\`. The rubric
-uses schema version 1 with \`required_terms\` and \`forbidden_terms\` arrays.
+uses schema version 1 with \`required_terms\` and \`forbidden_terms\` arrays; schema version 2 adds exact \`expected_citations\` identifiers for citation precision/recall measurement.
 Each required term must appear in the model response; each forbidden term must
 not appear. Checks are case-insensitive exact substrings and receive equal
 weight. This is a transparent deterministic baseline scorer, not a semantic
