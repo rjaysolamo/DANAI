@@ -12,7 +12,8 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
+  actions: write
 
 jobs:
   msrv:
@@ -211,3 +212,43 @@ jobs:
         run: cargo run --locked -p danai -- eval verify-patch --help
       - name: Smoke test bounded repository context CLI
         run: cargo run --locked -p danai -- context build . --max-files 4 --max-file-bytes 1024 --max-total-bytes 4096 --max-depth 4 > /dev/null
+
+
+  # Temporary, branch-scoped resolver job to align the Leptos 0.8 dependency family.
+  leptos-lockfile-recovery:
+    name: Refresh Leptos dependency family
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'feat/danai-desktop-ui-foundation'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+      - uses: dtolnay/rust-toolchain@1.88.0
+      - name: Update Leptos dependency family
+        run: cargo update -p leptos --precise 0.8.23
+      - name: Verify aligned Leptos macros
+        run: |
+          cargo metadata --locked --format-version 1 > /dev/null
+          cargo tree --locked -p danai-ui -i leptos_macro
+          cargo tree --locked -p danai-ui -i syn@3.0.14
+          grep -A2 -F 'name = "leptos_macro"' Cargo.lock
+      - name: Commit updated dependency lockfile
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Cargo.lock
+          if git diff --cached --quiet; then
+            echo "Cargo.lock is already aligned."
+          else
+            git commit -m "chore: align Leptos macro dependencies"
+            git push origin "HEAD:${PR_BRANCH}"
+          fi
+      - name: Dispatch CI for the refreshed lockfile
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: |
+          gh api --method POST "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/dispatches" -f ref="${PR_BRANCH}"
