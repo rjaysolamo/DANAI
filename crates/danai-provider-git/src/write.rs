@@ -7,9 +7,7 @@ use danai_core::git::{
     CreateBranchRequest, CreateChangeRequest, CreateCommitRequest, GitProviderError,
     GitProviderErrorKind, ProviderId, RemoteId,
 };
-use danai_policy::{
-    GitWriteAction, GitWriteAuthorization, GitWriteRequest,
-};
+use danai_policy::{GitWriteAction, GitWriteAuthorization, GitWriteRequest};
 use sha2::{Digest, Sha256};
 use std::time::{SystemTime, UNIX_EPOCH};
 
