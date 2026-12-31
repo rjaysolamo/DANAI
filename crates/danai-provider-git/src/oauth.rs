@@ -419,6 +419,14 @@ impl OAuthTokenBundle {
         &self.metadata
     }
 
+    pub(crate) fn provider_id(&self) -> &ProviderId {
+        &self.provider
+    }
+
+    pub(crate) fn expose_access_token(&self) -> &str {
+        self.access_token.expose_secret()
+    }
+
     /// Stores credentials under a provider/account key. If writing a refresh
     /// token fails, the newly written access token is removed as rollback.
     pub fn store(
