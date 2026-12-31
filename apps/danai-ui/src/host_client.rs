@@ -161,8 +161,8 @@ pub fn start_oauth(
             if !valid_authorization_url(&authorization.authorization_url, &provider) {
                 let _ = popup.close();
                 on_result(Err(
-                        "The OAuth authorization URL failed validation.".to_owned()
-                    ));
+                    "The OAuth authorization URL failed validation.".to_owned()
+                ));
                 return;
             }
             match popup.location().set_href(&authorization.authorization_url) {
