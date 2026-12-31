@@ -8,12 +8,12 @@
 #![forbid(unsafe_code)]
 
 use danai_core::git::{ProviderId, RemoteId};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::error::Error;
 use std::fmt::{Debug, Display, Formatter};
 use std::sync::Mutex;
 use zeroize::Zeroizing;
-use serde::{Deserialize, Serialize};
 
 /// Credential purposes are separate so revoking one token does not overwrite
 /// another token belonging to the same provider account.
@@ -226,7 +226,6 @@ impl CredentialStore for InMemoryCredentialStore {
     }
 }
 
-
 /// Persistent credential store backed by the operating system's secure vault.
 ///
 /// Uses macOS Keychain, Windows Credential Manager, and the freedesktop.org
@@ -238,7 +237,9 @@ pub struct OsCredentialStore {
 
 impl Default for OsCredentialStore {
     fn default() -> Self {
-        Self { operation_lock: Mutex::new(()) }
+        Self {
+            operation_lock: Mutex::new(()),
+        }
     }
 }
 
@@ -252,14 +253,14 @@ impl OsCredentialStore {
 
     fn entry(key: &CredentialKey) -> Result<keyring::Entry, CredentialError> {
         let username = format!("{}:{}", key.provider().as_str(), key.account().as_str());
-        keyring::Entry::new(Self::SERVICE, &username)
-            .map_err(|_| CredentialError::StoreUnavailable)
+        keyring::Entry::new(Self::SERVICE, &username).map_err(|_| CredentialError::StoreUnavailable)
     }
 
     fn read_bundle(entry: &keyring::Entry) -> Result<StoredTokenBundle, CredentialError> {
         match entry.get_password() {
-            Ok(serialized) => serde_json::from_str(&serialized)
-                .map_err(|_| CredentialError::StoreUnavailable),
+            Ok(serialized) => {
+                serde_json::from_str(&serialized).map_err(|_| CredentialError::StoreUnavailable)
+            }
             Err(keyring::Error::NoEntry) => Ok(StoredTokenBundle::default()),
             Err(_) => Err(CredentialError::StoreUnavailable),
         }
@@ -300,7 +301,10 @@ struct StoredTokenBundle {
 
 impl CredentialStore for OsCredentialStore {
     fn store(&self, key: CredentialKey, value: SecretString) -> Result<(), CredentialError> {
-        let _guard = self.operation_lock.lock().map_err(|_| CredentialError::StoreUnavailable)?;
+        let _guard = self
+            .operation_lock
+            .lock()
+            .map_err(|_| CredentialError::StoreUnavailable)?;
         let entry = Self::entry(&key)?;
         let mut bundle = Self::read_bundle(&entry)?;
         match key.purpose() {
