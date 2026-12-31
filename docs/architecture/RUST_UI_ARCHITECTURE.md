@@ -2,44 +2,50 @@
 
 ## Product decision
 
-DANAI's product UI is Rust-first. The former static HTML/CSS/JavaScript preview has been removed. The Leptos UI source, WASM startup hook, and theme are authored in Rust; there is no checked-in `index.html` or `.css` source file.
+DANAI's product UI is Rust-first. The former static HTML/CSS/JavaScript preview has been removed. The Leptos UI source, WASM startup hook, and desktop theme are authored in Rust; there is no checked-in index.html or standalone .css source file.
 
-- **Leptos** owns UI components, view composition, state, and interaction logic.
-- **Katang** supplies renderer-independent typed design primitives and animation values. DANAI's semantic palette and reusable styles live in `danai-design`; UI code must consume this design layer rather than duplicate design tokens.
-- **Dioxus Desktop** owns the native desktop process, window lifecycle, platform integration, and packaged application boundary.
-- **DANAI application/domain crates** remain the source of task, policy, approval, verification, and audit truth.
+- Leptos owns the long-term UI component and application view layer.
+- Dioxus Desktop owns the native desktop process, window lifecycle, platform integration, and the current native workspace shell.
+- Katang supplies renderer-independent typed design primitives and animation values. DANAI's semantic palette and reusable styles live in danai-design; UI code must consume this design layer rather than duplicate design tokens.
+- DANAI application/domain crates remain the source of task, policy, approval, verification, and audit truth.
 
 ## Workspace layout
 
-- `crates/danai-design`: semantic tokens and reusable style values built on Katang.
-- `apps/danai-ui`: Leptos Rust UI, compiled to WebAssembly for the webview renderer.
-- `apps/danai-desktop`: Dioxus Desktop native host.
-- Existing `crates/*`: backend and domain capabilities.
+- crates/danai-design: semantic tokens and reusable style values built on Katang.
+- apps/danai-ui: Leptos Rust UI, compiled to WebAssembly for the webview renderer.
+- apps/danai-desktop: Dioxus Desktop native host and Rust-authored workspace interface.
+- Existing crates/*: backend and domain capabilities.
 
 ## Rendering boundary
 
-Leptos renders the interface inside a webview. Dioxus Desktop is the native host. The desktop integration must package and load the Leptos WASM bundle through an explicit, versioned local asset/protocol adapter; it must not duplicate the Leptos screens in Dioxus RSX. The Dioxus-generated webview document is the runtime host; the Leptos crate exposes a Rust `wasm-bindgen` startup hook and does not depend on a checked-in HTML entrypoint. The current Dioxus shell is still only a host bootstrap and does not yet embed the Leptos bundle.
+Leptos renders the interface inside a webview. Dioxus Desktop is the native host. The desktop integration must package and load the Leptos WASM bundle through an explicit, versioned local asset/protocol adapter; it must not duplicate the Leptos screens in Dioxus RSX. The current desktop workspace is an interactive Dioxus-native shell while the Leptos asset bridge remains a separate integration milestone. The Dioxus-generated webview document is the runtime host; the Leptos crate exposes a Rust wasm-bindgen startup hook and does not depend on a checked-in HTML entrypoint.
 
-Katang is not a DOM renderer or CSS compiler. The Rust design adapter translates Katang's typed values into renderer-facing style attributes; the Leptos view embeds the theme source from `src/theme.rs` rather than linking an external stylesheet. Browser rendering still uses the webview's CSS engine, but no standalone CSS source file is kept in the repository. Katang's host-driven timing contract remains owned by the UI/desktop host.
+Katang is not a DOM renderer or CSS compiler. The Rust design adapter translates Katang's typed values into renderer-facing style attributes. The desktop and Leptos theme sources are embedded in Rust rather than linked as external stylesheets. Browser rendering still uses the webview CSS engine, but no standalone CSS source file is kept in the repository.
+
+## Workspace interaction and provider boundaries
+
+The Dioxus desktop shell follows a three-pane engineering workspace: project/Git/DevOps navigation, repository/session context, and an assistant conversation with a persistent composer. Sidebar navigation and the local conversation are interactive. GitHub and GitLab repository URLs are validated and may be pinned to the current local session UI.
+
+This UI-only repository attachment does not clone, fetch, scan, or read remote source. The current chat stores messages only in in-memory local session state and does not invoke a model provider. GitHub and GitLab connection controls are setup affordances only; OAuth authorization, callback handling, account identity, token storage, provider API adapters, remote repository operations, and model runtime integration are not implemented by the UI shell. Do not display a provider or repository as connected until the backend has completed and verified that operation.
 
 ## Safety boundary
 
-The UI is a presentation client, not an authorization engine. It may display policy decisions and collect operator intent, but the Rust application/policy layer must validate approval artifacts and enforce authorization before any side effect. Repository scanning, patch application, tool invocation, verification, and remote Git actions must never run directly from view components.
+The UI is a presentation client, not an authorization engine. It may display policy decisions and collect operator intent, but the Rust application/policy layer must validate approval artifacts and enforce authorization before any side effect. Repository scanning, patch application, tool invocation, verification, OAuth token handling, and remote Git actions must never run directly from view components.
 
 ## In-product architecture view
 
-The Leptos navigation includes an **Architecture** view. It presents the current `apps/`, `crates/`, and `docs/architecture/` structure, lists the workspace crates from the root `Cargo.toml`, and summarizes the Leptos, Dioxus Desktop, Katang, and backend responsibility boundaries. This is a checked-in workspace inventory for orientation, not a live filesystem browser; keep its crate inventory aligned with Cargo workspace membership when adding or removing crates.
+The Leptos navigation includes an Architecture view. It presents the current apps/, crates/, and docs/architecture/ structure and summarizes the Leptos, Dioxus Desktop, Katang, and backend responsibility boundaries. Keep its workspace inventory aligned with Cargo workspace membership when adding or removing crates.
 
 ## Current status
 
-This PR establishes the Rust workspace crates, semantic design foundation, Leptos application scaffold, and Dioxus desktop host bootstrap. The Leptos UI currently uses clearly marked sample data. It does not claim live task persistence, host connectivity, policy decisions, worker results, or audit verification.
+The project has a Rust-native Leptos UI scaffold and an interactive Dioxus desktop workspace shell. The native shell supports local navigation, local message display, GitHub/GitLab URL validation, and repository context pinned in the current in-memory session. It does not claim live OAuth authorization, remote repository access, AI responses, task execution, policy decisions, worker results, or audit verification. The Leptos WebAssembly bundle is not yet loaded by the Dioxus host.
 
 ## Validation required before merge
 
-- `cargo fmt --all -- --check`
-- `cargo metadata --locked --format-version 1`
-- `cargo check --locked --workspace --all-targets`
-- `cargo clippy --locked --workspace --all-targets -- -D warnings`
-- `cargo test --locked --workspace --all-targets`
-- `cargo check --locked -p danai-ui --target wasm32-unknown-unknown`
+- cargo fmt --all -- --check
+- cargo metadata --locked --format-version 1
+- cargo check --locked --workspace --all-targets
+- cargo clippy --locked --workspace --all-targets -- -D warnings
+- cargo test --locked --workspace --all-targets
+- cargo check --locked -p danai-ui --target wasm32-unknown-unknown
 - Package the Leptos WASM module and verify the Dioxus host can load it through the local asset adapter on supported desktop platforms.

@@ -6,141 +6,575 @@ use dioxus::desktop::{Config, WindowBuilder};
 use dioxus::prelude::*;
 
 fn main() {
-    let desktop_config = Config::new().with_window(WindowBuilder::new().with_title("DANAI"));
+    let config = Config::new().with_window(WindowBuilder::new().with_title("DANAI"));
+    LaunchBuilder::desktop().with_cfg(config).launch(App);
+}
 
-    LaunchBuilder::desktop()
-        .with_cfg(desktop_config)
-        .launch(App);
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Provider {
+    GitHub,
+    GitLab,
+}
+
+impl Provider {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::GitHub => "GitHub",
+            Self::GitLab => "GitLab",
+        }
+    }
+
+    const fn symbol(self) -> &'static str {
+        match self {
+            Self::GitHub => "GH",
+            Self::GitLab => "GL",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RepositoryLink {
+    provider: Provider,
+    slug: String,
+    url: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MessageRole {
+    User,
+    Workspace,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ChatMessage {
+    role: MessageRole,
+    content: String,
+}
+
+fn parse_repository_url(input: &str) -> Result<RepositoryLink, String> {
+    let value = input.trim();
+    if value.is_empty() {
+        return Err("Paste a GitHub or GitLab repository URL first.".to_owned());
+    }
+    if value.len() > 2_048 || value.chars().any(char::is_control) {
+        return Err("The repository URL is too long or contains invalid characters.".to_owned());
+    }
+
+    let value = value.trim_end_matches('/');
+    let value = value.strip_suffix(".git").unwrap_or(value);
+    let rest = value
+        .strip_prefix("https://")
+        .ok_or_else(|| "Use an HTTPS GitHub or GitLab repository URL.".to_owned())?;
+    let (host, path) = rest
+        .split_once('/')
+        .ok_or_else(|| "The URL must include an owner or group and repository name.".to_owned())?;
+
+    if path.contains(['?', '#', '@', ':']) {
+        return Err(
+            "Query strings, fragments, ports, and embedded credentials are not accepted."
+                .to_owned(),
+        );
+    }
+
+    let segments: Vec<&str> = path.split('/').collect();
+    if segments.len() < 2
+        || segments.iter().any(|segment| {
+            segment.is_empty()
+                || matches!(*segment, "." | "..")
+                || !segment.chars().all(|character| {
+                    character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.')
+                })
+        })
+    {
+        return Err(
+            "The repository path contains an invalid owner, group, or project name.".to_owned(),
+        );
+    }
+
+    let provider = match host {
+        "github.com" if segments.len() == 2 => Provider::GitHub,
+        "gitlab.com" => Provider::GitLab,
+        "github.com" => {
+            return Err("GitHub URLs must use the owner/repository format.".to_owned());
+        }
+        _ => {
+            return Err(
+                "Only github.com and gitlab.com URLs are supported in this preview.".to_owned(),
+            );
+        }
+    };
+
+    let slug = segments.join("/");
+    Ok(RepositoryLink {
+        provider,
+        url: format!("https://{host}/{slug}"),
+        slug,
+    })
+}
+
+fn send_prompt(
+    mut prompt: Signal<String>,
+    mut messages: Signal<Vec<ChatMessage>>,
+    mut repository: Signal<Option<RepositoryLink>>,
+    mut activity: Signal<String>,
+) {
+    let draft = prompt.read().trim().to_owned();
+    if draft.is_empty() {
+        return;
+    }
+
+    messages.write().push(ChatMessage {
+        role: MessageRole::User,
+        content: draft.clone(),
+    });
+
+    if draft.starts_with("https://github.com/") || draft.starts_with("https://gitlab.com/") {
+        match parse_repository_url(&draft) {
+            Ok(link) => {
+                repository.set(Some(link.clone()));
+                activity.set(format!("{} added to this local session.", link.slug));
+                messages.write().push(ChatMessage {
+                    role: MessageRole::Workspace,
+                    content: format!(
+                        "Repository URL added: {}. This preview has not cloned or fetched the remote repository.",
+                        link.url
+                    ),
+                });
+            }
+            Err(error) => messages.write().push(ChatMessage {
+                role: MessageRole::Workspace,
+                content: error,
+            }),
+        }
+    } else {
+        messages.write().push(ChatMessage {
+            role: MessageRole::Workspace,
+            content: "Your message is visible in this local session. The DANAI model runtime is not connected yet, so no AI response or repository action has been performed.".to_owned(),
+        });
+        activity.set("Message saved in the local preview.".to_owned());
+    }
+
+    prompt.set(String::new());
+}
+
+#[component]
+fn SidebarItem(
+    label: &'static str,
+    glyph: &'static str,
+    selected: bool,
+    on_select: EventHandler<()>,
+) -> Element {
+    rsx! {
+        button {
+            class: if selected { "side-item selected" } else { "side-item" },
+            onclick: move |_| on_select.call(()),
+            span { class: "side-glyph", "{glyph}" }
+            span { "{label}" }
+        }
+    }
+}
+
+#[component]
+fn MessageBubble(message: ChatMessage) -> Element {
+    let is_user = message.role == MessageRole::User;
+    rsx! {
+        div {
+            class: if is_user { "message-row user-message" } else { "message-row workspace-message" },
+            div { class: "message-avatar", if is_user { "YOU" } else { "D" } }
+            div {
+                class: "message-body",
+                span { class: "message-author", if is_user { "YOU" } else { "DANAI WORKSPACE" } }
+                p { "{message.content}" }
+            }
+        }
+    }
+}
+
+#[component]
+fn RepositoryCard(repository: RepositoryLink, on_remove: EventHandler<()>) -> Element {
+    rsx! {
+        div {
+            class: "repository-context-card",
+            div { class: "repo-provider-mark", "{repository.provider.symbol()}" }
+            div {
+                class: "repo-context-copy",
+                strong { "{repository.slug}" }
+                span { "{repository.provider.label()} · URL added to session" }
+            }
+            button {
+                class: "icon-button",
+                title: "Remove repository from this session",
+                onclick: move |_| on_remove.call(()),
+                "×"
+            }
+        }
+    }
 }
 
 #[component]
 fn App() -> Element {
+    let mut active_section = use_signal(|| "Staging".to_owned());
+    let mut prompt = use_signal(String::new);
+    let mut repository_url = use_signal(String::new);
+    let mut repository = use_signal(|| None::<RepositoryLink>);
+    let mut messages = use_signal(Vec::<ChatMessage>::new);
+    let mut provider_dialog = use_signal(|| None::<Provider>);
+    let mut activity =
+        use_signal(|| "Paste a GitHub or GitLab URL to add repository context.".to_owned());
+
     rsx! {
         style { "{theme::STYLE_SHEET}" }
         main {
-            class: "app-window",
+            class: "workspace-app",
             style: theme::CSS_VARIABLES,
-            aside {
-                class: "sidebar",
+            header {
+                class: "app-toolbar",
                 div {
-                    class: "brand",
+                    class: "toolbar-brand",
                     div { class: "brand-mark", "D" }
-                    div {
-                        class: "brand-copy",
-                        strong { "DANAI" }
-                        span { "ENGINEERING WORKSPACE" }
+                    strong { "DANAI" }
+                    span { class: "brand-divider" }
+                    span { class: "toolbar-workspace-label", "ENGINEERING WORKSPACE" }
+                }
+                div {
+                    class: "project-tab-strip",
+                    div { class: "project-tab active-tab", span { class: "tab-dot" } "Workspace" }
+                    if let Some(link) = repository.read().clone() {
+                        div { class: "project-tab", span { class: "provider-tab-mark", "{link.provider.symbol()}" } "{link.slug}" }
+                    }
+                    button {
+                        class: "new-tab-button",
+                        title: "New session",
+                        onclick: move |_| {
+                            messages.set(Vec::new());
+                            activity.set("New local session started.".to_owned());
+                        },
+                        "+"
                     }
                 }
                 div {
-                    class: "workspace-card",
-                    div { class: "workspace-avatar", "R" }
+                    class: "toolbar-actions",
+                    span { class: "local-mode-indicator", span { class: "status-dot" } "LOCAL PREVIEW" }
+                    button { class: "toolbar-icon", title: "Settings", "⚙" }
+                }
+            }
+
+            div {
+                class: "workspace-grid",
+                aside {
+                    class: "navigation-sidebar",
                     div {
-                        strong { "Local workspace" }
-                        span { "Personal environment" }
+                        class: "workspace-switcher",
+                        div { class: "workspace-avatar", "D" }
+                        div {
+                            strong { "Personal workspace" }
+                            span { "Local environment" }
+                        }
+                        span { class: "switcher-chevron", "⌄" }
                     }
-                    span { class: "workspace-chevron", "⌄" }
-                }
-                nav {
-                    p { class: "nav-caption", "WORKSPACE" }
-                    div { class: "nav-item active", span { class: "nav-symbol", "◈" } "Overview" }
-                    div { class: "nav-item", span { class: "nav-symbol", "▤" } "Tasks" }
-                    div { class: "nav-item", span { class: "nav-symbol", "⌘" } "Repository" }
-                    div { class: "nav-item", span { class: "nav-symbol", "◇" } "Approvals" }
-                    div { class: "nav-item", span { class: "nav-symbol", "✓" } "Verification" }
-                    div { class: "nav-item", span { class: "nav-symbol", "≡" } "Audit log" }
-                }
-                div {
-                    class: "sidebar-footer",
-                    div { class: "host-indicator" }
+
                     div {
-                        strong { "DESKTOP HOST ONLINE" }
-                        span { "Native window initialized" }
+                        class: "nav-group",
+                        p { class: "nav-group-label", "PROJECT" }
+                        SidebarItem { label: "Files", glyph: "▤", selected: active_section() == "Files", on_select: move |_| active_section.set("Files".to_owned()) }
+                        SidebarItem { label: "Find in Files", glyph: "⌕", selected: active_section() == "Find in Files", on_select: move |_| active_section.set("Find in Files".to_owned()) }
+                        SidebarItem { label: "Script Runner", glyph: "▷", selected: active_section() == "Script Runner", on_select: move |_| active_section.set("Script Runner".to_owned()) }
+                    }
+
+                    div {
+                        class: "nav-group",
+                        p { class: "nav-group-label", "GIT" }
+                        SidebarItem { label: "Commits", glyph: "◷", selected: active_section() == "Commits", on_select: move |_| active_section.set("Commits".to_owned()) }
+                        SidebarItem { label: "Staging", glyph: "◈", selected: active_section() == "Staging", on_select: move |_| active_section.set("Staging".to_owned()) }
+                        SidebarItem { label: "Stashes", glyph: "▱", selected: active_section() == "Stashes", on_select: move |_| active_section.set("Stashes".to_owned()) }
+                        SidebarItem { label: "Reflog", glyph: "↶", selected: active_section() == "Reflog", on_select: move |_| active_section.set("Reflog".to_owned()) }
+                    }
+
+                    div {
+                        class: "nav-group",
+                        p { class: "nav-group-label", "DEVOPS" }
+                        SidebarItem { label: "Issues", glyph: "◇", selected: active_section() == "Issues", on_select: move |_| active_section.set("Issues".to_owned()) }
+                        SidebarItem { label: "Pull Requests", glyph: "⇄", selected: active_section() == "Pull Requests", on_select: move |_| active_section.set("Pull Requests".to_owned()) }
+                        SidebarItem { label: "Actions", glyph: "◎", selected: active_section() == "Actions", on_select: move |_| active_section.set("Actions".to_owned()) }
+                        SidebarItem { label: "Releases", glyph: "⬡", selected: active_section() == "Releases", on_select: move |_| active_section.set("Releases".to_owned()) }
+                    }
+
+                    div {
+                        class: "nav-group assist-nav-group",
+                        p { class: "nav-group-label", "ASSIST" }
+                        SidebarItem { label: "Commands", glyph: "⌘", selected: active_section() == "Commands", on_select: move |_| active_section.set("Commands".to_owned()) }
+                        SidebarItem { label: "Session List", glyph: "☷", selected: active_section() == "Session List", on_select: move |_| active_section.set("Session List".to_owned()) }
+                    }
+
+                    div {
+                        class: "sidebar-bottom",
+                        div { class: "sidebar-status-mark" }
+                        div {
+                            strong { "DANAI DESKTOP" }
+                            span { "Rust-native workspace" }
+                        }
+                    }
+                }
+
+                section {
+                    class: "repository-pane",
+                    header {
+                        class: "pane-heading",
+                        div {
+                            p { class: "pane-kicker", "WORKSPACE" }
+                            h2 { "{active_section}" }
+                        }
+                        span { class: "pane-menu-dot", "···" }
+                    }
+
+                    div {
+                        class: "repository-input-card",
+                        p { class: "section-label", "ADD REPOSITORY" }
+                        input {
+                            class: "repository-url-input",
+                            value: "{repository_url}",
+                            placeholder: "https://github.com/owner/repo",
+                            oninput: move |event| repository_url.set(event.value()),
+                        }
+                        button {
+                            class: "add-repository-button",
+                            onclick: move |_| {
+                                let candidate = repository_url.read().trim().to_owned();
+                                match parse_repository_url(&candidate) {
+                                    Ok(link) => {
+                                        activity.set(format!("{} added to this local session.", link.slug));
+                                        messages.write().push(ChatMessage {
+                                            role: MessageRole::Workspace,
+                                            content: format!(
+                                                "Repository URL added: {}. Remote clone and analysis are not connected in this preview.",
+                                                link.url
+                                            ),
+                                        });
+                                        repository.set(Some(link));
+                                        repository_url.set(String::new());
+                                    }
+                                    Err(error) => activity.set(error),
+                                }
+                            },
+                            "＋  Add repository"
+                        }
+                        p { class: "input-help", "Public HTTPS URLs for GitHub and GitLab are supported in this preview." }
+                    }
+
+                    div {
+                        class: "repo-context-section",
+                        div {
+                            class: "section-heading-row",
+                            span { class: "section-label", "SESSION CONTEXT" }
+                            span { class: "item-count", if repository.read().is_some() { "01" } else { "00" } }
+                        }
+                        if let Some(link) = repository.read().clone() {
+                            RepositoryCard {
+                                repository: link,
+                                on_remove: move |_| {
+                                    repository.set(None);
+                                    activity.set("Repository removed from this local session.".to_owned());
+                                }
+                            }
+                        } else {
+                            div {
+                                class: "empty-repository-card",
+                                div { class: "empty-repo-icon", "⌁" }
+                                strong { "No repository attached" }
+                                p { "Add a GitHub or GitLab URL to pin it to this conversation." }
+                            }
+                        }
+                    }
+
+                    div {
+                        class: "provider-section",
+                        div {
+                            class: "section-heading-row",
+                            span { class: "section-label", "ACCOUNT CONNECTIONS" }
+                            span { class: "connection-count", "2 providers" }
+                        }
+                        div {
+                            class: "provider-row",
+                            div { class: "provider-mark", "GH" }
+                            div {
+                                class: "provider-copy",
+                                strong { "GitHub" }
+                                span { "Not connected" }
+                            }
+                            button {
+                                class: "connect-button",
+                                onclick: move |_| provider_dialog.set(Some(Provider::GitHub)),
+                                "Connect"
+                            }
+                        }
+                        div {
+                            class: "provider-row",
+                            div { class: "provider-mark", "GL" }
+                            div {
+                                class: "provider-copy",
+                                strong { "GitLab" }
+                                span { "Not connected" }
+                            }
+                            button {
+                                class: "connect-button",
+                                onclick: move |_| provider_dialog.set(Some(Provider::GitLab)),
+                                "Connect"
+                            }
+                        }
+                    }
+
+                    div {
+                        class: "repository-pane-footer",
+                        span { class: "status-dot muted-dot" }
+                        "{activity}"
+                    }
+                }
+
+                section {
+                    class: "assistant-pane",
+                    header {
+                        class: "assistant-tabs",
+                        div { class: "assistant-tab selected-assistant-tab", span { class: "assistant-tab-mark", "D" } "DANAI Assist" }
+                        button {
+                            class: "new-session-tab",
+                            onclick: move |_| {
+                                messages.set(Vec::new());
+                                activity.set("New local session started.".to_owned());
+                            },
+                            "＋  New Session"
+                        }
+                        div { class: "assistant-toolbar-spacer" }
+                        span { class: "session-mode-badge", "PLAN MODE" }
+                        button { class: "assistant-menu-button", "···" }
+                    }
+
+                    header {
+                        class: "assistant-subheader",
+                        div {
+                            span { class: "assistant-status-dot" }
+                            strong { "DANAI Assistant" }
+                            span { class: "assistant-subtitle", "Repository-aware engineering workspace" }
+                        }
+                        div { class: "assistant-context-indicator", "SESSION  /  LOCAL" }
+                    }
+
+                    div {
+                        class: "conversation-area",
+                        if messages.read().is_empty() {
+                            div {
+                                class: "conversation-welcome",
+                                div { class: "welcome-orbit orbit-one" }
+                                div { class: "welcome-orbit orbit-two" }
+                                div { class: "welcome-core", "D" }
+                                p { class: "welcome-kicker", "DANAI ENGINEERING ASSISTANT" }
+                                h1 { "What are we building today?" }
+                                p { class: "welcome-description", "Bring a repository, describe the problem, and shape the next engineering task." }
+                                div {
+                                    class: "suggestion-grid",
+                                    button {
+                                        class: "suggestion-card",
+                                        onclick: move |_| prompt.set("Analyze this repository and map its architecture.".to_owned()),
+                                        span { "⌘  REPOSITORY" }
+                                        strong { "Understand a codebase" }
+                                        small { "Explore structure and key modules" }
+                                    }
+                                    button {
+                                        class: "suggestion-card",
+                                        onclick: move |_| prompt.set("Investigate the most important reliability and security risks.".to_owned()),
+                                        span { "◇  INVESTIGATE" }
+                                        strong { "Find an engineering issue" }
+                                        small { "Trace behavior and identify risks" }
+                                    }
+                                    button {
+                                        class: "suggestion-card",
+                                        onclick: move |_| prompt.set("Create a bounded implementation plan with verification steps.".to_owned()),
+                                        span { "≡  PLAN" }
+                                        strong { "Plan an implementation" }
+                                        small { "Break work into reviewable steps" }
+                                    }
+                                }
+                            }
+                        } else {
+                            div {
+                                class: "message-list",
+                                for message in messages.read().iter().cloned() {
+                                    MessageBubble { message }
+                                }
+                            }
+                        }
+                    }
+
+                    div {
+                        class: "composer-shell",
+                        div {
+                            class: "composer-context-row",
+                            span { class: "composer-context-label", "CURRENT CONTEXT" }
+                            if let Some(link) = repository.read().clone() {
+                                span { class: "composer-repository-chip", span { class: "chip-provider-mark", "{link.provider.symbol()}" } "{link.slug}" }
+                            } else {
+                                span { class: "composer-no-context", "No repository attached" }
+                            }
+                        }
+                        textarea {
+                            class: "chat-composer",
+                            value: "{prompt}",
+                            placeholder: "Ask DANAI anything, or paste a GitHub / GitLab repository URL…",
+                            rows: 3,
+                            oninput: move |event| prompt.set(event.value()),
+                        }
+                        div {
+                            class: "composer-toolbar",
+                            div {
+                                span { class: "composer-hint", "Enter a task or attach a repository URL" }
+                                span { class: "composer-shortcut", "RUST-NATIVE" }
+                            }
+                            button {
+                                class: "send-button",
+                                disabled: prompt.read().trim().is_empty(),
+                                onclick: move |_| send_prompt(prompt, messages, repository, activity),
+                                "Send  ↑"
+                            }
+                        }
                     }
                 }
             }
-            section {
-                class: "main-panel",
-                header {
-                    class: "topbar",
-                    div {
-                        span { "WORKSPACE" }
-                        span { class: "breadcrumb-separator", "/" }
-                        strong { "OVERVIEW" }
-                    }
-                    div {
-                        class: "topbar-status",
-                        span { class: "status-dot" }
-                        "LOCAL PREVIEW"
-                    }
-                }
+
+            footer {
+                class: "status-bar",
+                div { span { class: "status-bar-dot" } "DANAI" span { class: "status-separator" } "LOCAL WORKSPACE" }
+                div { "PROVIDER AUTH  /  NOT CONFIGURED" span { class: "status-separator" } "REMOTE REPOSITORY ACCESS  /  NOT CONNECTED" }
+            }
+
+            if let Some(provider) = provider_dialog.read().as_ref().copied() {
                 div {
-                    class: "page-content",
-                    div {
-                        class: "page-heading",
-                        div {
-                            p { class: "eyebrow", "SYSTEMS ENGINEERING / CONTROL CENTER" }
-                            h1 { "Engineering, under control." }
-                            p { class: "page-description", "A focused workspace for planning, building, and verifying software with DANAI." }
-                        }
-                        span { class: "edition-label", "RUST-NATIVE EDITION" }
-                    }
+                    class: "modal-backdrop",
                     section {
-                        class: "hero-card",
+                        class: "connection-modal",
                         div {
-                            class: "hero-copy",
-                            p { class: "hero-kicker", "AUTONOMOUS ENGINEERING WORKSPACE" }
-                            h2 { "Build deliberately.\nVerify everything." }
-                            p { "DANAI brings repository understanding, task orchestration, policy boundaries, and verification evidence into one engineering environment." }
+                            class: "connection-modal-heading",
+                            div { class: "provider-mark modal-provider-mark", "{provider.symbol()}" }
                             div {
-                                class: "hero-status",
-                                span { class: "hero-status-mark", "✓" }
-                                span { "NATIVE DESKTOP SHELL IS RUNNING" }
+                                p { class: "pane-kicker", "ACCOUNT INTEGRATION" }
+                                h2 { "Connect {provider.label()}" }
+                            }
+                            button {
+                                class: "icon-button modal-close",
+                                onclick: move |_| provider_dialog.set(None),
+                                "×"
                             }
                         }
+                        p { class: "connection-modal-copy", "The {provider.label()} connection surface is ready, but OAuth authorization is not configured in this build." }
                         div {
-                            class: "hero-art",
-                            div { class: "orbit orbit-outer" }
-                            div { class: "orbit orbit-inner" }
-                            div { class: "core-mark", "D" }
-                            span { class: "art-label", "RUST / SYSTEMS" }
+                            class: "connection-requirements",
+                            strong { "Required before sign-in can work" }
+                            p { "Register a provider OAuth application, add a local callback handler, request the minimum repository scopes, and store tokens in the operating system credential store." }
                         }
-                    }
-                    section {
-                        class: "details-grid",
-                        article {
-                            class: "details-card",
-                            div {
-                                class: "section-heading",
-                                div {
-                                    p { class: "eyebrow", "FOUNDATION" }
-                                    h3 { "Built around Rust" }
-                                }
-                                span { class: "section-tag", "CORE STACK" }
-                            }
-                            div { class: "foundation-row", span { class: "foundation-icon", "01" } div { strong { "Typed engineering workflows" } p { "Explicit task states and structured contracts." } } }
-                            div { class: "foundation-row", span { class: "foundation-icon", "02" } div { strong { "Policy-first execution" } p { "Capability boundaries and deliberate approvals." } } }
-                            div { class: "foundation-row", span { class: "foundation-icon", "03" } div { strong { "Verifiable outcomes" } p { "Checks and evidence stay traceable." } } }
+                        p { class: "connection-safety-note", "Do not paste client secrets or access tokens into the chat. No credentials have been requested or stored." }
+                        button {
+                            class: "modal-dismiss-button",
+                            onclick: move |_| provider_dialog.set(None),
+                            "Close"
                         }
-                        article {
-                            class: "details-card integration-card",
-                            div {
-                                class: "section-heading",
-                                div {
-                                    p { class: "eyebrow", "INTEGRATION STATUS" }
-                                    h3 { "Runtime connections" }
-                                }
-                                span { class: "section-tag", "LOCAL" }
-                            }
-                            div { class: "integration-row", span { "Dioxus desktop host" } strong { class: "state-ready", "RUNNING" } }
-                            div { class: "integration-row", span { "Leptos UI bundle" } strong { class: "state-pending", "PENDING" } }
-                            div { class: "integration-row", span { "DANAI backend services" } strong { class: "state-muted", "NOT CONNECTED" } }
-                            p { class: "integration-note", "This preview does not execute tasks or connect to backend services yet." }
-                        }
-                    }
-                    footer {
-                        class: "page-footer",
-                        span { "DANAI  /  LOCAL DESKTOP PREVIEW" }
-                        span { "RUST-FIRST · BUILT FOR ENGINEERING" }
                     }
                 }
             }
