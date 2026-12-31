@@ -550,6 +550,68 @@ impl OAuthTokenClient {
         self.request_token(config, &form)
     }
 
+    /// Revokes one access token with the provider before the host deletes
+    /// its local access/refresh token entries.
+    pub fn revoke_access_token(
+        &self,
+        config: &OAuthProviderConfig,
+        access_token: &SecretString,
+    ) -> Result<(), OAuthError> {
+        match config.provider.as_str() {
+            "github" => {
+                let response = self
+                    .client
+                    .delete(format!(
+                        "https://api.github.com/applications/{}/token",
+                        config.client_id
+                    ))
+                    .basic_auth(
+                        config.client_id.as_str(),
+                        Some(config.client_secret.expose_secret()),
+                    )
+                    .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+                    .header("X-GitHub-Api-Version", "2022-11-28")
+                    .json(&serde_json::json!({
+                        "access_token": access_token.expose_secret(),
+                    }))
+                    .send()
+                    .map_err(|_| OAuthError::new(OAuthErrorKind::Network))?;
+                if response.status().is_success() || response.status().as_u16() == 404 {
+                    Ok(())
+                } else {
+                    Err(OAuthError::with_status(
+                        OAuthErrorKind::ProviderRejected,
+                        response.status().as_u16(),
+                    ))
+                }
+            }
+            "gitlab" => {
+                let response = self
+                    .client
+                    .post(format!(
+                        "{}/oauth/revoke",
+                        config.token_endpoint.origin().ascii_serialization()
+                    ))
+                    .form(&[
+                        ("client_id", config.client_id.as_str()),
+                        ("client_secret", config.client_secret.expose_secret()),
+                        ("token", access_token.expose_secret()),
+                    ])
+                    .send()
+                    .map_err(|_| OAuthError::new(OAuthErrorKind::Network))?;
+                if response.status().is_success() || response.status().as_u16() == 404 {
+                    Ok(())
+                } else {
+                    Err(OAuthError::with_status(
+                        OAuthErrorKind::ProviderRejected,
+                        response.status().as_u16(),
+                    ))
+                }
+            }
+            _ => Err(OAuthError::new(OAuthErrorKind::InvalidConfiguration)),
+        }
+    }
+
     fn request_token(
         &self,
         config: &OAuthProviderConfig,
@@ -624,7 +686,8 @@ fn parse_token_response(
         .scope
         .take()
         .unwrap_or_default()
-        .split_ascii_whitespace()
+        .split(|character: char| character.is_ascii_whitespace() || character == ',')
+        .filter(|scope| !scope.is_empty())
         .take(MAX_SCOPES)
         .map(str::to_owned)
         .collect();
