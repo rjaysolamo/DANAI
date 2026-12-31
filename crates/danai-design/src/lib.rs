@@ -1,0 +1,60 @@
+#![forbid(unsafe_code)]
+//! DANAI semantic design tokens built on Katang's typed style primitives.
+
+use katang_style::{Border, BorderStyle, Edges, Length, LengthError, Style};
+
+/// Semantic palette. Values are renderer-independent Katang colors.
+pub mod palette {
+    use katang_visual::Color;
+
+    pub const CANVAS: Color = Color::new(0.055, 0.067, 0.063, 1.0);
+    pub const SURFACE: Color = Color::new(0.090, 0.102, 0.094, 1.0);
+    pub const SURFACE_RAISED: Color = Color::new(0.120, 0.137, 0.125, 1.0);
+    pub const BORDER: Color = Color::new(0.170, 0.190, 0.175, 1.0);
+    pub const TEXT: Color = Color::new(0.925, 0.940, 0.910, 1.0);
+    pub const MUTED: Color = Color::new(0.570, 0.615, 0.575, 1.0);
+    pub const ACCENT: Color = Color::new(0.790, 0.950, 0.470, 1.0);
+    pub const WARNING: Color = Color::new(0.900, 0.710, 0.400, 1.0);
+    pub const DANGER: Color = Color::new(0.900, 0.480, 0.440, 1.0);
+}
+
+/// Returns a Katang style for a standard DANAI surface.
+pub fn surface_style() -> Result<Style, LengthError> {
+    Ok(Style::new()
+        .background(palette::SURFACE)
+        .foreground(palette::TEXT)
+        .padding(Edges::all(Length::px(16.0)?))
+        .border_radius(Length::px(8.0)?)
+        .border(Border::new(
+            Length::px(1.0)?,
+            palette::BORDER,
+            BorderStyle::Solid,
+        )))
+}
+
+/// Returns a Katang style for the primary action surface.
+pub fn primary_action_style() -> Result<Style, LengthError> {
+    Ok(Style::new()
+        .background(palette::ACCENT)
+        .foreground(palette::CANVAS)
+        .padding(Edges::axes(Length::px(10.0)?, Length::px(14.0)?))
+        .border_radius(Length::px(6.0)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{palette, primary_action_style, surface_style};
+
+    #[test]
+    fn semantic_palette_roles_are_distinct() {
+        assert_ne!(palette::CANVAS, palette::SURFACE);
+        assert_ne!(palette::TEXT, palette::MUTED);
+        assert_ne!(palette::ACCENT, palette::WARNING);
+    }
+
+    #[test]
+    fn katang_styles_are_constructible() {
+        assert!(surface_style().is_ok());
+        assert!(primary_action_style().is_ok());
+    }
+}
