@@ -26,6 +26,10 @@ Katang is not a DOM renderer or CSS compiler. The design adapter translates Kata
 
 The UI is a presentation client, not an authorization engine. It may display policy decisions and collect operator intent, but the Rust application/policy layer must validate approval artifacts and enforce authorization before any side effect. Repository scanning, patch application, tool invocation, verification, and remote Git actions must never run directly from view components.
 
+## In-product architecture view
+
+The Leptos navigation includes an **Architecture** view. It presents the current `apps/`, `crates/`, and `docs/architecture/` structure, lists the workspace crates from the root `Cargo.toml`, and summarizes the Leptos, Dioxus Desktop, Katang, and backend responsibility boundaries. This is a checked-in workspace inventory for orientation, not a live filesystem browser; keep its crate inventory aligned with Cargo workspace membership when adding or removing crates.
+
 ## Current status
 
 This PR establishes the Rust workspace crates, semantic design foundation, Leptos application scaffold, and Dioxus desktop host bootstrap. The Leptos UI currently uses clearly marked sample data. It does not claim live task persistence, host connectivity, policy decisions, worker results, or audit verification.
