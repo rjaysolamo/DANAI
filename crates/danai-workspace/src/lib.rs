@@ -8,6 +8,7 @@
 
 use danai_audit::{AuditEvent, AuditEventKind, AuditLog, AuditOutcome};
 use danai_patch::{MAX_PATCH_FILES, PatchApplicationBinding, PatchApplicationResult};
+use danai_scope::{Capability, TaskScope};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::error::Error;
@@ -48,6 +49,7 @@ impl WorkspaceBinding {
 pub enum WorkspaceErrorKind {
     UnsupportedPlatform,
     InvalidBinding,
+    ScopeDenied,
     InvalidRoot,
     InvalidPath,
     Io,
@@ -730,6 +732,57 @@ mod linux {
             applied
         }
 
+        /// Reads a file only when the task scope authorizes repository access
+        /// and the exact path. The retained root capability still performs the
+        /// race-resistant, no-follow filesystem resolution.
+        pub fn read_file_scoped(
+            &self,
+            scope: &TaskScope,
+            path: &str,
+            max_bytes: usize,
+        ) -> Result<Vec<u8>, WorkspaceError> {
+            scope.validate().map_err(|error| {
+                WorkspaceError::new(WorkspaceErrorKind::ScopeDenied, error.to_string())
+            })?;
+            if scope.task_id != self.binding.task_id
+                || scope.repository_revision != self.binding.base_revision
+                || !scope.allows(Capability::ReadRepository)
+                || !scope.allows_path(path).unwrap_or(false)
+            {
+                return Err(WorkspaceError::new(
+                    WorkspaceErrorKind::ScopeDenied,
+                    "task scope does not authorize this workspace read",
+                ));
+            }
+            self.read_file(path, max_bytes)
+        }
+
+        /// Applies a patch only when the task scope grants patch application
+        /// and every changed path is within the scope. Existing patch approval,
+        /// workspace binding, and filesystem transaction checks still apply.
+        pub fn apply_patch_result_scoped(
+            &mut self,
+            scope: &TaskScope,
+            source_files: &std::collections::BTreeMap<String, String>,
+            result: &PatchApplicationResult,
+            patch_binding: &PatchApplicationBinding,
+        ) -> Result<(), WorkspaceError> {
+            scope.validate().map_err(|error| {
+                WorkspaceError::new(WorkspaceErrorKind::ScopeDenied, error.to_string())
+            })?;
+            if scope.task_id != self.binding.task_id
+                || scope.repository_revision != self.binding.base_revision
+                || !scope.allows(Capability::ApplyPatch)
+                || result.changed_paths().iter().any(|path| !scope.allows_path(path).unwrap_or(false))
+            {
+                return Err(WorkspaceError::new(
+                    WorkspaceErrorKind::ScopeDenied,
+                    "task scope does not authorize this patch application",
+                ));
+            }
+            self.apply_patch_result(source_files, result, patch_binding)
+        }
+
         /// Reads one bounded regular file beneath the retained root capability.
         /// Symlinks, hard-linked files, and special files are rejected.
         pub fn read_file(&self, path: &str, max_bytes: usize) -> Result<Vec<u8>, WorkspaceError> {
@@ -816,6 +869,20 @@ impl WorkspaceRoot {
             WorkspaceErrorKind::UnsupportedPlatform,
             "capability-safe workspaces currently require Linux openat2 support",
         ))
+    }
+
+    pub fn read_file_scoped(&self, _scope: &TaskScope, _path: &str, _max_bytes: usize) -> Result<Vec<u8>, WorkspaceError> {
+        Err(WorkspaceError::new(WorkspaceErrorKind::UnsupportedPlatform, "scoped reads require Linux openat2 support"))
+    }
+
+    pub fn apply_patch_result_scoped(
+        &mut self,
+        _scope: &TaskScope,
+        _source_files: &std::collections::BTreeMap<String, String>,
+        _result: &PatchApplicationResult,
+        _patch_binding: &PatchApplicationBinding,
+    ) -> Result<(), WorkspaceError> {
+        Err(WorkspaceError::new(WorkspaceErrorKind::UnsupportedPlatform, "scoped patch materialization requires Linux openat2 support"))
     }
 
     pub fn apply_patch_result_audited(
