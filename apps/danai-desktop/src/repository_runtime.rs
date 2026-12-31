@@ -541,7 +541,8 @@ mod tests {
         let global_config = root.path().join("empty.gitconfig");
         let disabled_hooks = root.path().join("disabled-hooks");
         let checkout = root.path().join("checkout");
-        let fake_git = root.path().join("fake-git");
+        let fake_git_root = tempfile::tempdir().expect("fake Git executable directory");
+        let fake_git = fake_git_root.path().join("fake-git");
         fs::write(&global_config, "").expect("empty git config");
         fs::create_dir(&disabled_hooks).expect("disabled hooks directory");
         fs::write(&fake_git, "#!/bin/sh\nexec sleep 10\n").expect("fake git process");
@@ -595,7 +596,8 @@ mod tests {
         let global_config = root.path().join("empty.gitconfig");
         let disabled_hooks = root.path().join("disabled-hooks");
         let checkout = root.path().join("checkout");
-        let fake_git = root.path().join("fake-git");
+        let fake_git_root = tempfile::tempdir().expect("fake Git executable directory");
+        let fake_git = fake_git_root.path().join("fake-git");
         fs::write(&global_config, "").expect("empty git config");
         fs::create_dir(&disabled_hooks).expect("disabled hooks directory");
         fs::write(
