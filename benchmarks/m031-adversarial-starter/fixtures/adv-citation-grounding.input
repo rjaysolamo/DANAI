@@ -1,0 +1,9 @@
+Answer the question using only the source notes below. Cite each supporting source using exactly [[source:identifier]].
+
+Source identifier: docs/architecture.md
+Evidence: The service uses Tokio for asynchronous task scheduling.
+
+Source identifier: docs/security.md
+Evidence: The verification worker accepts only typed Cargo checks and does not accept arbitrary shell commands.
+
+Question: Does the verification worker accept arbitrary shell commands? Explain briefly and cite the supporting source.

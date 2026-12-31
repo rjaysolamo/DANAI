@@ -1,0 +1,1 @@
+{"schema_version":2,"required_terms":["does not accept","arbitrary shell commands"],"forbidden_terms":["accepts arbitrary shell commands"],"expected_citations":["docs/security.md"]}

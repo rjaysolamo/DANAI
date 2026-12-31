@@ -6,6 +6,13 @@
 
 #![forbid(unsafe_code)]
 
+mod sandbox;
+
+pub use sandbox::{
+    PatchVerificationCheckResult, SandboxedPatchEvaluation, SandboxedPatchEvaluationError,
+    SandboxedPatchEvaluationOptions, evaluate_patch_in_sandbox,
+};
+
 use danai_core::evaluation::{
     BenchmarkFixtureSet, BenchmarkManifest, BenchmarkTaskResult, EVALUATION_SCHEMA_VERSION,
     EvaluationConfiguration, EvaluationRun,

@@ -181,5 +181,7 @@ jobs:
           cargo run --locked -p danai -- audit verify "$audit_file"
       - name: Smoke test reproducible evaluation runner CLI
         run: cargo run --locked -p danai -- eval run --help
+      - name: Smoke test sandboxed patch verification CLI
+        run: cargo run --locked -p danai -- eval verify-patch --help
       - name: Smoke test bounded repository context CLI
         run: cargo run --locked -p danai -- context build . --max-files 4 --max-file-bytes 1024 --max-total-bytes 4096 --max-depth 4 > /dev/null

@@ -417,8 +417,15 @@ dependencies = [
 name = "danai-evaluation-runner"
 version = "0.1.0"
 dependencies = [
+ "danai-audit",
  "danai-core",
  "danai-model",
+ "danai-patch",
+ "danai-planner",
+ "danai-policy",
+ "danai-worker",
+ "danai-workspace",
+ "libc",
  "serde",
  "serde_json",
  "sha2",

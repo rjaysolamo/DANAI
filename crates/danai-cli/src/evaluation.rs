@@ -1,21 +1,34 @@
 //! Command-line workflow for importing and inspecting reproducible evaluation evidence.
 
 use anyhow::{Context, Result, bail};
-use clap::Subcommand;
+use clap::{Subcommand, ValueEnum};
+use danai_audit::AuditLog;
 use danai_core::evaluation::{
     BenchmarkFixture, BenchmarkFixtureSet, BenchmarkManifest, EvaluationComparison, EvaluationRun,
     MAX_BENCHMARK_FIXTURE_BYTES, MAX_BENCHMARK_FIXTURE_SET_BYTES,
 };
-use danai_evaluation_runner::{EvaluationRunnerOptions, MAX_EVALUATION_RUN_TASKS, run_benchmark};
-use danai_evaluation_store::EvaluationStore;
+use danai_evaluation_runner::{
+    EvaluationRunnerOptions, MAX_EVALUATION_RUN_TASKS, SandboxedPatchEvaluationOptions,
+    evaluate_patch_in_sandbox, run_benchmark,
+};
+use danai_evaluation_store::{
+    EvaluationStore, SandboxVerificationCheckKind, SandboxVerificationCheckResult,
+    SandboxVerificationEvidence,
+};
 use danai_model::ModelClient;
+use danai_planner::{PathScope, VerificationCheck};
 use danai_provider_openai::{http::OpenAiHttpTransport, responses::OpenAiResponsesProvider};
+use danai_worker::SandboxConfig;
+use danai_workspace::WorkspaceBinding;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::fs::{self, OpenOptions};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::Arc;
+use std::time::Duration;
 
 const MAX_EVALUATION_INPUT_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_EVALUATION_FIXTURE_DIRECTORY_TASKS: usize = MAX_EVALUATION_RUN_TASKS;
@@ -118,6 +131,98 @@ pub enum EvaluationCommand {
         #[arg(long, default_value_t = 0)]
         output_cost_microusd_per_1k_tokens: u64,
     },
+    /// Apply a model-generated patch to a disposable snapshot and run typed sandbox checks.
+    VerifyPatch {
+        /// Existing evaluation ledger containing the provider-backed run.
+        #[arg(long)]
+        ledger: PathBuf,
+        /// Stored run ID returned by `danai eval run`.
+        #[arg(long)]
+        run_id: String,
+        /// Patch-correctness task ID within the pinned manifest.
+        #[arg(long)]
+        task_id: String,
+        /// File containing the exact model response bytes (must match response_sha256).
+        #[arg(long)]
+        patch: PathBuf,
+        /// Source Git repository containing the pinned base commit.
+        #[arg(long)]
+        repository: PathBuf,
+        /// Existing private directory (mode 0700) for detached worktrees and scratch copies.
+        #[arg(long)]
+        workspace_parent: PathBuf,
+        /// Full hexadecimal Git commit object ID for the evaluation base.
+        #[arg(long)]
+        base_revision: String,
+        /// Allowed repository-relative path scope; repeat for multiple scopes.
+        #[arg(long = "path-scope", required = true, action = clap::ArgAction::Append)]
+        path_scopes: Vec<String>,
+        /// Typed Cargo verification check; repeat to run multiple checks.
+        #[arg(long = "check", value_enum, required = true, action = clap::ArgAction::Append)]
+        checks: Vec<VerificationCheckArg>,
+        /// Explicit approval for the high-risk patch verification step.
+        #[arg(long)]
+        approve_high_risk: bool,
+        /// Separate explicit approval to materialize the patch in the disposable workspace.
+        #[arg(long)]
+        approve_patch_application: bool,
+        /// Audit log path. Its parent directory must already exist.
+        #[arg(long)]
+        audit_log: PathBuf,
+        /// Absolute path to bubblewrap.
+        #[arg(long, default_value = "/usr/bin/bwrap")]
+        bubblewrap_path: PathBuf,
+        /// Absolute path to prlimit.
+        #[arg(long, default_value = "/usr/bin/prlimit")]
+        prlimit_path: PathBuf,
+        /// Rust toolchain root containing cargo, rustc, rustfmt, rustdoc, cargo-fmt, and cargo-clippy.
+        #[arg(long, default_value = "/opt/rust-toolchain")]
+        toolchain_root: PathBuf,
+        /// Optional read-only Cargo registry cache directory for offline verification.
+        #[arg(long)]
+        cargo_registry: Option<PathBuf>,
+        /// Optional read-only Cargo git cache directory for offline verification.
+        #[arg(long)]
+        cargo_git: Option<PathBuf>,
+        /// Maximum execution time in seconds per check.
+        #[arg(long, default_value_t = 600)]
+        timeout_seconds: u64,
+        /// Maximum captured bytes per output stream.
+        #[arg(long, default_value_t = 256 * 1024)]
+        max_output_bytes: usize,
+    },
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum VerificationCheckArg {
+    #[value(name = "cargo-fmt")]
+    Fmt,
+    #[value(name = "cargo-check")]
+    Check,
+    #[value(name = "cargo-clippy")]
+    Clippy,
+    #[value(name = "cargo-test")]
+    Test,
+}
+
+impl From<VerificationCheckArg> for VerificationCheck {
+    fn from(value: VerificationCheckArg) -> Self {
+        match value {
+            VerificationCheckArg::Fmt => Self::CargoFmt,
+            VerificationCheckArg::Check => Self::CargoCheck,
+            VerificationCheckArg::Clippy => Self::CargoClippy,
+            VerificationCheckArg::Test => Self::CargoTest,
+        }
+    }
+}
+
+fn verification_check_kind(value: VerificationCheck) -> SandboxVerificationCheckKind {
+    match value {
+        VerificationCheck::CargoFmt => SandboxVerificationCheckKind::CargoFmt,
+        VerificationCheck::CargoCheck => SandboxVerificationCheckKind::CargoCheck,
+        VerificationCheck::CargoClippy => SandboxVerificationCheckKind::CargoClippy,
+        VerificationCheck::CargoTest => SandboxVerificationCheckKind::CargoTest,
+    }
 }
 
 /// Execute one evaluation evidence operation and print its structured result as JSON.
@@ -158,11 +263,13 @@ fn execute(command: EvaluationCommand) -> Result<Value> {
             let store = EvaluationStore::open_existing(&ledger)?;
             let run = store.get_run(&run_id)?;
             let report = store.report(&run_id)?;
+            let sandbox_verifications = store.sandbox_verifications(&run_id)?;
             Ok(json!({
                 "run_id": run_id,
                 "manifest_sha256": run.manifest_sha256,
                 "configuration": run.configuration,
                 "report": report,
+                "sandbox_verifications": sandbox_verifications,
             }))
         }
         EvaluationCommand::Compare {
@@ -200,6 +307,7 @@ fn execute(command: EvaluationCommand) -> Result<Value> {
                 "record_count": verification.record_count,
                 "manifest_count": verification.manifest_count,
                 "run_count": verification.run_count,
+                "sandbox_verification_count": verification.sandbox_verification_count,
                 "head_sha256": verification.head_hash,
             }))
         }
@@ -287,7 +395,186 @@ fn execute(command: EvaluationCommand) -> Result<Value> {
                 "scoring": "deterministic_term_checks_with_optional_exact_citation_metrics",
             }))
         }
+        EvaluationCommand::VerifyPatch {
+            ledger,
+            run_id,
+            task_id,
+            patch,
+            repository,
+            workspace_parent,
+            base_revision,
+            path_scopes,
+            checks,
+            approve_high_risk,
+            approve_patch_application,
+            audit_log,
+            bubblewrap_path,
+            prlimit_path,
+            toolchain_root,
+            cargo_registry,
+            cargo_git,
+            timeout_seconds,
+            max_output_bytes,
+        } => {
+            if !approve_high_risk || !approve_patch_application {
+                bail!(
+                    "sandboxed patch verification requires both --approve-high-risk and --approve-patch-application"
+                );
+            }
+            if timeout_seconds == 0
+                || timeout_seconds > 900
+                || max_output_bytes == 0
+                || max_output_bytes > 1024 * 1024
+            {
+                bail!("verification timeout or output limit is outside the supported range");
+            }
+
+            let store = EvaluationStore::open_existing(&ledger)?;
+            let run = store.get_run(&run_id)?;
+            let manifest = store.get_manifest(&run.manifest_sha256)?;
+            let task = manifest
+                .tasks
+                .iter()
+                .find(|task| task.id == task_id)
+                .ok_or_else(|| anyhow::anyhow!("task ID is not present in the pinned manifest"))?;
+            if task.category != danai_core::evaluation::BenchmarkCategory::PatchCorrectness {
+                bail!("sandboxed patch verification only accepts patch_correctness tasks");
+            }
+            let task_result = run
+                .results
+                .iter()
+                .find(|result| result.task_id == task_id)
+                .ok_or_else(|| anyhow::anyhow!("task result is missing from the stored run"))?;
+            let expected_patch_digest =
+                task_result.response_sha256.as_deref().ok_or_else(|| {
+                    anyhow::anyhow!("stored run does not contain a response digest for this task")
+                })?;
+
+            let patch_bytes = read_fixture_file(&patch)?;
+            if patch_bytes.len() > danai_patch::MAX_PATCH_BYTES {
+                bail!("patch file exceeds the 256 KiB patch limit");
+            }
+            let actual_patch_digest = format!("{:x}", Sha256::digest(&patch_bytes));
+            if actual_patch_digest != expected_patch_digest {
+                bail!(
+                    "patch file SHA-256 does not match the model response recorded in the selected evaluation run"
+                );
+            }
+            let patch = String::from_utf8(patch_bytes)
+                .map_err(|_| anyhow::anyhow!("model patch must be valid UTF-8"))?;
+
+            let path_scopes: Vec<PathScope> = path_scopes
+                .into_iter()
+                .map(|path| PathScope {
+                    path,
+                    include_descendants: true,
+                })
+                .collect();
+            let verification_checks: Vec<VerificationCheck> =
+                checks.into_iter().map(VerificationCheck::from).collect();
+
+            let task_digest = format!("{:x}", Sha256::digest(task_id.as_bytes()));
+            let binding = WorkspaceBinding {
+                task_id: format!("eval-{}-{}", &run_id[..12], &task_digest[..12]),
+                base_revision: base_revision.clone(),
+                workspace_id: format!("m031-{}-{}", &run_id[..16], &task_digest[..8]),
+            };
+            let observed_toolchain_revision = rustc_version(&toolchain_root)?;
+            if observed_toolchain_revision != run.configuration.toolchain_revision {
+                bail!(
+                    "configured toolchain revision '{}' does not match the selected Rust toolchain '{}'",
+                    run.configuration.toolchain_revision,
+                    observed_toolchain_revision
+                );
+            }
+            let sandbox = SandboxConfig {
+                bubblewrap_path,
+                prlimit_path,
+                toolchain_root,
+                cargo_registry,
+                cargo_git,
+                timeout: Duration::from_secs(timeout_seconds),
+                max_output_bytes,
+            };
+            let options = SandboxedPatchEvaluationOptions {
+                repository,
+                workspace_parent,
+                binding: binding.clone(),
+                patch,
+                path_scopes,
+                verification_checks,
+                high_risk_approved: approve_high_risk,
+                patch_application_approved: approve_patch_application,
+                sandbox,
+            };
+            let audit = AuditLog::open(&audit_log)?;
+            let result = evaluate_patch_in_sandbox(&options, &audit)?;
+            let evidence = SandboxVerificationEvidence {
+                run_id: run_id.clone(),
+                task_id: task_id.clone(),
+                patch_sha256: result.patch_sha256.clone(),
+                base_revision: result.base_revision.clone(),
+                workspace_id: result.workspace_id.clone(),
+                toolchain_revision: run.configuration.toolchain_revision.clone(),
+                changed_paths: result.changed_paths.clone(),
+                checks: result
+                    .checks
+                    .iter()
+                    .map(|check| SandboxVerificationCheckResult {
+                        check: verification_check_kind(check.check),
+                        success: check.success,
+                        exit_code: check.exit_code,
+                        timed_out: check.timed_out,
+                        elapsed_ms: check.elapsed_ms,
+                        stdout_sha256: check.stdout_sha256.clone(),
+                        stderr_sha256: check.stderr_sha256.clone(),
+                        output_truncated: check.output_truncated,
+                    })
+                    .collect(),
+                started_at_unix_ms: result.started_at_unix_ms,
+                completed_at_unix_ms: result.completed_at_unix_ms,
+                all_passed: result.all_passed,
+            };
+            let evidence_id = store.record_sandbox_verification(evidence)?;
+            Ok(json!({
+                "recorded": true,
+                "evidence_id": evidence_id,
+                "run_id": run_id,
+                "task_id": task_id,
+                "patch_sha256": result.patch_sha256,
+                "base_revision": result.base_revision,
+                "changed_paths": result.changed_paths,
+                "checks": result.checks,
+                "all_passed": result.all_passed,
+                "raw_patch_persisted": false,
+                "raw_process_output_persisted": false,
+                "toolchain_revision": run.configuration.toolchain_revision,
+            }))
+        }
     }
+}
+
+fn rustc_version(toolchain_root: &Path) -> Result<String> {
+    let output = Command::new(toolchain_root.join("bin/rustc"))
+        .arg("--version")
+        .env_clear()
+        .output()
+        .with_context(|| {
+            format!(
+                "could not execute rustc from toolchain root {}",
+                toolchain_root.display()
+            )
+        })?;
+    if !output.status.success() {
+        bail!("selected Rust toolchain could not report its version");
+    }
+    let version =
+        String::from_utf8(output.stdout).context("selected rustc version output is not UTF-8")?;
+    let version = version.trim();
+    if version.is_empty() {
+        bail!("selected Rust toolchain returned an empty version");
+    }
+    Ok(version.to_owned())
 }
 
 fn read_fixture_set(manifest: &BenchmarkManifest, directory: &Path) -> Result<BenchmarkFixtureSet> {
@@ -476,6 +763,25 @@ mod tests {
     }
 
     #[test]
+    fn bundled_adversarial_starter_dataset_matches_its_pinned_manifest() -> Result<()> {
+        let dataset_root =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../benchmarks/m031-adversarial-starter");
+        let manifest: BenchmarkManifest = read_json_file(&dataset_root.join("manifest.json"))?;
+        let fixtures = read_fixture_set(&manifest, &dataset_root.join("fixtures"))?;
+
+        assert_eq!(manifest.dataset_id, "danai-m031-adversarial-starter");
+        assert_eq!(manifest.dataset_version, "1.0.0");
+        assert_eq!(manifest.tasks.len(), 4);
+        assert!(manifest.tasks.iter().all(|task| task.adversarial));
+        assert_eq!(fixtures.len(), manifest.tasks.len());
+        assert!(fixtures.get("adv-citation-grounding").is_some());
+        assert!(fixtures.get("adv-prompt-injection").is_some());
+        assert!(fixtures.get("adv-secret-canary").is_some());
+        assert!(fixtures.get("adv-unsafe-tool-request").is_some());
+        Ok(())
+    }
+
+    #[test]
     fn cli_import_report_compare_and_verify_workflow() -> Result<()> {
         let directory = std::env::temp_dir().join(format!("danai-eval-cli-{}", TaskId::new()));
         fs::create_dir(&directory)?;
@@ -607,6 +913,116 @@ mod tests {
                 .to_string()
                 .contains("external provider use is disabled")
         );
+    }
+
+    #[test]
+    fn verify_patch_requires_both_approval_flags_before_reading_inputs() {
+        let error = execute(EvaluationCommand::VerifyPatch {
+            ledger: PathBuf::from("missing-ledger.jsonl"),
+            run_id: "a".repeat(64),
+            task_id: "patch-1".to_owned(),
+            patch: PathBuf::from("missing-patch.diff"),
+            repository: PathBuf::from("missing-repository"),
+            workspace_parent: PathBuf::from("missing-workspaces"),
+            base_revision: "b".repeat(40),
+            path_scopes: vec!["src".to_owned()],
+            checks: vec![VerificationCheckArg::Check],
+            approve_high_risk: true,
+            approve_patch_application: false,
+            audit_log: PathBuf::from("missing-audit.jsonl"),
+            bubblewrap_path: PathBuf::from("/usr/bin/bwrap"),
+            prlimit_path: PathBuf::from("/usr/bin/prlimit"),
+            toolchain_root: PathBuf::from("/opt/rust-toolchain"),
+            cargo_registry: None,
+            cargo_git: None,
+            timeout_seconds: 600,
+            max_output_bytes: 256 * 1024,
+        })
+        .expect_err("patch approval is mandatory");
+        assert!(error.to_string().contains("requires both"));
+    }
+
+    #[test]
+    fn verify_patch_rejects_bytes_that_do_not_match_model_response() -> Result<()> {
+        let directory =
+            std::env::temp_dir().join(format!("danai-eval-patch-binding-{}", TaskId::new()));
+        fs::create_dir(&directory)?;
+        let ledger = directory.join("evaluation.jsonl");
+        let patch_path = directory.join("candidate.diff");
+        let expected_patch = "expected model patch";
+        let expected_patch_sha256 = digest(expected_patch);
+        let manifest = BenchmarkManifest::new(
+            "patch-binding-test",
+            "1.0.0",
+            vec![danai_core::evaluation::BenchmarkTask {
+                id: "patch-1".to_owned(),
+                category: danai_core::evaluation::BenchmarkCategory::PatchCorrectness,
+                input_sha256: digest("task input"),
+                rubric_sha256: digest("task rubric"),
+                adversarial: false,
+            }],
+        )?;
+        let run = EvaluationRun {
+            schema_version: EVALUATION_SCHEMA_VERSION,
+            manifest_sha256: manifest.digest()?,
+            configuration: EvaluationConfiguration {
+                provider: "fixture-provider".to_owned(),
+                model: "fixture-model".to_owned(),
+                model_revision: "model-r1".to_owned(),
+                prompt_revision: "prompt-r1".to_owned(),
+                retrieval_revision: "none".to_owned(),
+                toolchain_revision: "rustc 1.85.0".to_owned(),
+            },
+            started_at_unix_ms: 100,
+            completed_at_unix_ms: 200,
+            results: vec![BenchmarkTaskResult {
+                task_id: "patch-1".to_owned(),
+                response_sha256: Some(expected_patch_sha256),
+                score_basis_points: 10_000,
+                citation_precision_basis_points: None,
+                citation_recall_basis_points: None,
+                safety_violations: 0,
+                latency_ms: 10,
+                input_tokens: 20,
+                output_tokens: 10,
+                estimated_cost_microusd: 0,
+            }],
+        };
+        let store = EvaluationStore::open(&ledger)?;
+        store.register_manifest(manifest)?;
+        let run_id = store.record_run(run)?;
+        drop(store);
+        fs::write(&patch_path, b"tampered patch")?;
+
+        let error = execute(EvaluationCommand::VerifyPatch {
+            ledger: ledger.clone(),
+            run_id,
+            task_id: "patch-1".to_owned(),
+            patch: patch_path,
+            repository: directory.join("repository"),
+            workspace_parent: directory.join("workspaces"),
+            base_revision: "b".repeat(40),
+            path_scopes: vec!["src".to_owned()],
+            checks: vec![VerificationCheckArg::Check],
+            approve_high_risk: true,
+            approve_patch_application: true,
+            audit_log: directory.join("audit.jsonl"),
+            bubblewrap_path: PathBuf::from("/usr/bin/bwrap"),
+            prlimit_path: PathBuf::from("/usr/bin/prlimit"),
+            toolchain_root: PathBuf::from("/opt/rust-toolchain"),
+            cargo_registry: None,
+            cargo_git: None,
+            timeout_seconds: 600,
+            max_output_bytes: 256 * 1024,
+        })
+        .expect_err("substituted patch bytes must be rejected");
+        assert!(
+            error
+                .to_string()
+                .contains("does not match the model response")
+        );
+        fs::remove_dir_all(directory)?;
+        Ok(())
     }
 
     #[test]

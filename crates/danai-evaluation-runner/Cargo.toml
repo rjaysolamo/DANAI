@@ -10,3 +10,11 @@ danai-model = { path = "../danai-model" }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+
+danai-audit = { path = "../danai-audit" }
+danai-patch = { path = "../danai-patch" }
+danai-planner = { path = "../danai-planner" }
+danai-policy = { path = "../danai-policy" }
+danai-worker = { path = "../danai-worker" }
+danai-workspace = { path = "../danai-workspace" }
+libc.workspace = true

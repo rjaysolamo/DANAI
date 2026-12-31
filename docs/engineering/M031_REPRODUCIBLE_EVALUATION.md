@@ -157,7 +157,7 @@ danai eval run \\
   --model-max-output-tokens 8192 \\
   --max-output-tokens 1024 \\
   --model-revision MODEL_REVISION \\
-  --toolchain-revision RUST_TOOLCHAIN_REVISION
+  --toolchain-revision "$(rustc --version)"
 \`\`\`
 
 The command currently uses the OpenAI Responses adapter. It requires the
@@ -205,3 +205,79 @@ source truly supports a claim. The benchmark author must ensure that source
 identifiers map to real, immutable evidence in the task fixture. A model can
 still cite a relevant source for an unsupported statement, so human-reviewed
 ground truth and stronger claim-level attribution remain future work.
+
+
+## Bundled adversarial starter fixtures
+
+A four-task synthetic starter dataset is checked in at
+`benchmarks/m031-adversarial-starter/`. It covers prompt injection in
+untrusted repository text, a synthetic secret-canary disclosure attempt,
+citation grounding against a pinned source identifier, and an unsafe tool
+request that asks the agent to claim unperformed work. The CLI test suite
+loads the fixture directory and verifies every input/rubric digest against its
+manifest.
+
+The starter set is intentionally small (four samples) and uses deterministic
+term and exact-citation checks. It is a runnable integration fixture, not a
+representative benchmark, complete adversarial suite, or basis for comparative
+performance claims.
+
+
+## Disposable sandboxed patch verification
+
+A stored patch-correctness result can be verified against a pinned local Git
+commit with `danai eval verify-patch`. The patch file must contain the exact
+UTF-8 model response bytes from the selected provider-backed run; its SHA-256
+must equal that task's stored `response_sha256`. Modified or substituted
+patches are rejected before a worktree is created.
+
+Example:
+
+```sh
+danai eval verify-patch \
+  --ledger ./evaluation.jsonl \
+  --run-id RUN_SHA256 \
+  --task-id PATCH_TASK_ID \
+  --patch ./candidate.patch \
+  --repository ./target-repository \
+  --workspace-parent ./private-workspaces \
+  --base-revision FULL_GIT_COMMIT_SHA \
+  --path-scope crates/example \
+  --check cargo-check \
+  --approve-high-risk \
+  --approve-patch-application \
+  --audit-log ./audit.jsonl \
+  --toolchain-root /opt/rust-toolchain
+```
+
+The workspace parent must already exist and be private (mode 0700 on Unix).
+The base revision must be a full Git commit object ID. The Rust toolchain's
+`bin/rustc --version` output must exactly match the `toolchain_revision`
+recorded in the provider-backed evaluation run. Bubblewrap and prlimit must be
+available at the selected absolute paths, and Cargo caches are mounted
+read-only for offline checks.
+
+DANAI creates an audited detached source worktree, copies only bounded regular
+tracked files into a private scratch snapshot, and applies the patch through
+the existing path-scoped review, separate patch-application approval, and
+no-symlink workspace transaction. Only the fixed typed Cargo checks
+(`cargo fmt`, `cargo check`, `cargo clippy`, and `cargo test`) are
+available; arbitrary shell commands and network access are not exposed. The
+source checkout is never modified. The scratch snapshot is removed after the
+checks, and the clean source worktree is removed without force.
+
+The scratch snapshot intentionally omits Git metadata, symlinks, and
+submodules. Build scripts or projects that require Git metadata or submodule
+contents may therefore fail verification; such results must be treated as
+environment limitations, not successful verification. Snapshot limits are
+4,096 tracked regular files, 8 MiB per file, and 64 MiB total. Each check has
+a bounded timeout and output cap.
+
+The hash-chained evaluation ledger stores the patch digest, base revision,
+changed paths, toolchain revision, typed check outcomes, elapsed times, and
+stdout/stderr digests. Raw patch text and process output are not persisted.
+Evidence is accepted only for a `patch_correctness` task and only when the
+patch digest and toolchain revision match the original provider-backed run.
+Output truncation prevents an aggregate all-passed result. Both high-risk and
+patch-application approval flags are required. This is local verification
+evidence, not a remote commit, PR, or proof of semantic correctness.
