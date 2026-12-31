@@ -1,7 +1,10 @@
 #![forbid(unsafe_code)]
 
 mod chat_runtime;
+mod repository_runtime;
 mod theme;
+
+use repository_runtime::{fetch_public_repository, RepositoryContextBundle};
 
 use dioxus::desktop::{Config, WindowBuilder};
 use dioxus::prelude::*;
@@ -114,16 +117,85 @@ fn parse_repository_url(input: &str) -> Result<RepositoryLink, String> {
     })
 }
 
+fn begin_repository_fetch(
+    link: RepositoryLink,
+    repository: Signal<Option<RepositoryLink>>,
+    repository_context: Signal<Option<RepositoryContextBundle>>,
+    messages: Signal<Vec<ChatMessage>>,
+    activity: Signal<String>,
+    repository_busy: Signal<bool>,
+    share_repository_context: Signal<bool>,
+) {
+    if repository_busy() {
+        return;
+    }
+
+    repository.set(Some(link.clone()));
+    repository_context.set(None);
+    share_repository_context.set(false);
+    repository_busy.set(true);
+    activity.set(format!("Fetching public repository {}…", link.slug));
+
+    let (sender, receiver) = futures_channel::oneshot::channel();
+    std::thread::spawn(move || {
+        let result = fetch_public_repository(link);
+        let _ = sender.send(result);
+    });
+
+    spawn(async move {
+        match receiver.await {
+            Ok(Ok(context)) => {
+                let slug = context.link.slug.clone();
+                let revision = context.revision.chars().take(12).collect::<String>();
+                let file_count = context.files.len();
+                let total_bytes = context.total_bytes;
+                let omitted_files = context.omitted_files;
+                let truncated = context.truncated;
+                repository.set(Some(context.link.clone()));
+                repository_context.set(Some(context));
+                messages.write().push(ChatMessage {
+                    role: MessageRole::Workspace,
+                    content: format!(
+                        "Fetched public repository {slug} at {revision}. Indexed {file_count} redacted files ({total_bytes} bytes); {omitted_files} files were omitted. Truncated: {truncated}. Repository code was not executed."
+                    ),
+                });
+                activity.set(format!("{} indexed at {}.", slug, revision));
+            }
+            Ok(Err(error)) => {
+                repository_context.set(None);
+                messages.write().push(ChatMessage {
+                    role: MessageRole::Workspace,
+                    content: format!("Repository ingestion failed: {error}"),
+                });
+                activity.set("Repository ingestion failed.".to_owned());
+            }
+            Err(_) => {
+                repository_context.set(None);
+                messages.write().push(ChatMessage {
+                    role: MessageRole::Workspace,
+                    content: "The repository ingestion worker stopped before returning a result."
+                        .to_owned(),
+                });
+                activity.set("Repository ingestion worker stopped.".to_owned());
+            }
+        }
+        repository_busy.set(false);
+    });
+}
+
 fn send_prompt(
     mut prompt: Signal<String>,
     mut messages: Signal<Vec<ChatMessage>>,
-    mut repository: Signal<Option<RepositoryLink>>,
+    repository: Signal<Option<RepositoryLink>>,
+    repository_context: Signal<Option<RepositoryContextBundle>>,
     mut activity: Signal<String>,
-    mut busy: Signal<bool>,
+    busy: Signal<bool>,
+    repository_busy: Signal<bool>,
+    share_repository_context: Signal<bool>,
     external_processing_approved: bool,
 ) {
     let draft = prompt.read().trim().to_owned();
-    if draft.is_empty() || busy() {
+    if draft.is_empty() || busy() || repository_busy() {
         return;
     }
 
@@ -134,17 +206,15 @@ fn send_prompt(
             content: draft.clone(),
         });
         match parse_repository_url(&draft) {
-            Ok(link) => {
-                repository.set(Some(link.clone()));
-                activity.set(format!("{} added to this local session.", link.slug));
-                messages.write().push(ChatMessage {
-                    role: MessageRole::Workspace,
-                    content: format!(
-                        "Repository URL added: {}. Remote clone and analysis are not connected yet.",
-                        link.url
-                    ),
-                });
-            }
+            Ok(link) => begin_repository_fetch(
+                link,
+                repository,
+                repository_context,
+                messages,
+                activity,
+                repository_busy,
+                share_repository_context,
+            ),
             Err(error) => messages.write().push(ChatMessage {
                 role: MessageRole::Workspace,
                 content: error,
@@ -183,12 +253,18 @@ fn send_prompt(
         })
         .collect();
 
+    let context_for_model = if share_repository_context() {
+        repository_context.read().clone()
+    } else {
+        None
+    };
     let (sender, receiver) = futures_channel::oneshot::channel();
     busy.set(true);
     activity.set("Waiting for the OpenAI response…".to_owned());
 
     std::thread::spawn(move || {
-        let result = chat_runtime::complete_chat(history, external_processing_approved);
+        let result =
+            chat_runtime::complete_chat(history, external_processing_approved, context_for_model);
         let _ = sender.send(result);
     });
 
@@ -259,7 +335,13 @@ fn MessageBubble(message: ChatMessage) -> Element {
 }
 
 #[component]
-fn RepositoryCard(repository: RepositoryLink, on_remove: EventHandler<()>) -> Element {
+fn RepositoryCard(
+    repository: RepositoryLink,
+    indexed_files: usize,
+    total_bytes: usize,
+    is_fetching: bool,
+    on_remove: EventHandler<()>,
+) -> Element {
     rsx! {
         div {
             class: "repository-context-card",
@@ -267,7 +349,15 @@ fn RepositoryCard(repository: RepositoryLink, on_remove: EventHandler<()>) -> El
             div {
                 class: "repo-context-copy",
                 strong { "{repository.slug}" }
-                span { "{repository.provider.label()} · URL added to session" }
+                span {
+                    if is_fetching {
+                        "Fetching public source…"
+                    } else if indexed_files > 0 {
+                        "{indexed_files} redacted files · {total_bytes} bytes indexed"
+                    } else {
+                        "{repository.provider.label()} · URL added, not indexed"
+                    }
+                }
             }
             button {
                 class: "icon-button",
@@ -285,10 +375,13 @@ fn App() -> Element {
     let mut prompt = use_signal(String::new);
     let mut repository_url = use_signal(String::new);
     let mut repository = use_signal(|| None::<RepositoryLink>);
+    let mut repository_context = use_signal(|| None::<RepositoryContextBundle>);
+    let mut share_repository_context = use_signal(|| false);
     let mut messages = use_signal(Vec::<ChatMessage>::new);
     let mut provider_dialog = use_signal(|| None::<Provider>);
     let mut external_processing_approved = use_signal(|| false);
     let busy = use_signal(|| false);
+    let repository_busy = use_signal(|| false);
     let mut activity =
         use_signal(|| "Paste a GitHub or GitLab URL to add repository context.".to_owned());
 
@@ -408,27 +501,28 @@ fn App() -> Element {
                         }
                         button {
                             class: "add-repository-button",
+                            disabled: repository_busy(),
                             onclick: move |_| {
                                 let candidate = repository_url.read().trim().to_owned();
                                 match parse_repository_url(&candidate) {
                                     Ok(link) => {
-                                        activity.set(format!("{} added to this local session.", link.slug));
-                                        messages.write().push(ChatMessage {
-                                            role: MessageRole::Workspace,
-                                            content: format!(
-                                                "Repository URL added: {}. Remote clone and analysis are not connected in this preview.",
-                                                link.url
-                                            ),
-                                        });
-                                        repository.set(Some(link));
                                         repository_url.set(String::new());
+                                        begin_repository_fetch(
+                                            link,
+                                            repository,
+                                            repository_context,
+                                            messages,
+                                            activity,
+                                            repository_busy,
+                                            share_repository_context,
+                                        );
                                     }
                                     Err(error) => activity.set(error),
                                 }
                             },
-                            "＋  Add repository"
+                            if repository_busy() { "Fetching repository…" } else { "＋  Fetch & index repository" }
                         }
-                        p { class: "input-help", "Public HTTPS URLs for GitHub and GitLab are supported in this preview." }
+                        p { class: "input-help", "Public HTTPS repositories are fetched shallowly. Private repositories require provider OAuth, which is not configured yet." }
                     }
 
                     div {
@@ -441,8 +535,13 @@ fn App() -> Element {
                         if let Some(link) = repository.read().clone() {
                             RepositoryCard {
                                 repository: link,
+                                indexed_files: repository_context.read().as_ref().map_or(0, |context| context.files.len()),
+                                total_bytes: repository_context.read().as_ref().map_or(0, |context| context.total_bytes),
+                                is_fetching: repository_busy(),
                                 on_remove: move |_| {
                                     repository.set(None);
+                                    repository_context.set(None);
+                                    share_repository_context.set(false);
                                     activity.set("Repository removed from this local session.".to_owned());
                                 }
                             }
@@ -600,20 +699,30 @@ fn App() -> Element {
                                     onclick: move |_| external_processing_approved.set(!external_processing_approved()),
                                     if external_processing_approved() { "OPENAI SHARING · ON" } else { "ALLOW OPENAI SHARING" }
                                 }
-                                span { class: "composer-hint", "Set DANAI_OPENAI_API_KEY before launch. Only chat text is sent." }
+                                if repository_context.read().is_some() {
+                                    button {
+                                        class: if share_repository_context() { "consent-toggle consent-enabled" } else { "consent-toggle" },
+                                        onclick: move |_| share_repository_context.set(!share_repository_context()),
+                                        if share_repository_context() { "REPOSITORY CONTEXT · ON" } else { "SHARE REPOSITORY CONTEXT" }
+                                    }
+                                }
+                                span { class: "composer-hint", "Repository content is sent only when its separate sharing control is on." }
                             }
                             button {
                                 class: "send-button",
-                                disabled: prompt.read().trim().is_empty() || busy(),
+                                disabled: prompt.read().trim().is_empty() || busy() || repository_busy(),
                                 onclick: move |_| send_prompt(
                                     prompt,
                                     messages,
                                     repository,
+                                    repository_context,
                                     activity,
                                     busy,
+                                    repository_busy,
+                                    share_repository_context(),
                                     external_processing_approved(),
                                 ),
-                                if busy() { "Thinking…" } else { "Send  ↑" }
+                                if repository_busy() { "Indexing…" } else if busy() { "Thinking…" } else { "Send  ↑" }
                             }
                         }
                     }
@@ -623,7 +732,7 @@ fn App() -> Element {
             footer {
                 class: "status-bar",
                 div { span { class: "status-bar-dot" } "DANAI" span { class: "status-separator" } "LOCAL WORKSPACE" }
-                div { "PROVIDER AUTH  /  NOT CONFIGURED" span { class: "status-separator" } "REMOTE REPOSITORY ACCESS  /  NOT CONNECTED" }
+                div { "PUBLIC HTTPS INGESTION" span { class: "status-separator" } "PRIVATE PROVIDER AUTH  /  NOT CONFIGURED" }
             }
 
             if let Some(provider) = provider_dialog.read().as_ref().copied() {

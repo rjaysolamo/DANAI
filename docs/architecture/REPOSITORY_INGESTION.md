@@ -80,3 +80,12 @@ Discovery mode cannot distinguish an untracked file from a tracked file by
 itself. Newly ignored paths that were never present in a previous catalog are
 not emitted as per-file ignored outcomes. Private-source authorization is enforced through a policy-issued capability;
 callers must obtain that capability from the configured policy boundary.
+
+
+## Desktop public repository adapter
+
+The DANAI desktop adapter currently supports public GitHub and GitLab HTTPS repositories. It performs a shallow, single-branch clone with submodules disabled into a private temporary directory. Git hooks, system/global Git configuration, terminal prompts, and Git LFS smudging are disabled; clone execution is time-bounded. The checked-out repository is not retained after context extraction.
+
+The adapter reuses `danai-context::build_repository_context` with a 48-file, 12 KiB-per-file, 48 KiB aggregate, depth-48, 10-second budget. The resulting redacted snapshot and immutable commit ID are held in memory for the active desktop session. The snapshot is attached to a model request only when the operator separately enables both OpenAI processing and repository-context sharing. Source files are always treated as untrusted data.
+
+This public-fetch adapter does not authenticate private repositories. GitHub/GitLab OAuth, private repository authorization, secure account-token storage, and account disconnect/revocation remain separate work. Secret detection is heuristic; users must review repository-sharing consent before sending source to an external provider.
