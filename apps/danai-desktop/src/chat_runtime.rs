@@ -177,9 +177,7 @@ mod tests {
 
         let root = tempfile::tempdir().expect("temporary repository");
         let private_key = "-----BEGIN PRIVATE KEY-----\nprivate-key-material-must-not-leak\n-----END PRIVATE KEY-----";
-        let source = format!(
-            "const API_KEY: &str = \"repository-secret-value\";\n{private_key}\n"
-        );
+        let source = format!("const API_KEY: &str = \"repository-secret-value\";\n{private_key}\n");
         fs::write(root.path().join("README.md"), source).expect("repository fixture");
         let context = build_repository_context(root.path(), ContextOptions::default())
             .expect("redacted repository context");
