@@ -996,9 +996,18 @@ mod tests {
             }],
             capabilities: capabilities.iter().copied().collect(),
             limits: ResourceLimits {
-                wall_time_seconds: 60, tool_calls: 10, model_calls: 0, model_tokens: 0,
-                files: 10, context_bytes: 4096, patch_bytes: 4096, workers: 1,
-                output_bytes: 4096, disk_bytes: 4096, memory_bytes: 1024 * 1024, processes: 4,
+                wall_time_seconds: 60,
+                tool_calls: 10,
+                model_calls: 0,
+                model_tokens: 0,
+                files: 10,
+                context_bytes: 4096,
+                patch_bytes: 4096,
+                workers: 1,
+                output_bytes: 4096,
+                disk_bytes: 4096,
+                memory_bytes: 1024 * 1024,
+                processes: 4,
             },
         }
     }
@@ -1012,17 +1021,46 @@ mod tests {
         fs::write(temp.0.join("src/secrets/key.pem"), b"secret").expect("write secret");
         let root = WorkspaceRoot::open(&temp.0, binding()).expect("open root");
         let scope = task_scope(&[Capability::ReadRepository], root.root_digest());
-        assert_eq!(root.read_file_scoped(&scope, "src/lib.rs", 128).expect("scoped read"), b"safe");
-        assert_eq!(root.read_file_scoped(&scope, "src/secrets/key.pem", 128).expect_err("denied secret").kind, WorkspaceErrorKind::ScopeDenied);
-        assert_eq!(root.read_file_scoped(&scope, "outside.txt", 128).expect_err("outside scope").kind, WorkspaceErrorKind::ScopeDenied);
+        assert_eq!(
+            root.read_file_scoped(&scope, "src/lib.rs", 128)
+                .expect("scoped read"),
+            b"safe"
+        );
+        assert_eq!(
+            root.read_file_scoped(&scope, "src/secrets/key.pem", 128)
+                .expect_err("denied secret")
+                .kind,
+            WorkspaceErrorKind::ScopeDenied
+        );
+        assert_eq!(
+            root.read_file_scoped(&scope, "outside.txt", 128)
+                .expect_err("outside scope")
+                .kind,
+            WorkspaceErrorKind::ScopeDenied
+        );
         let no_read = task_scope(&[Capability::ProposePatch], root.root_digest());
-        assert_eq!(root.read_file_scoped(&no_read, "src/lib.rs", 128).expect_err("missing capability").kind, WorkspaceErrorKind::ScopeDenied);
+        assert_eq!(
+            root.read_file_scoped(&no_read, "src/lib.rs", 128)
+                .expect_err("missing capability")
+                .kind,
+            WorkspaceErrorKind::ScopeDenied
+        );
         let mut mismatched = task_scope(&[Capability::ReadRepository], root.root_digest());
         mismatched.task_id = "other-task".to_owned();
-        assert_eq!(root.read_file_scoped(&mismatched, "src/lib.rs", 128).expect_err("wrong task").kind, WorkspaceErrorKind::ScopeDenied);
+        assert_eq!(
+            root.read_file_scoped(&mismatched, "src/lib.rs", 128)
+                .expect_err("wrong task")
+                .kind,
+            WorkspaceErrorKind::ScopeDenied
+        );
         let mut wrong_root = task_scope(&[Capability::ReadRepository], root.root_digest());
         wrong_root.repository_root_digest = "c".repeat(64);
-        assert_eq!(root.read_file_scoped(&wrong_root, "src/lib.rs", 128).expect_err("wrong root").kind, WorkspaceErrorKind::ScopeDenied);
+        assert_eq!(
+            root.read_file_scoped(&wrong_root, "src/lib.rs", 128)
+                .expect_err("wrong root")
+                .kind,
+            WorkspaceErrorKind::ScopeDenied
+        );
     }
 
     #[test]
