@@ -950,6 +950,44 @@ mod tests {
         }
     }
 
+    fn task_scope(capabilities: &[Capability]) -> TaskScope {
+        TaskScope {
+            schema_version: danai_scope::SCOPE_SCHEMA_VERSION,
+            task_id: "task-1".to_owned(),
+            plan_digest: "a".repeat(64),
+            repository_revision: "base-1".to_owned(),
+            repository_root_digest: "b".repeat(64),
+            objective: "Read a scoped workspace file".to_owned(),
+            allowed_paths: vec![PathRule { path: "src".to_owned(), include_descendants: true }],
+            denied_paths: vec![PathRule { path: "src/secrets".to_owned(), include_descendants: true }],
+            capabilities: capabilities.iter().copied().collect(),
+            limits: ResourceLimits {
+                wall_time_seconds: 60, tool_calls: 10, model_calls: 0, model_tokens: 0,
+                files: 10, context_bytes: 4096, patch_bytes: 4096, workers: 1,
+                output_bytes: 4096, disk_bytes: 4096, memory_bytes: 1024 * 1024, processes: 4,
+            },
+        }
+    }
+
+    #[test]
+    fn scoped_read_enforces_capability_path_and_task_binding() {
+        let temp = TempDir::new();
+        fs::create_dir(temp.0.join("src")).expect("create src");
+        fs::create_dir(temp.0.join("src/secrets")).expect("create secrets");
+        fs::write(temp.0.join("src/lib.rs"), b"safe").expect("write source");
+        fs::write(temp.0.join("src/secrets/key.pem"), b"secret").expect("write secret");
+        let root = WorkspaceRoot::open(&temp.0, binding()).expect("open root");
+        let scope = task_scope(&[Capability::ReadRepository]);
+        assert_eq!(root.read_file_scoped(&scope, "src/lib.rs", 128).expect("scoped read"), b"safe");
+        assert_eq!(root.read_file_scoped(&scope, "src/secrets/key.pem", 128).expect_err("denied secret").kind, WorkspaceErrorKind::ScopeDenied);
+        assert_eq!(root.read_file_scoped(&scope, "outside.txt", 128).expect_err("outside scope").kind, WorkspaceErrorKind::ScopeDenied);
+        let no_read = task_scope(&[Capability::ProposePatch]);
+        assert_eq!(root.read_file_scoped(&no_read, "src/lib.rs", 128).expect_err("missing capability").kind, WorkspaceErrorKind::ScopeDenied);
+        let mut mismatched = task_scope(&[Capability::ReadRepository]);
+        mismatched.task_id = "other-task".to_owned();
+        assert_eq!(root.read_file_scoped(&mismatched, "src/lib.rs", 128).expect_err("wrong task").kind, WorkspaceErrorKind::ScopeDenied);
+    }
+
     #[test]
     fn validates_relative_paths_without_normalizing_them() {
         for path in [
