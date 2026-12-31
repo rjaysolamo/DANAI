@@ -6,9 +6,7 @@ use danai_model::{
     ModelCapabilities, ModelClient, ModelDescriptor, ModelMessage, ModelRequest, ModelRole,
 };
 use danai_policy::Policy;
-use danai_provider_openai::{
-    http::OpenAiHttpTransport, responses::OpenAiResponsesProvider,
-};
+use danai_provider_openai::{http::OpenAiHttpTransport, responses::OpenAiResponsesProvider};
 use std::sync::Arc;
 
 const MODEL_ID: &str = "gpt-4.1-mini";
@@ -112,7 +110,10 @@ mod tests {
         assert_eq!(request.messages[0].role, ModelRole::System);
         assert_eq!(request.messages[1].content, "message 8");
         assert_eq!(
-            request.messages.last().map(|message| message.content.as_str()),
+            request
+                .messages
+                .last()
+                .map(|message| message.content.as_str()),
             Some("message 47")
         );
     }
