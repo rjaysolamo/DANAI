@@ -98,7 +98,10 @@ pub struct ScopeError {
 
 impl ScopeError {
     fn new(kind: ScopeErrorKind, message: impl Into<String>) -> Self {
-        Self { kind, message: message.into() }
+        Self {
+            kind,
+            message: message.into(),
+        }
     }
 }
 
@@ -140,9 +143,7 @@ impl TaskScope {
                 "task objective is empty or exceeds its byte limit",
             ));
         }
-        if self.allowed_paths.len() > MAX_SCOPE_PATHS
-            || self.denied_paths.len() > MAX_SCOPE_PATHS
-        {
+        if self.allowed_paths.len() > MAX_SCOPE_PATHS || self.denied_paths.len() > MAX_SCOPE_PATHS {
             return Err(ScopeError::new(
                 ScopeErrorKind::TooManyPaths,
                 "path rule count exceeds the supported limit",
@@ -170,9 +171,8 @@ impl TaskScope {
     /// Returns a deterministic SHA-256 digest after validating canonical representation.
     pub fn digest(&self) -> Result<String, ScopeError> {
         self.validate()?;
-        let bytes = serde_json::to_vec(self).map_err(|error| {
-            ScopeError::new(ScopeErrorKind::Serialization, error.to_string())
-        })?;
+        let bytes = serde_json::to_vec(self)
+            .map_err(|error| ScopeError::new(ScopeErrorKind::Serialization, error.to_string()))?;
         Ok(format!("{:x}", Sha256::digest(bytes)))
     }
 
@@ -184,7 +184,10 @@ impl TaskScope {
         if self.denied_paths.iter().any(|rule| rule.matches(candidate)) {
             return Ok(false);
         }
-        Ok(self.allowed_paths.iter().any(|rule| rule.matches(candidate)))
+        Ok(self
+            .allowed_paths
+            .iter()
+            .any(|rule| rule.matches(candidate)))
     }
 
     #[must_use]
@@ -267,7 +270,10 @@ fn validate_relative_path(value: &str) -> Result<(), ScopeError> {
         || path.components().any(|component| {
             matches!(
                 component,
-                Component::CurDir | Component::ParentDir | Component::RootDir | Component::Prefix(_)
+                Component::CurDir
+                    | Component::ParentDir
+                    | Component::RootDir
+                    | Component::Prefix(_)
             )
         })
         || value.split('/').any(str::is_empty)
@@ -325,12 +331,19 @@ mod tests {
             repository_root_digest: "b".repeat(64),
             objective: "Fix the scoped worker behavior".to_owned(),
             allowed_paths: vec![
-                PathRule { path: "crates/danai-worker".to_owned(), include_descendants: true },
-                PathRule { path: "docs".to_owned(), include_descendants: true },
+                PathRule {
+                    path: "crates/danai-worker".to_owned(),
+                    include_descendants: true,
+                },
+                PathRule {
+                    path: "docs".to_owned(),
+                    include_descendants: true,
+                },
             ],
-            denied_paths: vec![
-                PathRule { path: "crates/danai-worker/fixtures/secrets".to_owned(), include_descendants: true },
-            ],
+            denied_paths: vec![PathRule {
+                path: "crates/danai-worker/fixtures/secrets".to_owned(),
+                include_descendants: true,
+            }],
             capabilities: [Capability::ReadRepository, Capability::RunVerification]
                 .into_iter()
                 .collect(),
@@ -351,7 +364,13 @@ mod tests {
 
     #[test]
     fn rejects_traversal_and_absolute_paths() {
-        for path in ["../Cargo.toml", "/etc/passwd", "crates/../Cargo.toml", "C:\\temp\\x", "crates//worker"] {
+        for path in [
+            "../Cargo.toml",
+            "/etc/passwd",
+            "crates/../Cargo.toml",
+            "C:\\temp\\x",
+            "crates//worker",
+        ] {
             assert_eq!(
                 validate_relative_path(path).map_err(|error| error.kind),
                 Err(ScopeErrorKind::InvalidPath)
@@ -363,19 +382,29 @@ mod tests {
     fn rejects_unsorted_or_duplicate_rules() {
         let mut value = scope();
         value.allowed_paths.swap(0, 1);
-        assert_eq!(value.validate().map_err(|error| error.kind), Err(ScopeErrorKind::NonCanonicalPaths));
+        assert_eq!(
+            value.validate().map_err(|error| error.kind),
+            Err(ScopeErrorKind::NonCanonicalPaths)
+        );
         let mut value = scope();
         value.allowed_paths.push(value.allowed_paths[0].clone());
-        assert_eq!(value.validate().map_err(|error| error.kind), Err(ScopeErrorKind::NonCanonicalPaths));
+        assert_eq!(
+            value.validate().map_err(|error| error.kind),
+            Err(ScopeErrorKind::NonCanonicalPaths)
+        );
     }
 
     #[test]
     fn rejects_overlapping_allow_and_deny_rules() {
         let mut value = scope();
-        value.denied_paths = vec![
-            PathRule { path: "crates/danai-worker".to_owned(), include_descendants: true },
-        ];
-        assert_eq!(value.validate().map_err(|error| error.kind), Err(ScopeErrorKind::ConflictingPaths));
+        value.denied_paths = vec![PathRule {
+            path: "crates/danai-worker".to_owned(),
+            include_descendants: true,
+        }];
+        assert_eq!(
+            value.validate().map_err(|error| error.kind),
+            Err(ScopeErrorKind::ConflictingPaths)
+        );
     }
 
     #[test]
@@ -389,10 +418,16 @@ mod tests {
     fn rejects_unbounded_and_zero_required_limits() {
         let mut value = scope();
         value.limits.wall_time_seconds = 0;
-        assert_eq!(value.validate().map_err(|error| error.kind), Err(ScopeErrorKind::InvalidLimits));
+        assert_eq!(
+            value.validate().map_err(|error| error.kind),
+            Err(ScopeErrorKind::InvalidLimits)
+        );
         let mut value = scope();
         value.limits.output_bytes = u64::MAX;
-        assert_eq!(value.validate().map_err(|error| error.kind), Err(ScopeErrorKind::InvalidLimits));
+        assert_eq!(
+            value.validate().map_err(|error| error.kind),
+            Err(ScopeErrorKind::InvalidLimits)
+        );
     }
 
     #[test]
