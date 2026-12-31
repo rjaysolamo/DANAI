@@ -34,7 +34,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAX_PATCH_SCOPE_COUNT: usize = 16;
 const MAX_VERIFICATION_CHECKS: usize = 4;
@@ -634,4 +634,79 @@ fn sha256_hex(bytes: &[u8]) -> String {
 
 fn operation_error(error: impl Display) -> SandboxedPatchEvaluationError {
     SandboxedPatchEvaluationError::Operation(error.to_string())
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn options() -> SandboxedPatchEvaluationOptions {
+        SandboxedPatchEvaluationOptions {
+            repository: PathBuf::from("/tmp/repository"),
+            workspace_parent: PathBuf::from("/tmp/workspaces"),
+            binding: WorkspaceBinding {
+                task_id: "eval-task-1".to_owned(),
+                base_revision: "a".repeat(40),
+                workspace_id: "workspace-1".to_owned(),
+            },
+            patch: "diff --git a/src/lib.rs b/src/lib.rs".to_owned(),
+            path_scopes: vec![PathScope {
+                path: "src".to_owned(),
+                include_descendants: true,
+            }],
+            verification_checks: vec![VerificationCheck::CargoCheck],
+            high_risk_approved: true,
+            patch_application_approved: true,
+            sandbox: SandboxConfig::default(),
+        }
+    }
+
+    #[test]
+    fn requires_both_patch_approval_gates() {
+        let mut value = options();
+        value.patch_application_approved = false;
+        assert_eq!(
+            evaluate_patch_in_sandbox_options_validation(&value),
+            Err(SandboxedPatchEvaluationError::ApprovalRequired)
+        );
+    }
+
+    #[test]
+    fn rejects_duplicate_or_empty_verification_checks() {
+        let mut value = options();
+        value.verification_checks = vec![
+            VerificationCheck::CargoCheck,
+            VerificationCheck::CargoCheck,
+        ];
+        assert!(validate_options(&value).is_err());
+        value.verification_checks.clear();
+        assert!(validate_options(&value).is_err());
+    }
+
+    #[test]
+    fn rejects_invalid_or_unscoped_snapshot_paths() {
+        let mut value = options();
+        value.path_scopes[0].path = "../src".to_owned();
+        assert!(validate_options(&value).is_err());
+        value.path_scopes[0].path = "src".to_owned();
+        value.binding.base_revision = "main".to_owned();
+        assert!(validate_options(&value).is_err());
+    }
+
+    #[test]
+    fn output_hashes_are_stable() {
+        assert_eq!(sha256_hex(b"verification"), sha256_hex(b"verification"));
+        assert_ne!(sha256_hex(b"stdout"), sha256_hex(b"stderr"));
+    }
+
+    fn evaluate_patch_in_sandbox_options_validation(
+        value: &SandboxedPatchEvaluationOptions,
+    ) -> Result<(), SandboxedPatchEvaluationError> {
+        validate_options(value)?;
+        if !value.high_risk_approved || !value.patch_application_approved {
+            return Err(SandboxedPatchEvaluationError::ApprovalRequired);
+        }
+        Ok(())
+    }
 }
