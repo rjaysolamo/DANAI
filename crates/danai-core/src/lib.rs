@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod diagnostics;
 pub mod evaluation;
 pub mod knowledge;
 pub mod memory;
