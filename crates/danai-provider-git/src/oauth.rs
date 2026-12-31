@@ -322,6 +322,22 @@ impl OAuthTransactionStore {
         code: &str,
         now_unix_seconds: u64,
     ) -> Result<OAuthCodeGrant, OAuthError> {
+        let grant = self.consume_callback_any(state, code, now_unix_seconds)?;
+        if grant.provider != *provider {
+            return Err(OAuthError::new(OAuthErrorKind::InvalidState));
+        }
+        Ok(grant)
+    }
+
+    /// Consumes a callback whose provider is identified by its pending state.
+    /// This is the safe native-host callback entry point because the OAuth
+    /// callback itself does not include a trusted provider identifier.
+    pub fn consume_callback_any(
+        &self,
+        state: &str,
+        code: &str,
+        now_unix_seconds: u64,
+    ) -> Result<OAuthCodeGrant, OAuthError> {
         if state.len() != 32
             || !state.bytes().all(|byte| byte.is_ascii_hexdigit())
             || code.trim().is_empty()
@@ -338,9 +354,6 @@ impl OAuthTransactionStore {
             .remove(state)
             .ok_or_else(|| OAuthError::new(OAuthErrorKind::InvalidState))?;
 
-        if transaction.provider != *provider {
-            return Err(OAuthError::new(OAuthErrorKind::InvalidState));
-        }
         if transaction.expires_at_unix_seconds <= now_unix_seconds {
             return Err(OAuthError::new(OAuthErrorKind::Expired));
         }
@@ -355,7 +368,6 @@ impl OAuthTransactionStore {
                 .map_err(|_| OAuthError::new(OAuthErrorKind::InvalidCallback))?,
         })
     }
-
     #[must_use]
     pub fn pending_count(&self) -> Result<usize, OAuthError> {
         let pending = self
