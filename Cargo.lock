@@ -953,6 +953,7 @@ dependencies = [
  "danai-patch",
  "danai-planner",
  "danai-policy",
+ "danai-provider-git",
  "danai-provider-openai",
  "danai-repository",
  "danai-runtime",
@@ -963,6 +964,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "url",
 ]
 
 [[package]]
