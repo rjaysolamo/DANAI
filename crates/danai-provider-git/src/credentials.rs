@@ -110,6 +110,22 @@ pub trait CredentialStore: Send + Sync {
     fn load(&self, key: &CredentialKey) -> Result<Option<SecretString>, CredentialError>;
 
     fn remove(&self, key: &CredentialKey) -> Result<bool, CredentialError>;
+
+    /// Atomically replaces both token purposes for one account. A missing
+    /// refresh token preserves an existing refresh credential.
+    fn rotate(
+        &self,
+        access_key: CredentialKey,
+        access_token: SecretString,
+        refresh_key: CredentialKey,
+        refresh_token: Option<SecretString>,
+    ) -> Result<(), CredentialError> {
+        self.store(access_key, access_token)?;
+        if let Some(refresh_token) = refresh_token {
+            self.store(refresh_key, refresh_token)?;
+        }
+        Ok(())
+    }
 }
 
 /// Volatile credential store. No token is written to disk or serialized.
@@ -155,6 +171,31 @@ impl InMemoryCredentialStore {
 }
 
 impl CredentialStore for InMemoryCredentialStore {
+    fn rotate(
+        &self,
+        access_key: CredentialKey,
+        access_token: SecretString,
+        refresh_key: CredentialKey,
+        refresh_token: Option<SecretString>,
+    ) -> Result<(), CredentialError> {
+        if access_key.provider() != refresh_key.provider()
+            || access_key.account() != refresh_key.account()
+            || access_key.purpose() != CredentialPurpose::AccessToken
+            || refresh_key.purpose() != CredentialPurpose::RefreshToken
+        {
+            return Err(CredentialError::CredentialMissing);
+        }
+        let mut values = self
+            .values
+            .lock()
+            .map_err(|_| CredentialError::StoreUnavailable)?;
+        values.insert(access_key, access_token);
+        if let Some(refresh_token) = refresh_token {
+            values.insert(refresh_key, refresh_token);
+        }
+        Ok(())
+    }
+
     fn store(&self, key: CredentialKey, value: SecretString) -> Result<(), CredentialError> {
         let mut values = self
             .values
