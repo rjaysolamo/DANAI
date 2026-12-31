@@ -576,14 +576,13 @@ impl ScratchWorkspace {
 
 impl Drop for ScratchWorkspace {
     fn drop(&mut self) {
-        if !self.removed {
-            if let Ok(canonical) = fs::canonicalize(&self.path)
-                && canonical == self.path
-                && canonical != self.parent
-                && canonical.starts_with(&self.parent)
-            {
-                let _ = fs::remove_dir_all(canonical);
-            }
+        if !self.removed
+            && let Ok(canonical) = fs::canonicalize(&self.path)
+            && canonical == self.path
+            && canonical != self.parent
+            && canonical.starts_with(&self.parent)
+        {
+            let _ = fs::remove_dir_all(canonical);
         }
     }
 }
