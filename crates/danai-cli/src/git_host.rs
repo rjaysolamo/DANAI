@@ -114,6 +114,12 @@ impl GitProviderHost {
         self.complete_grant(grant)
     }
 
+    pub fn cancel_callback(&self, state: &str) -> Result<bool, String> {
+        self.transactions
+            .cancel_callback_state(state)
+            .map_err(|error| error.to_string())
+    }
+
     fn complete_grant(&mut self, grant: OAuthCodeGrant) -> Result<String, String> {
         let provider = grant.provider().as_str().to_owned();
         let config = self
