@@ -13,6 +13,7 @@ use std::error::Error;
 use std::fmt::{Debug, Display, Formatter};
 use std::sync::Mutex;
 use zeroize::Zeroizing;
+use serde::{Deserialize, Serialize};
 
 /// Credential purposes are separate so revoking one token does not overwrite
 /// another token belonging to the same provider account.
@@ -222,6 +223,144 @@ impl CredentialStore for InMemoryCredentialStore {
             .lock()
             .map_err(|_| CredentialError::StoreUnavailable)?;
         Ok(values.remove(key).is_some())
+    }
+}
+
+
+/// Persistent credential store backed by the operating system's secure vault.
+///
+/// Uses macOS Keychain, Windows Credential Manager, and the freedesktop.org
+/// Secret Service (Linux). Both OAuth token purposes for an account are stored
+/// as one vault item so refresh rotation replaces the bundle in one operation.
+pub struct OsCredentialStore {
+    operation_lock: Mutex<()>,
+}
+
+impl Default for OsCredentialStore {
+    fn default() -> Self {
+        Self { operation_lock: Mutex::new(()) }
+    }
+}
+
+impl OsCredentialStore {
+    const SERVICE: &'static str = "danai.git.oauth.v1";
+
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn entry(key: &CredentialKey) -> Result<keyring::Entry, CredentialError> {
+        let username = format!("{}:{}", key.provider().as_str(), key.account().as_str());
+        keyring::Entry::new(Self::SERVICE, &username)
+            .map_err(|_| CredentialError::StoreUnavailable)
+    }
+
+    fn read_bundle(entry: &keyring::Entry) -> Result<StoredTokenBundle, CredentialError> {
+        match entry.get_password() {
+            Ok(serialized) => serde_json::from_str(&serialized)
+                .map_err(|_| CredentialError::StoreUnavailable),
+            Err(keyring::Error::NoEntry) => Ok(StoredTokenBundle::default()),
+            Err(_) => Err(CredentialError::StoreUnavailable),
+        }
+    }
+
+    fn write_bundle(
+        entry: &keyring::Entry,
+        bundle: &StoredTokenBundle,
+    ) -> Result<(), CredentialError> {
+        let serialized = Zeroizing::new(
+            serde_json::to_string(bundle).map_err(|_| CredentialError::StoreUnavailable)?,
+        );
+        entry
+            .set_password(serialized.as_str())
+            .map_err(|_| CredentialError::StoreUnavailable)
+    }
+
+    fn validate_pair(
+        access_key: &CredentialKey,
+        refresh_key: &CredentialKey,
+    ) -> Result<(), CredentialError> {
+        if access_key.provider() != refresh_key.provider()
+            || access_key.account() != refresh_key.account()
+            || access_key.purpose() != CredentialPurpose::AccessToken
+            || refresh_key.purpose() != CredentialPurpose::RefreshToken
+        {
+            return Err(CredentialError::CredentialMissing);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct StoredTokenBundle {
+    access_token: Option<Zeroizing<String>>,
+    refresh_token: Option<Zeroizing<String>>,
+}
+
+impl CredentialStore for OsCredentialStore {
+    fn store(&self, key: CredentialKey, value: SecretString) -> Result<(), CredentialError> {
+        let _guard = self.operation_lock.lock().map_err(|_| CredentialError::StoreUnavailable)?;
+        let entry = Self::entry(&key)?;
+        let mut bundle = Self::read_bundle(&entry)?;
+        match key.purpose() {
+            CredentialPurpose::AccessToken => bundle.access_token = Some(value.0),
+            CredentialPurpose::RefreshToken => bundle.refresh_token = Some(value.0),
+        }
+        Self::write_bundle(&entry, &bundle)
+    }
+
+    fn load(&self, key: &CredentialKey) -> Result<Option<SecretString>, CredentialError> {
+        let _guard = self.operation_lock.lock().map_err(|_| CredentialError::StoreUnavailable)?;
+        let entry = Self::entry(key)?;
+        let bundle = Self::read_bundle(&entry)?;
+        let value = match key.purpose() {
+            CredentialPurpose::AccessToken => bundle.access_token.as_ref(),
+            CredentialPurpose::RefreshToken => bundle.refresh_token.as_ref(),
+        };
+        value
+            .map(|secret| SecretString::new(secret.as_str().to_owned()))
+            .transpose()
+    }
+
+    fn remove(&self, key: &CredentialKey) -> Result<bool, CredentialError> {
+        let _guard = self.operation_lock.lock().map_err(|_| CredentialError::StoreUnavailable)?;
+        let entry = Self::entry(key)?;
+        let mut bundle = Self::read_bundle(&entry)?;
+        let removed = match key.purpose() {
+            CredentialPurpose::AccessToken => bundle.access_token.take().is_some(),
+            CredentialPurpose::RefreshToken => bundle.refresh_token.take().is_some(),
+        };
+        if !removed {
+            return Ok(false);
+        }
+        if bundle.access_token.is_none() && bundle.refresh_token.is_none() {
+            match entry.delete_credential() {
+                Ok(()) | Err(keyring::Error::NoEntry) => Ok(true),
+                Err(_) => Err(CredentialError::StoreUnavailable),
+            }
+        } else {
+            Self::write_bundle(&entry, &bundle)?;
+            Ok(true)
+        }
+    }
+
+    fn rotate(
+        &self,
+        access_key: CredentialKey,
+        access_token: SecretString,
+        refresh_key: CredentialKey,
+        refresh_token: Option<SecretString>,
+    ) -> Result<(), CredentialError> {
+        Self::validate_pair(&access_key, &refresh_key)?;
+        let _guard = self.operation_lock.lock().map_err(|_| CredentialError::StoreUnavailable)?;
+        let entry = Self::entry(&access_key)?;
+        let mut bundle = Self::read_bundle(&entry)?;
+        bundle.access_token = Some(access_token.0);
+        if let Some(refresh_token) = refresh_token {
+            bundle.refresh_token = Some(refresh_token.0);
+        }
+        Self::write_bundle(&entry, &bundle)
     }
 }
 
