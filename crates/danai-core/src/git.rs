@@ -203,7 +203,11 @@ impl CreateCommitRequest {
         }
 
         let mut total_bytes = 0_usize;
+        let mut seen_paths = std::collections::BTreeSet::new();
         for change in &self.changes {
+            if !seen_paths.insert(change.path.as_str()) {
+                return Err(GitContractError::InvalidRepositoryPath);
+            }
             validate_repository_path(&change.path)?;
             if change.contents.len() > Self::MAX_FILE_BYTES {
                 return Err(GitContractError::CommitTooLarge);
@@ -285,14 +289,6 @@ pub trait GitProvider: Send + Sync {
         request: &PageRequest,
     ) -> Result<Page<RepositorySummary>, GitProviderError>;
 
-    fn create_branch(&self, request: &CreateBranchRequest) -> Result<(), GitProviderError>;
-
-    fn create_commit(&self, request: &CreateCommitRequest) -> Result<RemoteId, GitProviderError>;
-
-    fn create_change_request(
-        &self,
-        request: &CreateChangeRequest,
-    ) -> Result<RemoteId, GitProviderError>;
 }
 
 /// Stable provider failure categories. Raw provider responses must not be
