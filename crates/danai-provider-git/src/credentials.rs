@@ -32,11 +32,7 @@ pub struct CredentialKey {
 
 impl CredentialKey {
     #[must_use]
-    pub fn new(
-        provider: ProviderId,
-        account: RemoteId,
-        purpose: CredentialPurpose,
-    ) -> Self {
+    pub fn new(provider: ProviderId, account: RemoteId, purpose: CredentialPurpose) -> Self {
         Self {
             provider,
             account,
@@ -68,9 +64,7 @@ impl SecretString {
 
     pub fn new(value: impl Into<String>) -> Result<Self, CredentialError> {
         let value = value.into();
-        if value.is_empty()
-            || value.len() > Self::MAX_BYTES
-            || value.chars().any(char::is_control)
+        if value.is_empty() || value.len() > Self::MAX_BYTES || value.chars().any(char::is_control)
         {
             return Err(CredentialError::InvalidSecret);
         }
