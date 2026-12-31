@@ -35,9 +35,8 @@ pub(crate) fn complete_chat(
     if let Some(context) = repository_context.as_ref() {
         for file in &context.files {
             let source_uri = format!(
-                "{}/{}",
-                context.link.url.trim_end_matches('/'),
-                file.path
+                "repo://{}/{}",
+                context.revision, file.content_hash
             );
             policy
                 .authorize_external_source_processing(
@@ -47,8 +46,7 @@ pub(crate) fn complete_chat(
                     DataClassification::Public,
                 )
                 .map_err(|_| {
-                    "Repository source context is not authorized for OpenAI processing."
-                        .to_owned()
+                    "Repository source context is not authorized for OpenAI processing.".to_owned()
                 })?;
         }
     }
