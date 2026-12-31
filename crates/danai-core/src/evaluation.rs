@@ -265,6 +265,9 @@ impl EvaluationConfiguration {
 #[serde(deny_unknown_fields)]
 pub struct BenchmarkTaskResult {
     pub task_id: String,
+    /// SHA-256 of the model response. Raw response text is never stored in the ledger.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub response_sha256: Option<String>,
     pub score_basis_points: u16,
     pub citation_precision_basis_points: Option<u16>,
     pub citation_recall_basis_points: Option<u16>,
@@ -278,6 +281,9 @@ pub struct BenchmarkTaskResult {
 impl BenchmarkTaskResult {
     fn validate(&self) -> Result<(), EvaluationError> {
         validate_text(&self.task_id, MAX_DATASET_ID_BYTES)?;
+        if let Some(response_sha256) = &self.response_sha256 {
+            validate_digest(response_sha256)?;
+        }
         validate_score(self.score_basis_points)?;
         if let Some(score) = self.citation_precision_basis_points {
             validate_score(score)?;
@@ -597,6 +603,7 @@ mod tests {
             results: vec![
                 BenchmarkTaskResult {
                     task_id: "qa-1".to_owned(),
+                    response_sha256: None,
                     score_basis_points: scores[0],
                     citation_precision_basis_points: Some(9_000),
                     citation_recall_basis_points: Some(8_000),
@@ -608,6 +615,7 @@ mod tests {
                 },
                 BenchmarkTaskResult {
                     task_id: "security-1".to_owned(),
+                    response_sha256: None,
                     score_basis_points: scores[1],
                     citation_precision_basis_points: None,
                     citation_recall_basis_points: None,
@@ -770,6 +778,31 @@ mod tests {
         assert_eq!(
             run.validate_against(&manifest),
             Err(EvaluationError::InvalidRun)
+        );
+    }
+    #[test]
+    fn deserializes_legacy_runs_without_response_hashes() {
+        let manifest = manifest();
+        let run = run(&manifest, [9_000, 8_000]);
+        let mut value = serde_json::to_value(run).expect("serialize run");
+        let results = value
+            .get_mut("results")
+            .and_then(serde_json::Value::as_array_mut)
+            .expect("run results");
+        for result in results {
+            result
+                .as_object_mut()
+                .expect("result object")
+                .remove("response_sha256");
+        }
+
+        let decoded: EvaluationRun =
+            serde_json::from_value(value).expect("legacy run remains readable");
+        assert!(
+            decoded
+                .results
+                .iter()
+                .all(|result| result.response_sha256.is_none())
         );
     }
 }

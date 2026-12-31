@@ -2,15 +2,23 @@
 
 use anyhow::{Context, Result, bail};
 use clap::Subcommand;
-use danai_core::evaluation::{BenchmarkManifest, EvaluationComparison, EvaluationRun};
+use danai_core::evaluation::{
+    BenchmarkFixture, BenchmarkFixtureSet, BenchmarkManifest, EvaluationComparison, EvaluationRun,
+    MAX_BENCHMARK_FIXTURE_BYTES, MAX_BENCHMARK_FIXTURE_SET_BYTES,
+};
+use danai_evaluation_runner::{EvaluationRunnerOptions, MAX_EVALUATION_RUN_TASKS, run_benchmark};
 use danai_evaluation_store::EvaluationStore;
+use danai_model::ModelClient;
+use danai_provider_openai::{http::OpenAiHttpTransport, responses::OpenAiResponsesProvider};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::fs::{self, OpenOptions};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 const MAX_EVALUATION_INPUT_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_EVALUATION_FIXTURE_DIRECTORY_TASKS: usize = MAX_EVALUATION_RUN_TASKS;
 
 #[derive(Debug, Subcommand)]
 pub enum EvaluationCommand {
@@ -61,6 +69,54 @@ pub enum EvaluationCommand {
         /// Existing private append-only evaluation ledger.
         #[arg(long)]
         ledger: PathBuf,
+    },
+    /// Execute every task in a pinned manifest and persist measured evidence.
+    Run {
+        /// Existing ledger containing the registered benchmark manifest.
+        #[arg(long)]
+        ledger: PathBuf,
+        /// Registered manifest SHA-256 returned by register-manifest.
+        #[arg(long)]
+        manifest_sha256: String,
+        /// Directory containing `task-id.input` and `task-id.rubric.json` fixture files.
+        #[arg(long)]
+        fixtures: PathBuf,
+        /// Explicitly permit sending fixture inputs to the OpenAI API.
+        #[arg(long)]
+        allow_external_provider: bool,
+        /// Confirm every fixture input is public and approved for external processing.
+        #[arg(long)]
+        confirm_fixtures_are_public: bool,
+        /// OpenAI model identifier.
+        #[arg(long)]
+        model: String,
+        /// Model context window in tokens, as documented by the provider.
+        #[arg(long)]
+        context_window_tokens: u32,
+        /// Maximum output token capacity of the model.
+        #[arg(long)]
+        model_max_output_tokens: u32,
+        /// Maximum output tokens requested for each task.
+        #[arg(long, default_value_t = 1_024)]
+        max_output_tokens: u32,
+        /// Exact model/provider revision identifier supplied by the operator.
+        #[arg(long)]
+        model_revision: String,
+        /// Retrieval configuration revision, or 'none' when retrieval is disabled.
+        #[arg(long, default_value = "none")]
+        retrieval_revision: String,
+        /// Toolchain revision used by the benchmark environment.
+        #[arg(long)]
+        toolchain_revision: String,
+        /// Maximum manifest task count accepted for this run.
+        #[arg(long, default_value_t = 100)]
+        max_tasks: usize,
+        /// Estimated micro-USD per 1,000 input tokens; zero leaves cost unconfigured.
+        #[arg(long, default_value_t = 0)]
+        input_cost_microusd_per_1k_tokens: u64,
+        /// Estimated micro-USD per 1,000 output tokens; zero leaves cost unconfigured.
+        #[arg(long, default_value_t = 0)]
+        output_cost_microusd_per_1k_tokens: u64,
     },
 }
 
@@ -147,7 +203,175 @@ fn execute(command: EvaluationCommand) -> Result<Value> {
                 "head_sha256": verification.head_hash,
             }))
         }
+        EvaluationCommand::Run {
+            ledger,
+            manifest_sha256,
+            fixtures,
+            allow_external_provider,
+            confirm_fixtures_are_public,
+            model,
+            context_window_tokens,
+            model_max_output_tokens,
+            max_output_tokens,
+            model_revision,
+            retrieval_revision,
+            toolchain_revision,
+            max_tasks,
+            input_cost_microusd_per_1k_tokens,
+            output_cost_microusd_per_1k_tokens,
+        } => {
+            if !allow_external_provider {
+                bail!(
+                    "external provider use is disabled; pass --allow-external-provider to send benchmark inputs to OpenAI"
+                );
+            }
+            if !confirm_fixtures_are_public {
+                bail!(
+                    "benchmark fixtures may contain private or sensitive material; pass --confirm-fixtures-are-public only after verifying every input is approved for external processing"
+                );
+            }
+            if context_window_tokens == 0
+                || model_max_output_tokens == 0
+                || model_max_output_tokens > context_window_tokens
+                || max_output_tokens == 0
+                || max_output_tokens > model_max_output_tokens
+                || max_tasks == 0
+                || max_tasks > MAX_EVALUATION_FIXTURE_DIRECTORY_TASKS
+            {
+                bail!("model token limits or task limits are invalid");
+            }
+
+            let store = EvaluationStore::open_existing(&ledger)?;
+            let manifest = store.get_manifest(&manifest_sha256)?;
+            if manifest.tasks.len() > max_tasks {
+                bail!("manifest task count exceeds the configured --max-tasks limit");
+            }
+            let fixture_set = read_fixture_set(&manifest, &fixtures)?;
+
+            let descriptor = danai_model::ModelDescriptor {
+                id: model.clone(),
+                context_window_tokens,
+                max_output_tokens: model_max_output_tokens,
+                capabilities: danai_model::ModelCapabilities {
+                    streaming: false,
+                    tool_calling: false,
+                    vision: false,
+                    json_mode: false,
+                },
+            };
+            let authorization =
+                super::authorize_openai_external_processing(allow_external_provider)?;
+            let transport = Arc::new(OpenAiHttpTransport::new()?);
+            let provider = OpenAiResponsesProvider::from_env(descriptor, transport, authorization)?;
+            let client = ModelClient::new(Arc::new(provider));
+            let options = EvaluationRunnerOptions {
+                model: model.clone(),
+                model_revision,
+                retrieval_revision,
+                toolchain_revision,
+                max_output_tokens,
+                max_tasks,
+                input_cost_microusd_per_1k_tokens,
+                output_cost_microusd_per_1k_tokens,
+            };
+            let run = run_benchmark(&client, &manifest, &fixture_set, &options)?;
+            let report = run.report(&manifest)?;
+            let run_id = store.record_run(run.clone())?;
+            Ok(json!({
+                "recorded": true,
+                "run_id": run_id,
+                "manifest_sha256": run.manifest_sha256,
+                "configuration": run.configuration,
+                "report": report,
+                "raw_model_output_persisted": false,
+                "scoring": "deterministic_case_insensitive_term_checks",
+            }))
+        }
     }
+}
+
+fn read_fixture_set(manifest: &BenchmarkManifest, directory: &Path) -> Result<BenchmarkFixtureSet> {
+    let metadata = fs::symlink_metadata(directory).with_context(|| {
+        format!(
+            "could not inspect fixture directory {}",
+            directory.display()
+        )
+    })?;
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        bail!("fixture directory must be a regular, non-symlink directory");
+    }
+    if manifest.tasks.len() > MAX_EVALUATION_FIXTURE_DIRECTORY_TASKS {
+        bail!("manifest exceeds the fixture loader task limit");
+    }
+    let root = directory.canonicalize()?;
+    let mut fixtures = Vec::with_capacity(manifest.tasks.len());
+    let mut total_bytes = 0usize;
+
+    for task in &manifest.tasks {
+        if task.id == "."
+            || task.id == ".."
+            || task.id.contains('/')
+            || task.id.contains('\\')
+            || task.id.contains(':')
+        {
+            bail!("task IDs used as fixture file names must be single path components");
+        }
+        let input_path = root.join(format!("{}.input", task.id));
+        let rubric_path = root.join(format!("{}.rubric.json", task.id));
+        let input = read_fixture_file(&input_path)?;
+        let rubric = read_fixture_file(&rubric_path)?;
+        total_bytes = total_bytes
+            .checked_add(input.len())
+            .and_then(|total| total.checked_add(rubric.len()))
+            .ok_or_else(|| anyhow::anyhow!("fixture byte count overflowed"))?;
+        if total_bytes > MAX_BENCHMARK_FIXTURE_SET_BYTES {
+            bail!("combined benchmark fixtures exceed the 64 MiB limit");
+        }
+        fixtures.push(BenchmarkFixture::new(task.id.clone(), input, rubric)?);
+    }
+
+    Ok(BenchmarkFixtureSet::new(manifest, fixtures)?)
+}
+
+fn read_fixture_file(path: &Path) -> Result<Vec<u8>> {
+    let before = fs::symlink_metadata(path)
+        .with_context(|| format!("could not inspect benchmark fixture {}", path.display()))?;
+    if !before.is_file() || before.file_type().is_symlink() {
+        bail!("benchmark fixture must be a regular, non-symlink file");
+    }
+    if before.len() == 0 || before.len() > MAX_BENCHMARK_FIXTURE_BYTES as u64 {
+        bail!("benchmark fixture is empty or exceeds the 1 MiB per-file limit");
+    }
+
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    let file = options
+        .open(path)
+        .with_context(|| format!("could not open benchmark fixture {}", path.display()))?;
+    let opened = file.metadata()?;
+    if !opened.is_file() || opened.len() != before.len() {
+        bail!("benchmark fixture changed while it was being opened");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if before.dev() != opened.dev() || before.ino() != opened.ino() || opened.nlink() > 1 {
+            bail!("benchmark fixture must not be a hard link or replaced file");
+        }
+    }
+
+    let mut bytes = Vec::with_capacity(opened.len() as usize);
+    file.take((MAX_BENCHMARK_FIXTURE_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 != opened.len() || bytes.len() > MAX_BENCHMARK_FIXTURE_BYTES {
+        bail!("benchmark fixture exceeded its byte limit or changed while reading");
+    }
+    Ok(bytes)
 }
 
 fn read_json_file<T: DeserializeOwned>(path: &Path) -> Result<T> {
@@ -238,6 +462,7 @@ mod tests {
             completed_at_unix_ms: 200,
             results: vec![BenchmarkTaskResult {
                 task_id: "qa-1".to_owned(),
+                response_sha256: None,
                 score_basis_points,
                 citation_precision_basis_points: Some(9_000),
                 citation_recall_basis_points: Some(8_500),
@@ -319,6 +544,69 @@ mod tests {
 
         fs::remove_dir_all(directory)?;
         Ok(())
+    }
+
+    #[test]
+    fn fixture_loader_validates_hash_pinned_input_and_rubric_files() -> Result<()> {
+        let directory = std::env::temp_dir().join(format!("danai-eval-fixtures-{}", TaskId::new()));
+        fs::create_dir(&directory)?;
+        fs::write(directory.join("qa-1.input"), b"input")?;
+        fs::write(directory.join("qa-1.rubric.json"), b"rubric")?;
+
+        let manifest = manifest();
+        let fixtures = read_fixture_set(&manifest, &directory)?;
+        let fixture = fixtures
+            .get("qa-1")
+            .ok_or_else(|| anyhow::anyhow!("fixture loader omitted task qa-1"))?;
+        assert_eq!(fixture.input(), b"input");
+        assert_eq!(fixture.rubric(), b"rubric");
+
+        fs::remove_dir_all(directory)?;
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fixture_loader_rejects_symlinked_fixture_files() -> Result<()> {
+        use std::os::unix::fs::symlink;
+        let directory =
+            std::env::temp_dir().join(format!("danai-eval-fixture-link-{}", TaskId::new()));
+        fs::create_dir(&directory)?;
+        let target = directory.join("input-target");
+        fs::write(&target, b"input")?;
+        symlink(&target, directory.join("qa-1.input"))?;
+        fs::write(directory.join("qa-1.rubric.json"), b"rubric")?;
+
+        assert!(read_fixture_set(&manifest(), &directory).is_err());
+        fs::remove_dir_all(directory)?;
+        Ok(())
+    }
+
+    #[test]
+    fn run_requires_external_provider_and_public_fixture_confirmation() {
+        let error = execute(EvaluationCommand::Run {
+            ledger: PathBuf::from("missing-ledger.jsonl"),
+            manifest_sha256: "a".repeat(64),
+            fixtures: PathBuf::from("missing-fixtures"),
+            allow_external_provider: false,
+            confirm_fixtures_are_public: false,
+            model: "model".to_owned(),
+            context_window_tokens: 8_192,
+            model_max_output_tokens: 1_024,
+            max_output_tokens: 512,
+            model_revision: "revision".to_owned(),
+            retrieval_revision: "none".to_owned(),
+            toolchain_revision: "rust-1.85".to_owned(),
+            max_tasks: 10,
+            input_cost_microusd_per_1k_tokens: 0,
+            output_cost_microusd_per_1k_tokens: 0,
+        })
+        .expect_err("provider consent is mandatory");
+        assert!(
+            error
+                .to_string()
+                .contains("external provider use is disabled")
+        );
     }
 
     #[test]

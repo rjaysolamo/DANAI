@@ -440,6 +440,7 @@ mod tests {
             completed_at_unix_ms: 150,
             results: vec![BenchmarkTaskResult {
                 task_id: "qa-1".to_owned(),
+                response_sha256: None,
                 score_basis_points: 9_000,
                 citation_precision_basis_points: Some(9_000),
                 citation_recall_basis_points: Some(8_500),

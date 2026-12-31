@@ -31,5 +31,6 @@ danai-task-store = { path = "../danai-task-store" }
 danai-workspace = { path = "../danai-workspace" }
 danai-core = { path = "../danai-core" }
 danai-evaluation-store = { path = "../danai-evaluation-store" }
+danai-evaluation-runner = { path = "../danai-evaluation-runner" }
 serde.workspace = true
 sha2.workspace = true
