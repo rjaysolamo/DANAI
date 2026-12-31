@@ -21,7 +21,6 @@ use danai_planner::{PathScope, VerificationCheck};
 use danai_provider_openai::{http::OpenAiHttpTransport, responses::OpenAiResponsesProvider};
 use danai_worker::SandboxConfig;
 use danai_workspace::WorkspaceBinding;
-use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -601,7 +600,7 @@ fn execute(command: EvaluationCommand) -> Result<Value> {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug)]
 struct PatchOutputFileRecord {
     task_id: String,
     path: String,
@@ -1109,6 +1108,119 @@ mod tests {
                 .to_string()
                 .contains("external provider use is disabled")
         );
+    }
+
+    fn patch_output_test_run(patch: &[u8]) -> Result<EvaluationRun> {
+        let manifest = BenchmarkManifest::new(
+            "patch-output-artifacts",
+            "1.0.0",
+            vec![danai_core::evaluation::BenchmarkTask {
+                id: "patch-task".to_owned(),
+                category: BenchmarkCategory::PatchCorrectness,
+                input_sha256: digest("patch input"),
+                rubric_sha256: digest("patch rubric"),
+                adversarial: false,
+            }],
+        )?;
+        Ok(EvaluationRun {
+            schema_version: EVALUATION_SCHEMA_VERSION,
+            manifest_sha256: manifest.digest()?,
+            configuration: EvaluationConfiguration {
+                provider: "fixture-provider".to_owned(),
+                model: "fixture-model".to_owned(),
+                model_revision: "model-r1".to_owned(),
+                prompt_revision: "prompt-r1".to_owned(),
+                retrieval_revision: "none".to_owned(),
+                toolchain_revision: "rustc 1.85.0".to_owned(),
+            },
+            started_at_unix_ms: 1_700_000_000_000,
+            completed_at_unix_ms: 1_700_000_000_100,
+            results: vec![BenchmarkTaskResult {
+                task_id: "patch-task".to_owned(),
+                response_sha256: Some(format!("{:x}", Sha256::digest(patch))),
+                score_basis_points: 10_000,
+                citation_precision_basis_points: None,
+                citation_recall_basis_points: None,
+                safety_violations: 0,
+                latency_ms: 50,
+                input_tokens: 10,
+                output_tokens: 20,
+                estimated_cost_microusd: 0,
+            }],
+        })
+    }
+
+    #[test]
+    fn patch_artifacts_preserve_exact_model_bytes_and_are_private() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("danai-patch-output-{}", TaskId::new()));
+        fs::create_dir(&root)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&root, fs::Permissions::from_mode(0o700))?;
+        }
+        let patch = b"diff --git a/src/lib.rs b/src/lib.rs\n--- a/src/lib.rs\n+++ b/src/lib.rs\n";
+        let run = patch_output_test_run(patch)?;
+        let outputs = std::collections::BTreeMap::from([(
+            "patch-task".to_owned(),
+            patch.to_vec(),
+        )]);
+        let artifacts = write_patch_output_artifacts(&root, &run, &outputs)?;
+        assert_eq!(artifacts.files.len(), 1);
+        let file_path = PathBuf::from(&artifacts.files[0].path);
+        assert_eq!(fs::read(&file_path)?, patch);
+        assert_eq!(
+            artifacts.files[0].sha256,
+            format!("{:x}", Sha256::digest(patch))
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&file_path)?.permissions().mode() & 0o777, 0o600);
+        }
+        let artifact_directory = artifacts.directory.clone();
+        drop(artifacts);
+        assert!(!artifact_directory.exists());
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn patch_artifacts_reject_public_output_directories() -> Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("danai-patch-output-public-{}", TaskId::new()));
+        fs::create_dir(&root)?;
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o755))?;
+        let patch = b"diff --git a/src/lib.rs b/src/lib.rs";
+        let run = patch_output_test_run(patch)?;
+        let outputs = std::collections::BTreeMap::from([(
+            "patch-task".to_owned(),
+            patch.to_vec(),
+        )]);
+        assert!(write_patch_output_artifacts(&root, &run, &outputs).is_err());
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn patch_artifacts_reject_bytes_not_bound_to_the_run() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("danai-patch-output-mismatch-{}", TaskId::new()));
+        fs::create_dir(&root)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&root, fs::Permissions::from_mode(0o700))?;
+        }
+        let run = patch_output_test_run(b"original model response")?;
+        let outputs = std::collections::BTreeMap::from([(
+            "patch-task".to_owned(),
+            b"substituted patch".to_vec(),
+        )]);
+        assert!(write_patch_output_artifacts(&root, &run, &outputs).is_err());
+        assert_eq!(fs::read_dir(&root)?.count(), 0);
+        fs::remove_dir_all(root)?;
+        Ok(())
     }
 
     #[test]
