@@ -2,8 +2,6 @@
 
 #![forbid(unsafe_code)]
 
-use std::fmt::Display;
-
 pub fn connect(
     endpoint: String,
     token: String,
@@ -39,11 +37,9 @@ async fn check_host(endpoint: &str, token: &str) -> Result<(), String> {
     request_init.set_method("GET");
     request_init.set_mode(RequestMode::Cors);
 
-    let request = Request::new_with_str_and_init(
-        &format!("{endpoint}/v1/health"),
-        &request_init,
-    )
-    .map_err(js_error)?;
+    let request =
+        Request::new_with_str_and_init(&format!("{endpoint}/v1/health"), &request_init)
+            .map_err(js_error)?;
     request
         .headers()
         .set("x-danai-session-token", token)
@@ -68,9 +64,9 @@ async fn check_host(endpoint: &str, token: &str) -> Result<(), String> {
 
 fn validate_endpoint(endpoint: &str) -> Result<String, String> {
     let endpoint = endpoint.trim().trim_end_matches('/');
-    let authority = endpoint
-        .strip_prefix("http://")
-        .ok_or_else(|| "Use a local http://127.0.0.1:PORT or http://localhost:PORT endpoint.".to_owned())?;
+    let authority = endpoint.strip_prefix("http://").ok_or_else(|| {
+        "Use a local http://127.0.0.1:PORT or http://localhost:PORT endpoint.".to_owned()
+    })?;
     if authority.contains(['/', '?', '#', '@']) {
         return Err("The host endpoint must not contain a path, query, fragment, or credentials.".to_owned());
     }
