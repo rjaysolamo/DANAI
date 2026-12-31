@@ -514,11 +514,8 @@ mod tests {
     fn os_rotation_rejects_credentials_from_different_accounts() {
         let (provider, account, access, _) = keys();
         let other_account = RemoteId::new("67890").expect("other account");
-        let other_refresh = CredentialKey::new(
-            provider,
-            other_account,
-            CredentialPurpose::RefreshToken,
-        );
+        let other_refresh =
+            CredentialKey::new(provider, other_account, CredentialPurpose::RefreshToken);
 
         assert_eq!(
             OsCredentialStore::validate_pair(&access, &other_refresh),
