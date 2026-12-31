@@ -1,5 +1,15 @@
 #![forbid(unsafe_code)]
+
+mod theme;
+
 use leptos::prelude::*;
+
+/// WASM entrypoint. The native Dioxus host owns the containing webview document.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(start)]
+pub fn mount() {
+    leptos::mount::mount_to_body(App);
+}
 
 /// Root Leptos application. UI composition and interactions are authored in Rust.
 #[component]
@@ -47,6 +57,7 @@ pub fn App() -> impl IntoView {
     ];
 
     view! {
+        <style>{theme::STYLE_SHEET}</style>
         <main class="danai-shell" style=danai_design::css_variables()>
             <aside class="sidebar">
                 <div class="brand"><span class="brand-mark">"D"</span><span>"DANAI"</span></div>
