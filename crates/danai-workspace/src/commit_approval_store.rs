@@ -13,6 +13,7 @@ use std::error::Error;
 use std::fmt::{Display, Formatter};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
+use tempfile::Builder;
 use std::path::{Path, PathBuf};
 
 pub const MAX_COMMIT_APPROVAL_BYTES: u64 = 64 * 1024;
@@ -114,28 +115,21 @@ impl WorkspaceCommitApprovalStore {
             if bytes.len() as u64 > MAX_COMMIT_APPROVAL_BYTES {
                 return Err(CommitApprovalStoreError::TooLarge);
             }
-            let temp_path = self
-                .path
-                .with_extension(format!("tmp-{}", std::process::id()));
-            let mut options = OpenOptions::new();
-            options.write(true).create_new(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                options.mode(0o600);
-            }
-            let mut file = options
-                .open(&temp_path)
+            let parent = self.path.parent().ok_or(CommitApprovalStoreError::InvalidPath)?;
+            let mut temp_file = Builder::new()
+                .prefix(".danai-approval-")
+                .tempfile_in(parent)
                 .map_err(|error| CommitApprovalStoreError::Io(error.to_string()))?;
-            if let Err(error) = file.write_all(&bytes).and_then(|_| file.sync_all()) {
-                let _ = fs::remove_file(&temp_path);
-                return Err(CommitApprovalStoreError::Io(error.to_string()));
-            }
-            drop(file);
-            if let Err(error) = fs::rename(&temp_path, &self.path) {
-                let _ = fs::remove_file(&temp_path);
-                return Err(CommitApprovalStoreError::Io(error.to_string()));
-            }
+            temp_file
+                .write_all(&bytes)
+                .and_then(|_| temp_file.as_file().sync_all())
+                .map_err(|error| CommitApprovalStoreError::Io(error.to_string()))?;
+
+            // The store lock and the existence check above preserve single-use
+            // semantics; persist provides atomic replacement on Windows and Unix.
+            temp_file
+                .persist(&self.path)
+                .map_err(|error| CommitApprovalStoreError::Io(error.error.to_string()))?;
             sync_parent(&self.path)
         })
     }
