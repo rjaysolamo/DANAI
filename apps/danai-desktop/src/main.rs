@@ -747,7 +747,7 @@ fn App() -> Element {
                                         if share_repository_context() { "REPOSITORY CONTEXT · ON" } else { "SHARE REPOSITORY CONTEXT" }
                                     }
                                 }
-                                span { class: "composer-hint", "Repository content is sent only when its separate sharing control is on." }
+                                span { class: "composer-hint", "Chat history stays on this device. OpenAI receives it only when sharing is enabled; repository source needs separate approval." }
                             }
                             button {
                                 class: "send-button",
