@@ -10,12 +10,18 @@ use crate::http::{
     validate_safe_text,
 };
 use crate::oauth::{OAuthTokenBundle, OAuthTokenMetadata};
+use crate::write::{
+    GitRemoteWriter, branch_write_scope, change_request_write_scope, commit_write_scope,
+    encode_commit_file, validate_write_authorization,
+};
 use danai_core::git::{
-    AccountIdentity, GitCapabilities, GitProvider, GitProviderError, GitProviderErrorKind,
-    Page, PageRequest, ProviderId, RemoteId, RepositorySummary, RepositoryVisibility,
+    AccountIdentity, CreateBranchRequest, CreateChangeRequest, CreateCommitRequest,
+    GitCapabilities, GitProvider, GitProviderError, GitProviderErrorKind, Page, PageRequest,
+    ProviderId, RemoteId, RepositorySummary, RepositoryVisibility,
 };
 use reqwest::blocking::Client;
 use serde::Deserialize;
+use serde_json::{Value, json};
 use std::sync::Arc;
 
 const API_BASE: &str = "https://api.github.com";
@@ -285,5 +291,342 @@ mod tests {
         assert!(link_has_next("</user/repos?page=2>; rel=\"next\""));
         assert!(!link_has_next("</user/repos?page=1>; rel=\"last\""));
         assert!(!link_has_next("not a link header"));
+    }
+}
+
+
+#[derive(Deserialize)]
+struct GitHubRepositoryLocation {
+    name: String,
+    owner: GitHubRepositoryOwner,
+}
+
+#[derive(Deserialize)]
+struct GitHubReference {
+    object: GitHubReferenceObject,
+}
+
+#[derive(Deserialize)]
+struct GitHubReferenceObject {
+    sha: String,
+}
+
+#[derive(Deserialize)]
+struct GitHubCommitTree {
+    tree: GitHubTreeObject,
+}
+
+#[derive(Deserialize)]
+struct GitHubTreeObject {
+    sha: String,
+}
+
+#[derive(Deserialize)]
+struct GitHubCreatedObject {
+    sha: String,
+}
+
+#[derive(Deserialize)]
+struct GitHubPullRequest {
+    number: u64,
+}
+
+impl GitHubProvider {
+    fn repository_location(
+        &self,
+        token: &str,
+        repository_id: &RemoteId,
+    ) -> Result<GitHubRepositoryLocation, GitProviderError> {
+        let id = repository_id
+            .as_str()
+            .parse::<u64>()
+            .map_err(|_| provider_error(GitProviderErrorKind::Validation))?;
+        if id == 0 {
+            return Err(provider_error(GitProviderErrorKind::Validation));
+        }
+        parse_json(
+            self.client
+                .get(format!("{API_BASE}/repositories/{id}"))
+                .bearer_auth(token)
+                .header(reqwest::header::USER_AGENT, USER_AGENT)
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .send()
+                .map_err(|_| provider_error(GitProviderErrorKind::Transport))?,
+        )
+    }
+
+    fn validate_repository_location(
+        location: &GitHubRepositoryLocation,
+    ) -> Result<(), GitProviderError> {
+        if !validate_safe_text(&location.name, 256)
+            || location.name.contains('/')
+            || !validate_safe_text(&location.owner.login, 256)
+            || location.owner.login.contains('/')
+        {
+            return Err(provider_error(GitProviderErrorKind::Validation));
+        }
+        Ok(())
+    }
+
+    fn reference_sha(
+        &self,
+        token: &str,
+        owner: &str,
+        repository: &str,
+        branch: &str,
+    ) -> Result<String, GitProviderError> {
+        let reference: GitHubReference = parse_json(
+            self.client
+                .get(format!(
+                    "{API_BASE}/repos/{owner}/{repository}/git/ref/heads/{branch}"
+                ))
+                .bearer_auth(token)
+                .header(reqwest::header::USER_AGENT, USER_AGENT)
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .send()
+                .map_err(|_| provider_error(GitProviderErrorKind::Transport))?,
+        )?;
+        if !(reference.object.sha.len() == 40 || reference.object.sha.len() == 64)
+            || !reference.object.sha.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            return Err(provider_error(GitProviderErrorKind::Validation));
+        }
+        Ok(reference.object.sha)
+    }
+
+    fn send_write_json(
+        &self,
+        token: &str,
+        method: reqwest::Method,
+        url: String,
+        body: Value,
+    ) -> Result<Value, GitProviderError> {
+        parse_json(
+            self.client
+                .request(method, url)
+                .bearer_auth(token)
+                .header(reqwest::header::USER_AGENT, USER_AGENT)
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .json(&body)
+                .send()
+                .map_err(|_| provider_error(GitProviderErrorKind::Transport))?,
+        )
+    }
+}
+
+impl GitRemoteWriter for GitHubProvider {
+    fn create_branch_authorized(
+        &self,
+        request: &CreateBranchRequest,
+        authorization: danai_policy::GitWriteAuthorization,
+    ) -> Result<(), GitProviderError> {
+        let scope = branch_write_scope(&self.account.provider, &self.account.remote_id, request)?;
+        validate_write_authorization(authorization, scope)?;
+        let token = self.access_token()?;
+        let location = self.repository_location(token.expose_secret(), &request.repository)?;
+        Self::validate_repository_location(&location)?;
+        let source_sha = self.reference_sha(
+            token.expose_secret(),
+            &location.owner.login,
+            &location.name,
+            &request.source_branch,
+        )?;
+        if !source_sha.eq_ignore_ascii_case(&request.base_revision) {
+            return Err(provider_error(GitProviderErrorKind::Conflict));
+        }
+        let response = self.send_write_json(
+            token.expose_secret(),
+            reqwest::Method::POST,
+            format!(
+                "{API_BASE}/repos/{}/{}/git/refs",
+                location.owner.login, location.name
+            ),
+            json!({
+                "ref": format!("refs/heads/{}", request.name),
+                "sha": request.base_revision,
+            }),
+        )?;
+        if response.get("ref").and_then(Value::as_str)
+            != Some(format!("refs/heads/{}", request.name).as_str())
+        {
+            return Err(provider_error(GitProviderErrorKind::Validation));
+        }
+        Ok(())
+    }
+
+    fn create_commit_authorized(
+        &self,
+        request: &CreateCommitRequest,
+        authorization: danai_policy::GitWriteAuthorization,
+    ) -> Result<RemoteId, GitProviderError> {
+        request
+            .validate()
+            .map_err(|_| provider_error(GitProviderErrorKind::Validation))?;
+        let scope = commit_write_scope(&self.account.provider, &self.account.remote_id, request)?;
+        validate_write_authorization(authorization, scope)?;
+        let token = self.access_token()?;
+        let location = self.repository_location(token.expose_secret(), &request.repository)?;
+        Self::validate_repository_location(&location)?;
+
+        let branch_sha = self.reference_sha(
+            token.expose_secret(),
+            &location.owner.login,
+            &location.name,
+            &request.branch,
+        )?;
+        if !branch_sha.eq_ignore_ascii_case(&request.base_revision) {
+            return Err(provider_error(GitProviderErrorKind::Conflict));
+        }
+
+        let base_commit: GitHubCommitTree = parse_json(
+            self.client
+                .get(format!(
+                    "{API_BASE}/repos/{}/{}/git/commits/{}",
+                    location.owner.login, location.name, request.base_revision
+                ))
+                .bearer_auth(token.expose_secret())
+                .header(reqwest::header::USER_AGENT, USER_AGENT)
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .send()
+                .map_err(|_| provider_error(GitProviderErrorKind::Transport))?,
+        )?;
+
+        let mut tree_entries = Vec::with_capacity(request.changes.len());
+        for change in &request.changes {
+            let blob: GitHubCreatedObject = parse_json(
+                self.client
+                    .post(format!(
+                        "{API_BASE}/repos/{}/{}/git/blobs",
+                        location.owner.login, location.name
+                    ))
+                    .bearer_auth(token.expose_secret())
+                    .header(reqwest::header::USER_AGENT, USER_AGENT)
+                    .header("X-GitHub-Api-Version", "2022-11-28")
+                    .json(&json!({
+                        "content": encode_commit_file(&change.contents),
+                        "encoding": "base64",
+                    }))
+                    .send()
+                    .map_err(|_| provider_error(GitProviderErrorKind::Transport))?,
+            )?;
+            tree_entries.push(json!({
+                "path": change.path,
+                "mode": "100644",
+                "type": "blob",
+                "sha": blob.sha,
+            }));
+        }
+
+        let tree: GitHubCreatedObject = parse_json(
+            self.client
+                .post(format!(
+                    "{API_BASE}/repos/{}/{}/git/trees",
+                    location.owner.login, location.name
+                ))
+                .bearer_auth(token.expose_secret())
+                .header(reqwest::header::USER_AGENT, USER_AGENT)
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .json(&json!({
+                    "base_tree": base_commit.tree.sha,
+                    "tree": tree_entries,
+                }))
+                .send()
+                .map_err(|_| provider_error(GitProviderErrorKind::Transport))?,
+        )?;
+
+        let commit: GitHubCreatedObject = parse_json(
+            self.client
+                .post(format!(
+                    "{API_BASE}/repos/{}/{}/git/commits",
+                    location.owner.login, location.name
+                ))
+                .bearer_auth(token.expose_secret())
+                .header(reqwest::header::USER_AGENT, USER_AGENT)
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .json(&json!({
+                    "message": request.message,
+                    "tree": tree.sha,
+                    "parents": [request.base_revision],
+                }))
+                .send()
+                .map_err(|_| provider_error(GitProviderErrorKind::Transport))?,
+        )?;
+
+        let updated: GitHubReference = serde_json::from_value(self.send_write_json(
+            token.expose_secret(),
+            reqwest::Method::PATCH,
+            format!(
+                "{API_BASE}/repos/{}/{}/git/refs/heads/{}",
+                location.owner.login, location.name, request.branch
+            ),
+            json!({
+                "sha": commit.sha,
+                "force": false,
+            }),
+        )?)
+        .map_err(|_| provider_error(GitProviderErrorKind::Validation))?;
+        if updated.object.sha != commit.sha {
+            return Err(provider_error(GitProviderErrorKind::Conflict));
+        }
+        RemoteId::new(commit.sha).map_err(|_| provider_error(GitProviderErrorKind::Validation))
+    }
+
+    fn create_change_request_authorized(
+        &self,
+        request: &CreateChangeRequest,
+        authorization: danai_policy::GitWriteAuthorization,
+    ) -> Result<RemoteId, GitProviderError> {
+        request
+            .validate()
+            .map_err(|_| provider_error(GitProviderErrorKind::Validation))?;
+        let scope =
+            change_request_write_scope(&self.account.provider, &self.account.remote_id, request)?;
+        validate_write_authorization(authorization, scope)?;
+        let token = self.access_token()?;
+        let location = self.repository_location(token.expose_secret(), &request.repository)?;
+        Self::validate_repository_location(&location)?;
+        let target_sha = self.reference_sha(
+            token.expose_secret(),
+            &location.owner.login,
+            &location.name,
+            &request.target_branch,
+        )?;
+        if !target_sha.eq_ignore_ascii_case(&request.base_revision) {
+            return Err(provider_error(GitProviderErrorKind::Conflict));
+        }
+        let source_sha = self.reference_sha(
+            token.expose_secret(),
+            &location.owner.login,
+            &location.name,
+            &request.source_branch,
+        )?;
+        if source_sha.eq_ignore_ascii_case(&target_sha) {
+            return Err(provider_error(GitProviderErrorKind::Validation));
+        }
+
+        let created: GitHubPullRequest = parse_json(
+            self.client
+                .post(format!(
+                    "{API_BASE}/repos/{}/{}/pulls",
+                    location.owner.login, location.name
+                ))
+                .bearer_auth(token.expose_secret())
+                .header(reqwest::header::USER_AGENT, USER_AGENT)
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .json(&json!({
+                    "title": request.title,
+                    "body": request.description,
+                    "head": request.source_branch,
+                    "base": request.target_branch,
+                    "draft": request.draft,
+                }))
+                .send()
+                .map_err(|_| provider_error(GitProviderErrorKind::Transport))?,
+        )?;
+        if created.number == 0 {
+            return Err(provider_error(GitProviderErrorKind::Validation));
+        }
+        RemoteId::new(created.number.to_string())
+            .map_err(|_| provider_error(GitProviderErrorKind::Validation))
     }
 }
