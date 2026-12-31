@@ -10,7 +10,7 @@ pub fn App() -> impl IntoView {
     let nav_items = ["Overview", "Tasks", "Repository", "Approvals", "Verification", "Audit log"];
 
     view! {
-        <main class="danai-shell">
+        <main class="danai-shell" style=danai_design::css_variables()>
             <aside class="sidebar">
                 <div class="brand"><span class="brand-mark">"D"</span><span>"DANAI"</span></div>
                 <div class="workspace-switch"><span class="workspace-glyph">"D"</span><div><strong>"Personal workspace"</strong><small>"Local environment"</small></div></div>
