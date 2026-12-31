@@ -8,7 +8,7 @@
 
 use danai_audit::{AuditEvent, AuditEventKind, AuditLog, AuditOutcome};
 use danai_patch::{MAX_PATCH_FILES, PatchApplicationBinding, PatchApplicationResult};
-use danai_scope::{Capability, PathRule, TaskScope};
+use danai_scope::{Capability, TaskScope};
 use sha2::{Digest, Sha256};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -927,6 +927,7 @@ impl WorkspaceRoot {
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
+    use danai_scope::PathRule;
     use std::fs;
     use std::os::unix::fs::symlink;
     use std::path::PathBuf;
