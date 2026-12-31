@@ -62,8 +62,7 @@ impl OAuthProviderConfig {
             return Err(OAuthError::new(OAuthErrorKind::InvalidConfiguration));
         }
 
-        if provider.as_str() == "github"
-            && authorization_endpoint.host_str() != Some("github.com")
+        if provider.as_str() == "github" && authorization_endpoint.host_str() != Some("github.com")
         {
             return Err(OAuthError::new(OAuthErrorKind::InvalidConfiguration));
         }
@@ -162,10 +161,7 @@ impl Debug for OAuthProviderConfig {
 }
 
 fn validate_client_id(value: &str) -> Result<(), OAuthError> {
-    if value.trim().is_empty()
-        || value.len() > 512
-        || value.chars().any(char::is_control)
-    {
+    if value.trim().is_empty() || value.len() > 512 || value.chars().any(char::is_control) {
         return Err(OAuthError::new(OAuthErrorKind::InvalidConfiguration));
     }
     Ok(())
@@ -187,7 +183,8 @@ fn validate_scopes(scopes: &[String]) -> Result<(), OAuthError> {
 }
 
 fn parse_https_endpoint(value: &str) -> Result<Url, OAuthError> {
-    let url = Url::parse(value).map_err(|_| OAuthError::new(OAuthErrorKind::InvalidConfiguration))?;
+    let url =
+        Url::parse(value).map_err(|_| OAuthError::new(OAuthErrorKind::InvalidConfiguration))?;
     if url.scheme() != "https"
         || url.host_str().is_none()
         || !url.username().is_empty()
@@ -266,11 +263,7 @@ impl OAuthTransactionStore {
             .checked_add(AUTHORIZATION_TTL_SECONDS)
             .ok_or_else(|| OAuthError::new(OAuthErrorKind::InvalidConfiguration))?;
         let state = Uuid::new_v4().simple().to_string();
-        let verifier = format!(
-            "{}{}",
-            Uuid::new_v4().simple(),
-            Uuid::new_v4().simple()
-        );
+        let verifier = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
         let challenge_digest = Sha256::digest(verifier.as_bytes());
         let challenge = base64_url_no_padding(&challenge_digest);
 
@@ -293,7 +286,9 @@ impl OAuthTransactionStore {
             .map_err(|_| OAuthError::new(OAuthErrorKind::Unavailable))?;
         pending.retain(|_, transaction| transaction.expires_at_unix_seconds > now_unix_seconds);
         if pending.len() >= MAX_PENDING_AUTHORIZATIONS {
-            return Err(OAuthError::new(OAuthErrorKind::TooManyPendingAuthorizations));
+            return Err(OAuthError::new(
+                OAuthErrorKind::TooManyPendingAuthorizations,
+            ));
         }
         pending.insert(
             state.clone(),
@@ -456,11 +451,8 @@ impl OAuthTokenBundle {
             account.clone(),
             CredentialPurpose::AccessToken,
         );
-        let refresh_key = CredentialKey::new(
-            self.provider,
-            account,
-            CredentialPurpose::RefreshToken,
-        );
+        let refresh_key =
+            CredentialKey::new(self.provider, account, CredentialPurpose::RefreshToken);
         store
             .store(access_key.clone(), self.access_token)
             .map_err(|_| OAuthError::new(OAuthErrorKind::CredentialStore))?;
@@ -742,8 +734,7 @@ fn current_unix_seconds() -> Result<u64, OAuthError> {
 }
 
 fn base64_url_no_padding(input: &[u8]) -> String {
-    const TABLE: &[u8; 64] =
-        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     let mut output = String::with_capacity((input.len() * 4).div_ceil(3));
     for chunk in input.chunks(3) {
         let first = chunk[0];
@@ -820,7 +811,6 @@ impl From<CredentialError> for OAuthError {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -867,10 +857,25 @@ mod tests {
         let url = Url::parse(&request.authorization_url).expect("url");
         let pairs = url.query_pairs().collect::<HashMap<_, _>>();
 
-        assert_eq!(pairs.get("state").map(|value| value.as_ref()), Some(request.state.as_str()));
-        assert_eq!(pairs.get("code_challenge_method").map(|value| value.as_ref()), Some("S256"));
-        assert!(pairs.get("code_challenge").is_some_and(|value| value.len() == 43));
-        assert_eq!(request.expires_at_unix_seconds, 1_000 + AUTHORIZATION_TTL_SECONDS);
+        assert_eq!(
+            pairs.get("state").map(|value| value.as_ref()),
+            Some(request.state.as_str())
+        );
+        assert_eq!(
+            pairs
+                .get("code_challenge_method")
+                .map(|value| value.as_ref()),
+            Some("S256")
+        );
+        assert!(
+            pairs
+                .get("code_challenge")
+                .is_some_and(|value| value.len() == 43)
+        );
+        assert_eq!(
+            request.expires_at_unix_seconds,
+            1_000 + AUTHORIZATION_TTL_SECONDS
+        );
 
         assert_eq!(
             transactions
@@ -879,9 +884,11 @@ mod tests {
                 .kind,
             OAuthErrorKind::Expired
         );
-        assert!(transactions
-            .consume_callback(config.provider(), &request.state, "synthetic-code", 1_100)
-            .is_err());
+        assert!(
+            transactions
+                .consume_callback(config.provider(), &request.state, "synthetic-code", 1_100)
+                .is_err()
+        );
     }
 
     #[test]
@@ -930,7 +937,12 @@ mod tests {
         let store = OAuthTransactionStore::new();
         let request = store.begin_at(&config, 10).expect("begin");
         let grant = store
-            .consume_callback(config.provider(), &request.state, "synthetic-oauth-code", 11)
+            .consume_callback(
+                config.provider(),
+                &request.state,
+                "synthetic-oauth-code",
+                11,
+            )
             .expect("callback");
         let debug = format!("{grant:?}");
         assert!(!debug.contains("synthetic-oauth-code"));
