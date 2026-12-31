@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod evaluation;
+mod git_host;
 mod host;
 
 use anyhow::{Result, bail};
