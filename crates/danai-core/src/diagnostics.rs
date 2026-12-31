@@ -5,6 +5,7 @@
 
 #![forbid(unsafe_code)]
 
+use crate::TaskId;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
