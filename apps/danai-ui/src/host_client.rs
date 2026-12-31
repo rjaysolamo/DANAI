@@ -180,6 +180,7 @@ pub fn start_oauth(
     }
 }
 
+#[cfg(target_arch = "wasm32")]
 #[derive(serde::Deserialize)]
 struct OAuthStartResponse {
     authorization_url: String,
