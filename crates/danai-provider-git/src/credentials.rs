@@ -157,7 +157,6 @@ impl InMemoryCredentialStore {
         Ok(())
     }
 
-    #[must_use]
     pub fn account_count(&self) -> Result<usize, CredentialError> {
         let values = self
             .values
