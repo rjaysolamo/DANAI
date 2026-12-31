@@ -194,7 +194,7 @@ pub enum EvaluationCommand {
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
-enum VerificationCheckArg {
+pub enum VerificationCheckArg {
     CargoFmt,
     CargoCheck,
     CargoClippy,
