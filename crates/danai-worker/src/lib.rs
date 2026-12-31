@@ -163,15 +163,16 @@ pub fn diagnostic_report_from_verification(
         });
     }
 
+    let repository_revision = repository_revision.into();
     let report = DiagnosticReport {
         schema_version: danai_core::DIAGNOSTIC_SCHEMA_VERSION,
         task_id,
-        repository_revision: repository_revision.into(),
+        repository_revision: repository_revision.clone(),
         created_at_unix_ms,
         evidence: vec![DiagnosticEvidence {
             kind: evidence_kind,
             locator: evidence_locator.into(),
-            repository_revision: String::new(),
+            repository_revision,
             sha256: digest,
         }],
         observed_facts,
@@ -189,10 +190,6 @@ pub fn diagnostic_report_from_verification(
                 .to_owned(),
         ],
     };
-    let mut report = report;
-    if let Some(evidence) = report.evidence.first_mut() {
-        evidence.repository_revision = report.repository_revision.clone();
-    }
     report.validate()?;
     Ok(report)
 }
@@ -670,6 +667,93 @@ fn wait_bounded(child: &mut Child, timeout: Duration) -> Result<(ExitStatus, boo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn builds_a_provenance_linked_report_without_retaining_raw_output() {
+        let secret = "test-output-secret-value";
+        let result = VerificationResult {
+            check: VerificationCheck::CargoTest,
+            success: false,
+            exit_code: Some(101),
+            timed_out: false,
+            elapsed: Duration::from_millis(250),
+            stdout: format!("test failed: {secret}"),
+            stderr: "error: one test failed".to_owned(),
+            output_truncated: false,
+        };
+
+        let report = diagnostic_report_from_verification(
+            TaskId::new(),
+            "revision-123",
+            1_800_000_000_000,
+            "worker://task-123/verification/test",
+            &result,
+        )
+        .expect("verification report");
+
+        assert!(report.validate().is_ok());
+        assert_eq!(report.repository_revision, "revision-123");
+        assert_eq!(
+            report.evidence[0].kind,
+            DiagnosticEvidenceKind::TestResult
+        );
+        assert_eq!(
+            report.evidence[0].repository_revision,
+            report.repository_revision
+        );
+        assert_eq!(report.observed_facts.len(), 2);
+        assert!(report.hypotheses.is_empty());
+        assert_eq!(report.remediation_steps.len(), 1);
+
+        let serialized = serde_json::to_string(&report).expect("serialize report");
+        assert!(!serialized.contains(secret));
+        assert!(!serialized.contains("one test failed"));
+        assert_eq!(
+            report.evidence[0].sha256,
+            format!(
+                "{:x}",
+                Sha256::digest(
+                    [
+                        result.stdout.as_bytes(),
+                        &[0],
+                        result.stderr.as_bytes()
+                    ]
+                    .concat()
+                )
+            )
+        );
+    }
+
+    #[test]
+    fn reports_truncated_worker_output_as_an_observed_fact() {
+        let result = VerificationResult {
+            check: VerificationCheck::CargoCheck,
+            success: false,
+            exit_code: None,
+            timed_out: true,
+            elapsed: Duration::from_secs(10),
+            stdout: "compiler output".to_owned(),
+            stderr: String::new(),
+            output_truncated: true,
+        };
+
+        let report = diagnostic_report_from_verification(
+            TaskId::new(),
+            "revision-456",
+            1_800_000_000_000,
+            "worker://task-456/verification/check",
+            &result,
+        )
+        .expect("verification report");
+
+        assert_eq!(report.observed_facts.len(), 3);
+        assert!(
+            report.observed_facts[2]
+                .statement
+                .contains("output was truncated")
+        );
+        assert!(report.observed_facts[1].statement.contains("timed out: true"));
+    }
 
     fn config() -> SandboxConfig {
         SandboxConfig {
