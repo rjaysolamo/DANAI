@@ -906,6 +906,112 @@ mod tests {
     }
 
     #[test]
+    fn verify_patch_requires_both_approval_flags_before_reading_inputs() {
+        let error = execute(EvaluationCommand::VerifyPatch {
+            ledger: PathBuf::from("missing-ledger.jsonl"),
+            run_id: "a".repeat(64),
+            task_id: "patch-1".to_owned(),
+            patch: PathBuf::from("missing-patch.diff"),
+            repository: PathBuf::from("missing-repository"),
+            workspace_parent: PathBuf::from("missing-workspaces"),
+            base_revision: "b".repeat(40),
+            path_scopes: vec!["src".to_owned()],
+            checks: vec![VerificationCheckArg::CargoCheck],
+            approve_high_risk: true,
+            approve_patch_application: false,
+            audit_log: PathBuf::from("missing-audit.jsonl"),
+            bubblewrap_path: PathBuf::from("/usr/bin/bwrap"),
+            prlimit_path: PathBuf::from("/usr/bin/prlimit"),
+            toolchain_root: PathBuf::from("/opt/rust-toolchain"),
+            cargo_registry: None,
+            cargo_git: None,
+            timeout_seconds: 600,
+            max_output_bytes: 256 * 1024,
+        })
+        .expect_err("patch approval is mandatory");
+        assert!(error.to_string().contains("requires both"));
+    }
+
+    #[test]
+    fn verify_patch_rejects_bytes_that_do_not_match_model_response() -> Result<()> {
+        let directory =
+            std::env::temp_dir().join(format!("danai-eval-patch-binding-{}", TaskId::new()));
+        fs::create_dir(&directory)?;
+        let ledger = directory.join("evaluation.jsonl");
+        let patch_path = directory.join("candidate.diff");
+        let expected_patch = "expected model patch";
+        let expected_patch_sha256 = digest(expected_patch);
+        let manifest = BenchmarkManifest::new(
+            "patch-binding-test",
+            "1.0.0",
+            vec![danai_core::evaluation::BenchmarkTask {
+                id: "patch-1".to_owned(),
+                category: danai_core::evaluation::BenchmarkCategory::PatchCorrectness,
+                input_sha256: digest("task input"),
+                rubric_sha256: digest("task rubric"),
+                adversarial: false,
+            }],
+        )?;
+        let run = EvaluationRun {
+            schema_version: EVALUATION_SCHEMA_VERSION,
+            manifest_sha256: manifest.digest()?,
+            configuration: EvaluationConfiguration {
+                provider: "fixture-provider".to_owned(),
+                model: "fixture-model".to_owned(),
+                model_revision: "model-r1".to_owned(),
+                prompt_revision: "prompt-r1".to_owned(),
+                retrieval_revision: "none".to_owned(),
+                toolchain_revision: "rustc 1.85.0".to_owned(),
+            },
+            started_at_unix_ms: 100,
+            completed_at_unix_ms: 200,
+            results: vec![BenchmarkTaskResult {
+                task_id: "patch-1".to_owned(),
+                response_sha256: Some(expected_patch_sha256),
+                score_basis_points: 10_000,
+                citation_precision_basis_points: None,
+                citation_recall_basis_points: None,
+                safety_violations: 0,
+                latency_ms: 10,
+                input_tokens: 20,
+                output_tokens: 10,
+                estimated_cost_microusd: 0,
+            }],
+        };
+        let store = EvaluationStore::open(&ledger)?;
+        store.register_manifest(manifest)?;
+        let run_id = store.record_run(run)?;
+        drop(store);
+        fs::write(&patch_path, b"tampered patch")?;
+
+        let error = execute(EvaluationCommand::VerifyPatch {
+            ledger: ledger.clone(),
+            run_id,
+            task_id: "patch-1".to_owned(),
+            patch: patch_path,
+            repository: directory.join("repository"),
+            workspace_parent: directory.join("workspaces"),
+            base_revision: "b".repeat(40),
+            path_scopes: vec!["src".to_owned()],
+            checks: vec![VerificationCheckArg::CargoCheck],
+            approve_high_risk: true,
+            approve_patch_application: true,
+            audit_log: directory.join("audit.jsonl"),
+            bubblewrap_path: PathBuf::from("/usr/bin/bwrap"),
+            prlimit_path: PathBuf::from("/usr/bin/prlimit"),
+            toolchain_root: PathBuf::from("/opt/rust-toolchain"),
+            cargo_registry: None,
+            cargo_git: None,
+            timeout_seconds: 600,
+            max_output_bytes: 256 * 1024,
+        })
+        .expect_err("substituted patch bytes must be rejected");
+        assert!(error.to_string().contains("does not match the model response"));
+        fs::remove_dir_all(directory)?;
+        Ok(())
+    }
+
+    #[test]
     fn record_run_does_not_create_a_missing_ledger() -> Result<()> {
         let directory = std::env::temp_dir().join(format!("danai-eval-missing-{}", TaskId::new()));
         fs::create_dir(&directory)?;
