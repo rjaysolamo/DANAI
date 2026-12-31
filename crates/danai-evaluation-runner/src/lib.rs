@@ -1,3 +1,11 @@
+mod sandbox;
+
+pub use sandbox::{
+    PatchVerificationCheckResult, SandboxedPatchEvaluation,
+    SandboxedPatchEvaluationError, SandboxedPatchEvaluationOptions,
+    evaluate_patch_in_sandbox,
+};
+
 //! Bounded provider-backed execution for pinned DANAI benchmark fixtures.
 //!
 //! The runner sends only fixture input to the configured model. Rubrics remain
