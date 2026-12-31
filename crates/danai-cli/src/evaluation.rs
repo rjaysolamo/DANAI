@@ -25,8 +25,9 @@ use serde_json::{Value, json};
 use std::fs::{self, OpenOptions};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use sha2::{Digest, Sha256};
+use std::process::Command;
+use std::sync::Arc;
 use std::time::Duration;
 
 const MAX_EVALUATION_INPUT_BYTES: u64 = 16 * 1024 * 1024;
@@ -472,6 +473,14 @@ fn execute(command: EvaluationCommand) -> Result<Value> {
                 base_revision: base_revision.clone(),
                 workspace_id: format!("m031-{}-{}", &run_id[..16], &task_digest[..8]),
             };
+            let observed_toolchain_revision = rustc_version(&toolchain_root)?;
+            if observed_toolchain_revision != run.configuration.toolchain_revision {
+                bail!(
+                    "configured toolchain revision '{}' does not match the selected Rust toolchain '{}'",
+                    run.configuration.toolchain_revision,
+                    observed_toolchain_revision
+                );
+            }
             let sandbox = SandboxConfig {
                 bubblewrap_path,
                 prlimit_path,
@@ -533,6 +542,29 @@ fn execute(command: EvaluationCommand) -> Result<Value> {
             }))
         }
     }
+}
+
+fn rustc_version(toolchain_root: &Path) -> Result<String> {
+    let output = Command::new(toolchain_root.join("bin/rustc"))
+        .arg("--version")
+        .env_clear()
+        .output()
+        .with_context(|| {
+            format!(
+                "could not execute rustc from toolchain root {}",
+                toolchain_root.display()
+            )
+        })?;
+    if !output.status.success() {
+        bail!("selected Rust toolchain could not report its version");
+    }
+    let version = String::from_utf8(output.stdout)
+        .context("selected rustc version output is not UTF-8")?;
+    let version = version.trim();
+    if version.is_empty() {
+        bail!("selected Rust toolchain returned an empty version");
+    }
+    Ok(version.to_owned())
 }
 
 fn read_fixture_set(manifest: &BenchmarkManifest, directory: &Path) -> Result<BenchmarkFixtureSet> {
