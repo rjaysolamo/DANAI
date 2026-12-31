@@ -1,9 +1,11 @@
 #![forbid(unsafe_code)]
 
+mod chat_history;
 mod chat_runtime;
 mod repository_runtime;
 mod theme;
 
+use chat_history::{ChatMessage, MessageRole};
 use repository_runtime::{
     RepositoryCancellation, RepositoryContextBundle, fetch_public_repository,
 };
@@ -47,19 +49,6 @@ struct RepositoryLink {
     provider: Provider,
     slug: String,
     url: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum MessageRole {
-    User,
-    Assistant,
-    Workspace,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct ChatMessage {
-    role: MessageRole,
-    content: String,
 }
 
 #[derive(Clone, Copy)]
@@ -404,13 +393,16 @@ fn App() -> Element {
     let mut repository_context = use_signal(|| None::<RepositoryContextBundle>);
     let mut share_repository_context = use_signal(|| false);
     let mut repository_cancellation = use_signal(|| None::<RepositoryCancellation>);
-    let mut messages = use_signal(Vec::<ChatMessage>::new);
+    let (initial_messages, history_status) = match chat_history::load() {
+        Ok(messages) => (messages, "Chat history is stored locally on this device.".to_owned()),
+        Err(error) => (Vec::new(), error),
+    };
+    let mut messages = use_signal(|| initial_messages);
     let mut provider_dialog = use_signal(|| None::<Provider>);
     let mut external_processing_approved = use_signal(|| false);
     let busy = use_signal(|| false);
     let repository_busy = use_signal(|| false);
-    let mut activity =
-        use_signal(|| "Paste a GitHub or GitLab URL to add repository context.".to_owned());
+    let mut activity = use_signal(|| history_status);
     let repository_signals = RepositorySignals {
         repository,
         context: repository_context,
@@ -418,6 +410,13 @@ fn App() -> Element {
         share_context: share_repository_context,
         cancellation: repository_cancellation,
     };
+
+    use_effect(move || {
+        let snapshot = messages();
+        if let Err(error) = chat_history::save(&snapshot) {
+            activity.set(error);
+        }
+    });
 
     rsx! {
         style { "{theme::STYLE_SHEET}" }
