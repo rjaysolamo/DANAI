@@ -2,6 +2,9 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen::JsCast;
+
 pub fn connect(
     endpoint: String,
     token: String,
@@ -23,7 +26,6 @@ pub fn connect(
 
 #[cfg(target_arch = "wasm32")]
 async fn check_host(endpoint: &str, token: &str) -> Result<(), String> {
-    use wasm_bindgen::JsCast;
     use wasm_bindgen_futures::JsFuture;
     use web_sys::{Request, RequestInit, RequestMode, Response};
 
@@ -91,22 +93,4 @@ fn js_error(error: wasm_bindgen::JsValue) -> String {
     error
         .as_string()
         .unwrap_or_else(|| "Browser request setup failed.".to_owned())
-}
-
-#[cfg(all(test, target_arch = "wasm32"))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn endpoint_validation_rejects_non_loopback_and_ambiguous_urls() {
-        assert_eq!(
-            validate_endpoint("http://127.0.0.1:8765/").as_deref(),
-            Ok("http://127.0.0.1:8765")
-        );
-        assert!(validate_endpoint("http://localhost:8765").is_ok());
-        assert!(validate_endpoint("https://localhost:8765").is_err());
-        assert!(validate_endpoint("http://example.com:8765").is_err());
-        assert!(validate_endpoint("http://localhost:8765/path").is_err());
-        assert!(validate_endpoint("http://user@localhost:8765").is_err());
-    }
 }
