@@ -331,6 +331,7 @@ dependencies = [
  "danai-worker",
  "danai-workspace",
  "libc",
+ "serde",
  "serde_json",
  "sha2",
 ]
