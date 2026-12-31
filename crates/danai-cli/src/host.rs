@@ -6,7 +6,7 @@
 #![forbid(unsafe_code)]
 
 use std::collections::BTreeMap;
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::time::Duration;
 
@@ -16,13 +16,15 @@ const MAX_TOKEN_BYTES: usize = 256;
 
 pub fn serve(bind: &str, allowed_origin: &str, token: &str) -> anyhow::Result<()> {
     let address: SocketAddr = bind.parse()?;
-    if !address.ip().is_loopback() {
+    if !address.ip().is_loopback() || address.port() == 0 {
         anyhow::bail!("DANAI host must bind to a loopback IP address");
     }
     validate_origin(allowed_origin)?;
     if token.len() < 32
         || token.len() > MAX_TOKEN_BYTES
-        || token.bytes().any(|byte| byte.is_ascii_whitespace() || byte.is_ascii_control())
+        || token
+            .bytes()
+            .any(|byte| byte.is_ascii_whitespace() || byte.is_ascii_control())
     {
         anyhow::bail!("DANAI_HOST_TOKEN must be 32–256 non-whitespace bytes");
     }
@@ -36,7 +38,9 @@ pub fn serve(bind: &str, allowed_origin: &str, token: &str) -> anyhow::Result<()
     for incoming in listener.incoming() {
         match incoming {
             Ok(stream) => {
-                if let Err(error) = handle_connection(stream, &address.to_string(), allowed_origin, token) {
+                if let Err(error) =
+                    handle_connection(stream, &address.to_string(), allowed_origin, token)
+                {
                     eprintln!("DANAI host rejected a request: {error}");
                 }
             }
@@ -133,11 +137,12 @@ fn handle_connection(
         if path != "/v1/health"
             || headers
                 .get("access-control-request-method")
-                .is_some_and(|value| value != "GET")
-            || headers
+                .map(String::as_str)
+                != Some("GET")
+            || !headers
                 .get("access-control-request-headers")
                 .is_some_and(|value| {
-                    !value
+                    value
                         .split(',')
                         .any(|header| header.trim().eq_ignore_ascii_case("x-danai-session-token"))
                 })
