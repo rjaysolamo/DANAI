@@ -54,11 +54,13 @@ pub fn branch_write_scope(
     Ok(scope(
         provider,
         account,
-        request.repository.as_str(),
-        &request.task_id,
-        GitWriteAction::CreateBranch,
-        &request.base_revision,
-        &request.name,
+        WriteScope {
+            repository: request.repository.as_str(),
+            task_id: &request.task_id,
+            action: GitWriteAction::CreateBranch,
+            base_revision: &request.base_revision,
+            branch: &request.name,
+        },
         digest.finalize(),
     ))
 }
@@ -91,11 +93,13 @@ pub fn commit_write_scope(
     Ok(scope(
         provider,
         account,
-        request.repository.as_str(),
-        &request.task_id,
-        GitWriteAction::CreateCommit,
-        &request.base_revision,
-        &request.branch,
+        WriteScope {
+            repository: request.repository.as_str(),
+            task_id: &request.task_id,
+            action: GitWriteAction::CreateCommit,
+            base_revision: &request.base_revision,
+            branch: &request.branch,
+        },
         digest.finalize(),
     ))
 }
@@ -129,33 +133,39 @@ pub fn change_request_write_scope(
     Ok(scope(
         provider,
         account,
-        request.repository.as_str(),
-        &request.task_id,
-        GitWriteAction::CreateChangeRequest,
-        &request.base_revision,
-        &request.source_branch,
+        WriteScope {
+            repository: request.repository.as_str(),
+            task_id: &request.task_id,
+            action: GitWriteAction::CreateChangeRequest,
+            base_revision: &request.base_revision,
+            branch: &request.source_branch,
+        },
         digest.finalize(),
     ))
+}
+
+struct WriteScope<'a> {
+    repository: &'a str,
+    task_id: &'a str,
+    action: GitWriteAction,
+    base_revision: &'a str,
+    branch: &'a str,
 }
 
 fn scope(
     provider: &ProviderId,
     account: &RemoteId,
-    repository: &str,
-    task_id: &str,
-    action: GitWriteAction,
-    base_revision: &str,
-    branch: &str,
+    scope: WriteScope<'_>,
     digest: impl AsRef<[u8]>,
 ) -> GitWriteRequest {
     GitWriteRequest {
         provider_id: provider.as_str().to_owned(),
         account_id: account.as_str().to_owned(),
-        repository_id: repository.to_owned(),
-        task_id: task_id.to_owned(),
-        action,
-        base_revision: base_revision.to_owned(),
-        branch: branch.to_owned(),
+        repository_id: scope.repository.to_owned(),
+        task_id: scope.task_id.to_owned(),
+        action: scope.action,
+        base_revision: scope.base_revision.to_owned(),
+        branch: scope.branch.to_owned(),
         change_digest: hex_digest(digest),
     }
 }
