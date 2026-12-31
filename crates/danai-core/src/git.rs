@@ -5,13 +5,13 @@
 
 #![forbid(unsafe_code)]
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::error::Error;
 use std::fmt::{Display, Formatter};
 use std::path::{Component, Path};
 
 /// Stable provider identifier, represented as a bounded lowercase slug.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(transparent)]
 pub struct ProviderId(String);
 
@@ -39,8 +39,18 @@ impl ProviderId {
     }
 }
 
+impl<'de> Deserialize<'de> for ProviderId {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let value = String::deserialize(deserializer)?;
+        Self::new(value).map_err(serde::de::Error::custom)
+    }
+}
+
 /// Opaque identifier assigned by one Git provider.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(transparent)]
 pub struct RemoteId(String);
 
@@ -56,6 +66,16 @@ impl RemoteId {
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+impl<'de> Deserialize<'de> for RemoteId {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let value = String::deserialize(deserializer)?;
+        Self::new(value).map_err(serde::de::Error::custom)
     }
 }
 
@@ -358,6 +378,7 @@ fn validate_repository_path(value: &str) -> Result<(), GitContractError> {
         || path
             .components()
             .any(|component| !matches!(component, Component::Normal(_)))
+        || value.split('/').any(|part| part.is_empty() || part == "." || part == "..")
         || value.chars().any(char::is_control)
     {
         return Err(GitContractError::InvalidRepositoryPath);
@@ -375,6 +396,7 @@ mod tests {
         assert!(ProviderId::new("git-lab").is_ok());
         assert!(ProviderId::new("../github").is_err());
         assert!(ProviderId::new("GitHub").is_err());
+        assert!(serde_json::from_str::<ProviderId>("\\\"../bad\\\"").is_err());
         assert!(RemoteId::new("12345").is_ok());
         assert!(RemoteId::new("bad\nidentity").is_err());
     }
