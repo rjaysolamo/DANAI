@@ -377,7 +377,6 @@ impl OAuthTransactionStore {
         Ok(pending.remove(state).is_some())
     }
 
-    #[must_use]
     pub fn pending_count(&self) -> Result<usize, OAuthError> {
         let pending = self
             .pending
@@ -666,7 +665,7 @@ fn parse_token_response(
 
     let mut token: OAuthTokenResponse = serde_json::from_slice(&body)
         .map_err(|_| OAuthError::new(OAuthErrorKind::InvalidTokenResponse))?;
-    if token.token_type.to_ascii_lowercase() != "bearer"
+    if !token.token_type.eq_ignore_ascii_case("bearer")
         || token.access_token.is_empty()
         || token.access_token.len() > SecretString::MAX_BYTES
         || token.access_token.chars().any(char::is_control)
