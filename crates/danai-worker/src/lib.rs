@@ -7,8 +7,14 @@
 #![forbid(unsafe_code)]
 
 use danai_audit::{AuditEvent, AuditEventKind, AuditLog, AuditOutcome};
+use danai_core::TaskId;
+use danai_core::diagnostics::{
+    DIAGNOSTIC_SCHEMA_VERSION, DiagnosticEvidence, DiagnosticEvidenceKind, DiagnosticFact,
+    DiagnosticReport, DiagnosticReportError,
+};
 use danai_planner::VerificationCheck;
 use danai_policy::{ActionKind, AuthorizationDecision};
+use sha2::{Digest, Sha256};
 use std::error::Error;
 use std::ffi::{OsStr, OsString};
 use std::fmt::{Display, Formatter};
@@ -102,6 +108,95 @@ pub struct VerificationResult {
     pub stdout: String,
     pub stderr: String,
     pub output_truncated: bool,
+}
+
+/// Converts one bounded worker result into a provenance-linked diagnostic report.
+///
+/// The caller supplies the immutable repository revision and a stable evidence
+/// locator. Raw worker output is never copied into the report; only its digest
+/// and structured outcome facts are retained.
+pub fn diagnostic_report_from_verification(
+    task_id: TaskId,
+    repository_revision: impl Into<String>,
+    created_at_unix_ms: u64,
+    evidence_locator: impl Into<String>,
+    result: &VerificationResult,
+) -> Result<DiagnosticReport, DiagnosticReportError> {
+    let mut evidence_bytes = Vec::with_capacity(result.stdout.len() + result.stderr.len() + 1);
+    evidence_bytes.extend_from_slice(result.stdout.as_bytes());
+    evidence_bytes.push(0);
+    evidence_bytes.extend_from_slice(result.stderr.as_bytes());
+    let digest = format!("{:x}", Sha256::digest(&evidence_bytes));
+
+    let evidence_kind = match result.check {
+        VerificationCheck::CargoTest => DiagnosticEvidenceKind::TestResult,
+        VerificationCheck::CargoFmt
+        | VerificationCheck::CargoCheck
+        | VerificationCheck::CargoClippy => DiagnosticEvidenceKind::BuildDiagnostic,
+    };
+    let check_name = match result.check {
+        VerificationCheck::CargoFmt => "cargo fmt",
+        VerificationCheck::CargoCheck => "cargo check",
+        VerificationCheck::CargoClippy => "cargo clippy",
+        VerificationCheck::CargoTest => "cargo test",
+    };
+    let outcome = if result.success {
+        "succeeded"
+    } else {
+        "failed"
+    };
+    let mut observed_facts = vec![
+        DiagnosticFact {
+            statement: format!("{check_name} verification {outcome}."),
+            evidence_indices: vec![0],
+        },
+        DiagnosticFact {
+            statement: format!(
+                "Verification process exit code: {}; timed out: {}.",
+                result
+                    .exit_code
+                    .map_or_else(|| "unavailable".to_owned(), |code| code.to_string()),
+                result.timed_out
+            ),
+            evidence_indices: vec![0],
+        },
+    ];
+    if result.output_truncated {
+        observed_facts.push(DiagnosticFact {
+            statement: "Captured verification output was truncated by the worker limit.".to_owned(),
+            evidence_indices: vec![0],
+        });
+    }
+
+    let repository_revision = repository_revision.into();
+    let report = DiagnosticReport {
+        schema_version: DIAGNOSTIC_SCHEMA_VERSION,
+        task_id,
+        repository_revision: repository_revision.clone(),
+        created_at_unix_ms,
+        evidence: vec![DiagnosticEvidence {
+            kind: evidence_kind,
+            locator: evidence_locator.into(),
+            repository_revision,
+            sha256: digest,
+        }],
+        observed_facts,
+        hypotheses: Vec::new(),
+        remediation_steps: if result.success {
+            Vec::new()
+        } else {
+            vec![
+                "Inspect the referenced bounded verification output before assigning a root cause."
+                    .to_owned(),
+            ]
+        },
+        limitations: vec![
+            "This report records the typed verification outcome and does not infer a root cause."
+                .to_owned(),
+        ],
+    };
+    report.validate()?;
+    Ok(report)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -577,6 +672,87 @@ fn wait_bounded(child: &mut Child, timeout: Duration) -> Result<(ExitStatus, boo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn builds_a_provenance_linked_report_without_retaining_raw_output() {
+        let secret = "test-output-secret-value";
+        let result = VerificationResult {
+            check: VerificationCheck::CargoTest,
+            success: false,
+            exit_code: Some(101),
+            timed_out: false,
+            elapsed: Duration::from_millis(250),
+            stdout: format!("test failed: {secret}"),
+            stderr: "error: one test failed".to_owned(),
+            output_truncated: false,
+        };
+
+        let report = diagnostic_report_from_verification(
+            TaskId::new(),
+            "revision-123",
+            1_800_000_000_000,
+            "worker://task-123/verification/test",
+            &result,
+        )
+        .expect("verification report");
+
+        assert!(report.validate().is_ok());
+        assert_eq!(report.repository_revision, "revision-123");
+        assert_eq!(report.evidence[0].kind, DiagnosticEvidenceKind::TestResult);
+        assert_eq!(
+            report.evidence[0].repository_revision,
+            report.repository_revision
+        );
+        assert_eq!(report.observed_facts.len(), 2);
+        assert!(report.hypotheses.is_empty());
+        assert_eq!(report.remediation_steps.len(), 1);
+
+        let rendered = format!("{report:?}");
+        assert!(!rendered.contains(secret));
+        assert!(!rendered.contains("one test failed"));
+        let mut expected_evidence = result.stdout.as_bytes().to_vec();
+        expected_evidence.push(0);
+        expected_evidence.extend_from_slice(result.stderr.as_bytes());
+        assert_eq!(
+            report.evidence[0].sha256,
+            format!("{:x}", Sha256::digest(expected_evidence))
+        );
+    }
+
+    #[test]
+    fn reports_truncated_worker_output_as_an_observed_fact() {
+        let result = VerificationResult {
+            check: VerificationCheck::CargoCheck,
+            success: false,
+            exit_code: None,
+            timed_out: true,
+            elapsed: Duration::from_secs(10),
+            stdout: "compiler output".to_owned(),
+            stderr: String::new(),
+            output_truncated: true,
+        };
+
+        let report = diagnostic_report_from_verification(
+            TaskId::new(),
+            "revision-456",
+            1_800_000_000_000,
+            "worker://task-456/verification/check",
+            &result,
+        )
+        .expect("verification report");
+
+        assert_eq!(report.observed_facts.len(), 3);
+        assert!(
+            report.observed_facts[2]
+                .statement
+                .contains("output was truncated")
+        );
+        assert!(
+            report.observed_facts[1]
+                .statement
+                .contains("timed out: true")
+        );
+    }
 
     fn config() -> SandboxConfig {
         SandboxConfig {
