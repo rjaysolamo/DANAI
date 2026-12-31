@@ -2,7 +2,7 @@
 
 ## 1. Purpose
 
-DANAI is an AI-assisted engineering system that understands software repositories and authoritative documentation, plans engineering work, uses approved tools, proposes changes, and verifies outcomes.
+DANAI is an AI-assisted engineering system that understands software repositories and authoritative documentation, plans engineering work, uses approved tools, and verifies outcomes.
 
 The architecture separates reasoning and planning from privileged execution. Model output is advisory data; it is never authorization to perform an operation.
 
@@ -38,10 +38,13 @@ This is a logical design, not a claim that these components currently exist.
 - Execution workers: isolated build, test, and analysis operations.
 - Verification: machine-observable test, lint, build, and artifact evidence.
 - Persistence and observability: task state, audit events, and permitted artifacts.
+- Git integration: provider-neutral account, repository, pagination, branch, commit, and change-request contracts live in `danai-core::git`; authenticated provider adapters own transport and secret-broker access.
 
 ## 4. Dependency direction
 
 Dependencies point inward toward stable domain contracts. Application orchestration depends on domain interfaces. Adapters implement interfaces for databases, models, Git providers, and tools. Core logic must not depend on a specific model vendor, database, Git host, or UI framework.
+
+The Git provider contract contains no HTTP client, provider SDK, UI type, or credential value. A provider adapter is constructed only after host-side authentication and secret resolution. Its advertised capabilities do not grant permission: policy must authorize every remote write against the exact task and target.
 
 Avoid cyclic dependencies. Use explicit, versioned contracts across process and persistence boundaries.
 
