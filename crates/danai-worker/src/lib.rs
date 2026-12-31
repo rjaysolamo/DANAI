@@ -7,11 +7,11 @@
 #![forbid(unsafe_code)]
 
 use danai_audit::{AuditEvent, AuditEventKind, AuditLog, AuditOutcome};
-use danai_core::diagnostics::{
-    DiagnosticEvidence, DiagnosticEvidenceKind, DiagnosticFact, DiagnosticReport,
-    DiagnosticReportError, DIAGNOSTIC_SCHEMA_VERSION,
-};
 use danai_core::TaskId;
+use danai_core::diagnostics::{
+    DIAGNOSTIC_SCHEMA_VERSION, DiagnosticEvidence, DiagnosticEvidenceKind, DiagnosticFact,
+    DiagnosticReport, DiagnosticReportError,
+};
 use danai_planner::VerificationCheck;
 use danai_policy::{ActionKind, AuthorizationDecision};
 use sha2::{Digest, Sha256};
