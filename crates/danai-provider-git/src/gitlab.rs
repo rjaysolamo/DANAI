@@ -553,7 +553,6 @@ impl GitRemoteWriter for GitLabProvider {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
