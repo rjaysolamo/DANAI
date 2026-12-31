@@ -317,7 +317,10 @@ impl CredentialStore for OsCredentialStore {
     }
 
     fn load(&self, key: &CredentialKey) -> Result<Option<SecretString>, CredentialError> {
-        let _guard = self.operation_lock.lock().map_err(|_| CredentialError::StoreUnavailable)?;
+        let _guard = self
+            .operation_lock
+            .lock()
+            .map_err(|_| CredentialError::StoreUnavailable)?;
         let entry = Self::entry(key)?;
         let bundle = Self::read_bundle(&entry)?;
         let value = match key.purpose() {
@@ -330,7 +333,10 @@ impl CredentialStore for OsCredentialStore {
     }
 
     fn remove(&self, key: &CredentialKey) -> Result<bool, CredentialError> {
-        let _guard = self.operation_lock.lock().map_err(|_| CredentialError::StoreUnavailable)?;
+        let _guard = self
+            .operation_lock
+            .lock()
+            .map_err(|_| CredentialError::StoreUnavailable)?;
         let entry = Self::entry(key)?;
         let mut bundle = Self::read_bundle(&entry)?;
         let removed = match key.purpose() {
@@ -359,7 +365,10 @@ impl CredentialStore for OsCredentialStore {
         refresh_token: Option<SecretString>,
     ) -> Result<(), CredentialError> {
         Self::validate_pair(&access_key, &refresh_key)?;
-        let _guard = self.operation_lock.lock().map_err(|_| CredentialError::StoreUnavailable)?;
+        let _guard = self
+            .operation_lock
+            .lock()
+            .map_err(|_| CredentialError::StoreUnavailable)?;
         let entry = Self::entry(&access_key)?;
         let mut bundle = Self::read_bundle(&entry)?;
         bundle.access_token = Some(access_token.0);
@@ -479,6 +488,43 @@ mod tests {
                 .expose_secret(),
             "new-refresh-token"
         );
+    }
+
+    #[test]
+    fn os_token_bundle_round_trips_both_purposes_together() {
+        let bundle = StoredTokenBundle {
+            access_token: Some(Zeroizing::new("access-secret".to_owned())),
+            refresh_token: Some(Zeroizing::new("refresh-secret".to_owned())),
+        };
+        let serialized = Zeroizing::new(serde_json::to_string(&bundle).expect("serialize bundle"));
+        let restored: StoredTokenBundle =
+            serde_json::from_str(serialized.as_str()).expect("deserialize bundle");
+
+        assert_eq!(
+            restored.access_token.as_deref().map(String::as_str),
+            Some("access-secret")
+        );
+        assert_eq!(
+            restored.refresh_token.as_deref().map(String::as_str),
+            Some("refresh-secret")
+        );
+    }
+
+    #[test]
+    fn os_rotation_rejects_credentials_from_different_accounts() {
+        let (provider, account, access, _) = keys();
+        let other_account = RemoteId::new("67890").expect("other account");
+        let other_refresh = CredentialKey::new(
+            provider,
+            other_account,
+            CredentialPurpose::RefreshToken,
+        );
+
+        assert_eq!(
+            OsCredentialStore::validate_pair(&access, &other_refresh),
+            Err(CredentialError::CredentialMissing)
+        );
+        assert_eq!(account.as_str(), "12345");
     }
 
     #[test]
