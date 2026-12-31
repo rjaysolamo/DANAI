@@ -481,7 +481,11 @@ impl EvaluationStore {
                 record_count: state.record_count,
                 manifest_count: state.manifests.len(),
                 run_count: state.runs.len().saturating_sub(state.deleted_runs.len()),
-                sandbox_verification_count: state.sandbox_verifications.values().map(Vec::len).sum(),
+                sandbox_verification_count: state
+                    .sandbox_verifications
+                    .values()
+                    .map(Vec::len)
+                    .sum(),
                 head_hash: state.head_hash,
             })
         })
@@ -556,9 +560,8 @@ fn validate_sandbox_evidence(
     state: &LedgerState,
     evidence: &SandboxVerificationEvidence,
 ) -> Result<(), EvaluationStoreError> {
-    let invalid = |message: &str| {
-        EvaluationStoreError::new(EvaluationStoreErrorKind::InvalidRecord, message)
-    };
+    let invalid =
+        |message: &str| EvaluationStoreError::new(EvaluationStoreErrorKind::InvalidRecord, message);
     validate_digest(&evidence.run_id)?;
     validate_digest(&evidence.patch_sha256)?;
     validate_revision(&evidence.base_revision)?;
@@ -577,7 +580,9 @@ fn validate_sandbox_evidence(
         return Err(invalid("sandbox verification metadata is invalid"));
     }
     if evidence.changed_paths.is_empty() || evidence.changed_paths.len() > 16 {
-        return Err(invalid("sandbox verification must identify 1 to 16 changed paths"));
+        return Err(invalid(
+            "sandbox verification must identify 1 to 16 changed paths",
+        ));
     }
     let mut changed_paths = BTreeSet::new();
     for path in &evidence.changed_paths {
@@ -586,21 +591,29 @@ fn validate_sandbox_evidence(
             || path.starts_with('/')
             || path.contains('\\')
             || path.chars().any(char::is_control)
-            || path.split('/').any(|part| part.is_empty() || part == "." || part == "..")
+            || path
+                .split('/')
+                .any(|part| part.is_empty() || part == "." || part == "..")
             || !changed_paths.insert(path)
         {
-            return Err(invalid("sandbox verification contains an invalid changed path"));
+            return Err(invalid(
+                "sandbox verification contains an invalid changed path",
+            ));
         }
     }
     if evidence.checks.is_empty() || evidence.checks.len() > 4 {
-        return Err(invalid("sandbox verification must contain 1 to 4 typed checks"));
+        return Err(invalid(
+            "sandbox verification must contain 1 to 4 typed checks",
+        ));
     }
     let mut checks = BTreeSet::new();
     for check in &evidence.checks {
         validate_digest(&check.stdout_sha256)?;
         validate_digest(&check.stderr_sha256)?;
         if check.success && (check.timed_out || check.exit_code != Some(0)) {
-            return Err(invalid("successful sandbox checks must have exit code zero and not time out"));
+            return Err(invalid(
+                "successful sandbox checks must have exit code zero and not time out",
+            ));
         }
         if !checks.insert(check.check) {
             return Err(invalid("sandbox verification contains duplicate checks"));
@@ -611,30 +624,48 @@ fn validate_sandbox_evidence(
         .iter()
         .all(|check| check.success && !check.timed_out && !check.output_truncated);
     if evidence.all_passed != all_passed {
-        return Err(invalid("sandbox verification aggregate does not match its check results"));
+        return Err(invalid(
+            "sandbox verification aggregate does not match its check results",
+        ));
     }
 
-    let run = state.runs.get(&evidence.run_id).ok_or_else(|| {
-        invalid("sandbox verification references an unknown evaluation run")
-    })?;
+    let run = state
+        .runs
+        .get(&evidence.run_id)
+        .ok_or_else(|| invalid("sandbox verification references an unknown evaluation run"))?;
     if state.deleted_runs.contains(&evidence.run_id) {
-        return Err(invalid("sandbox verification references a deleted evaluation run"));
+        return Err(invalid(
+            "sandbox verification references a deleted evaluation run",
+        ));
     }
-    let manifest = state.manifests.get(&run.manifest_sha256).ok_or_else(|| {
-        invalid("sandbox verification references a missing benchmark manifest")
-    })?;
-    let task = manifest.tasks.iter().find(|task| task.id == evidence.task_id)
+    let manifest = state
+        .manifests
+        .get(&run.manifest_sha256)
+        .ok_or_else(|| invalid("sandbox verification references a missing benchmark manifest"))?;
+    let task = manifest
+        .tasks
+        .iter()
+        .find(|task| task.id == evidence.task_id)
         .ok_or_else(|| invalid("sandbox verification task is not in the pinned manifest"))?;
     if task.category != danai_core::evaluation::BenchmarkCategory::PatchCorrectness {
-        return Err(invalid("sandbox verification requires a patch_correctness task"));
+        return Err(invalid(
+            "sandbox verification requires a patch_correctness task",
+        ));
     }
-    let result = run.results.iter().find(|result| result.task_id == evidence.task_id)
+    let result = run
+        .results
+        .iter()
+        .find(|result| result.task_id == evidence.task_id)
         .ok_or_else(|| invalid("sandbox verification task result is missing"))?;
     if result.response_sha256.as_deref() != Some(evidence.patch_sha256.as_str()) {
-        return Err(invalid("candidate patch digest does not match the measured model response"));
+        return Err(invalid(
+            "candidate patch digest does not match the measured model response",
+        ));
     }
     if run.configuration.toolchain_revision != evidence.toolchain_revision {
-        return Err(invalid("sandbox toolchain revision differs from the pinned evaluation run"));
+        return Err(invalid(
+            "sandbox toolchain revision differs from the pinned evaluation run",
+        ));
     }
     Ok(())
 }
@@ -901,9 +932,10 @@ fn apply_event(
                     "sandbox verification digest could not be computed",
                 )
             })?;
-            if existing.iter().any(|value| {
-                sandbox_evidence_digest(value).is_ok_and(|prior| prior == digest)
-            }) {
+            if existing
+                .iter()
+                .any(|value| sandbox_evidence_digest(value).is_ok_and(|prior| prior == digest))
+            {
                 return Err(EvaluationStoreError::new(
                     EvaluationStoreErrorKind::CorruptLedger,
                     "sandbox verification evidence was recorded more than once",
@@ -1264,7 +1296,9 @@ mod tests {
         let _ = fs::remove_file(path);
     }
 
-    fn patch_correctness_manifest_and_run(patch_sha256: &str) -> (BenchmarkManifest, EvaluationRun) {
+    fn patch_correctness_manifest_and_run(
+        patch_sha256: &str,
+    ) -> (BenchmarkManifest, EvaluationRun) {
         let manifest = BenchmarkManifest::new(
             "danai-patch-verification",
             "1.0.0",
@@ -1306,7 +1340,10 @@ mod tests {
         (manifest, run)
     }
 
-    fn patch_verification_evidence(run_id: &str, patch_sha256: &str) -> SandboxVerificationEvidence {
+    fn patch_verification_evidence(
+        run_id: &str,
+        patch_sha256: &str,
+    ) -> SandboxVerificationEvidence {
         SandboxVerificationEvidence {
             run_id: run_id.to_owned(),
             task_id: "patch-1".to_owned(),
@@ -1337,7 +1374,9 @@ mod tests {
         let store = EvaluationStore::open(&path).expect("open");
         let patch_sha256 = digest("model patch bytes");
         let (manifest, run) = patch_correctness_manifest_and_run(&patch_sha256);
-        store.register_manifest(manifest).expect("register manifest");
+        store
+            .register_manifest(manifest)
+            .expect("register manifest");
         let run_id = store.record_run(run).expect("record provider run");
 
         let evidence = patch_verification_evidence(&run_id, &patch_sha256);
@@ -1350,12 +1389,30 @@ mod tests {
                 .expect("idempotent evidence"),
             evidence_id
         );
-        assert_eq!(store.sandbox_verifications(&run_id).expect("read evidence").len(), 1);
-        assert_eq!(store.verify().expect("verify ledger").sandbox_verification_count, 1);
+        assert_eq!(
+            store
+                .sandbox_verifications(&run_id)
+                .expect("read evidence")
+                .len(),
+            1
+        );
+        assert_eq!(
+            store
+                .verify()
+                .expect("verify ledger")
+                .sandbox_verification_count,
+            1
+        );
         drop(store);
 
         let reopened = EvaluationStore::open_existing(&path).expect("reopen ledger");
-        assert_eq!(reopened.sandbox_verifications(&run_id).expect("replayed evidence").len(), 1);
+        assert_eq!(
+            reopened
+                .sandbox_verifications(&run_id)
+                .expect("replayed evidence")
+                .len(),
+            1
+        );
         assert_eq!(reopened.verify().expect("verify replay").record_count, 3);
         drop(reopened);
         let _ = fs::remove_file(path);
@@ -1389,7 +1446,10 @@ mod tests {
             EvaluationStoreErrorKind::InvalidRecord
         );
 
-        assert_eq!(store.verify().expect("verify").sandbox_verification_count, 0);
+        assert_eq!(
+            store.verify().expect("verify").sandbox_verification_count,
+            0
+        );
         drop(store);
         let _ = fs::remove_file(path);
     }
