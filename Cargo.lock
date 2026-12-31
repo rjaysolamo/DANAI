@@ -1194,6 +1194,7 @@ version = "0.1.0"
 dependencies = [
  "danai-design",
  "leptos",
+ "wasm-bindgen",
 ]
 
 [[package]]
