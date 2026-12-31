@@ -127,13 +127,12 @@ fn send_prompt(
         return;
     }
 
-    messages.write().push(ChatMessage {
-        role: MessageRole::User,
-        content: draft.clone(),
-    });
-    prompt.set(String::new());
-
     if draft.starts_with("https://github.com/") || draft.starts_with("https://gitlab.com/") {
+        prompt.set(String::new());
+        messages.write().push(ChatMessage {
+            role: MessageRole::User,
+            content: draft.clone(),
+        });
         match parse_repository_url(&draft) {
             Ok(link) => {
                 repository.set(Some(link.clone()));
@@ -157,11 +156,17 @@ fn send_prompt(
     if !external_processing_approved {
         messages.write().push(ChatMessage {
             role: MessageRole::Workspace,
-            content: "External AI processing is disabled. Enable the OpenAI data-sharing control before sending chat text to the model.".to_owned(),
+            content: "Nothing was sent. Enable the OpenAI data-sharing control, then send your message again.".to_owned(),
         });
-        activity.set("OpenAI processing is disabled until you explicitly allow it.".to_owned());
+        activity.set("OpenAI processing is disabled; your draft has not been sent.".to_owned());
         return;
     }
+
+    messages.write().push(ChatMessage {
+        role: MessageRole::User,
+        content: draft,
+    });
+    prompt.set(String::new());
 
     let history: Vec<(bool, String)> = messages
         .read()
@@ -174,7 +179,7 @@ fn send_prompt(
                 Some((false, message.content.clone()))
             }
             MessageRole::Assistant => Some((true, message.content.clone())),
-            MessageRole::Workspace => None,
+            MessageRole::User | MessageRole::Workspace => None,
         })
         .collect();
 
