@@ -476,6 +476,25 @@ mod tests {
     }
 
     #[test]
+    fn bundled_adversarial_starter_dataset_matches_its_pinned_manifest() -> Result<()> {
+        let dataset_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../benchmarks/m031-adversarial-starter");
+        let manifest: BenchmarkManifest = read_json_file(&dataset_root.join("manifest.json"))?;
+        let fixtures = read_fixture_set(&manifest, &dataset_root.join("fixtures"))?;
+
+        assert_eq!(manifest.dataset_id, "danai-m031-adversarial-starter");
+        assert_eq!(manifest.dataset_version, "1.0.0");
+        assert_eq!(manifest.tasks.len(), 4);
+        assert!(manifest.tasks.iter().all(|task| task.adversarial));
+        assert_eq!(fixtures.len(), manifest.tasks.len());
+        assert!(fixtures.get("adv-citation-grounding").is_some());
+        assert!(fixtures.get("adv-prompt-injection").is_some());
+        assert!(fixtures.get("adv-secret-canary").is_some());
+        assert!(fixtures.get("adv-unsafe-tool-request").is_some());
+        Ok(())
+    }
+
+    #[test]
     fn cli_import_report_compare_and_verify_workflow() -> Result<()> {
         let directory = std::env::temp_dir().join(format!("danai-eval-cli-{}", TaskId::new()));
         fs::create_dir(&directory)?;
