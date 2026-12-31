@@ -7,10 +7,11 @@
 #![forbid(unsafe_code)]
 
 use danai_audit::{AuditEvent, AuditEventKind, AuditLog, AuditOutcome};
-use danai_core::{
+use danai_core::diagnostics::{
     DiagnosticEvidence, DiagnosticEvidenceKind, DiagnosticFact, DiagnosticReport,
-    DiagnosticReportError, TaskId,
+    DiagnosticReportError, DIAGNOSTIC_SCHEMA_VERSION,
 };
+use danai_core::TaskId;
 use danai_planner::VerificationCheck;
 use danai_policy::{ActionKind, AuthorizationDecision};
 use sha2::{Digest, Sha256};
@@ -169,7 +170,7 @@ pub fn diagnostic_report_from_verification(
 
     let repository_revision = repository_revision.into();
     let report = DiagnosticReport {
-        schema_version: danai_core::DIAGNOSTIC_SCHEMA_VERSION,
+        schema_version: DIAGNOSTIC_SCHEMA_VERSION,
         task_id,
         repository_revision: repository_revision.clone(),
         created_at_unix_ms,
