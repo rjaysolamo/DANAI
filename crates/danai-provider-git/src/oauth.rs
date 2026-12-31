@@ -420,6 +420,7 @@ pub struct OAuthTokenMetadata {
 /// OAuth token response. Secret fields are zeroized and never serialized.
 pub struct OAuthTokenBundle {
     provider: ProviderId,
+    issuer_host: String,
     access_token: SecretString,
     refresh_token: Option<SecretString>,
     metadata: OAuthTokenMetadata,
@@ -433,6 +434,10 @@ impl OAuthTokenBundle {
 
     pub(crate) fn provider_id(&self) -> &ProviderId {
         &self.provider
+    }
+
+    pub(crate) fn issuer_host(&self) -> &str {
+        &self.issuer_host
     }
 
     pub(crate) fn expose_access_token(&self) -> &str {
@@ -460,10 +465,13 @@ impl OAuthTokenBundle {
             .store(access_key.clone(), self.access_token)
             .map_err(|_| OAuthError::new(OAuthErrorKind::CredentialStore))?;
         if let Some(refresh_token) = self.refresh_token {
-            if store.store(refresh_key, refresh_token).is_err() {
+            if store.store(refresh_key.clone(), refresh_token).is_err() {
                 let _ = store.remove(&access_key);
                 return Err(OAuthError::new(OAuthErrorKind::CredentialStore));
             }
+        } else if store.remove(&refresh_key).is_err() {
+            let _ = store.remove(&access_key);
+            return Err(OAuthError::new(OAuthErrorKind::CredentialStore));
         }
         Ok(self.metadata)
     }
@@ -555,13 +563,19 @@ impl OAuthTokenClient {
             .send()
             .map_err(|_| OAuthError::new(OAuthErrorKind::Network))?;
 
-        parse_token_response(response, config.provider.clone())
+        let issuer_host = config
+            .token_endpoint
+            .host_str()
+            .ok_or_else(|| OAuthError::new(OAuthErrorKind::InvalidConfiguration))?
+            .to_owned();
+        parse_token_response(response, config.provider.clone(), issuer_host)
     }
 }
 
 fn parse_token_response(
     mut response: Response,
     provider: ProviderId,
+    issuer_host: String,
 ) -> Result<OAuthTokenBundle, OAuthError> {
     let status = response.status();
     if response
@@ -632,6 +646,7 @@ fn parse_token_response(
 
     Ok(OAuthTokenBundle {
         provider,
+        issuer_host,
         access_token,
         refresh_token,
         metadata,
