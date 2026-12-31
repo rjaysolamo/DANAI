@@ -17,3 +17,4 @@ danai-planner = { path = "../danai-planner" }
 danai-policy = { path = "../danai-policy" }
 danai-worker = { path = "../danai-worker" }
 danai-workspace = { path = "../danai-workspace" }
+libc.workspace = true
