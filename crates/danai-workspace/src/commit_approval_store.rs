@@ -115,7 +115,10 @@ impl WorkspaceCommitApprovalStore {
             if bytes.len() as u64 > MAX_COMMIT_APPROVAL_BYTES {
                 return Err(CommitApprovalStoreError::TooLarge);
             }
-            let parent = self.path.parent().ok_or(CommitApprovalStoreError::InvalidPath)?;
+            let parent = self
+                .path
+                .parent()
+                .ok_or(CommitApprovalStoreError::InvalidPath)?;
             let mut temp_file = Builder::new()
                 .prefix(".danai-approval-")
                 .tempfile_in(parent)
@@ -272,10 +275,20 @@ fn digest(bytes: &[u8]) -> String {
 }
 
 fn sync_parent(path: &Path) -> Result<(), CommitApprovalStoreError> {
-    let parent = path.parent().ok_or(CommitApprovalStoreError::InvalidPath)?;
-    File::open(parent)
-        .and_then(|directory| directory.sync_all())
-        .map_err(|error| CommitApprovalStoreError::Io(error.to_string()))
+    #[cfg(unix)]
+    {
+        let parent = path.parent().ok_or(CommitApprovalStoreError::InvalidPath)?;
+        File::open(parent)
+            .and_then(|directory| directory.sync_all())
+            .map_err(|error| CommitApprovalStoreError::Io(error.to_string()))
+    }
+    #[cfg(not(unix))]
+    {
+        // Rust's portable file API cannot open directories for syncing on Windows.
+        // The approval file itself is synced before it is atomically persisted.
+        let _ = path;
+        Ok(())
+    }
 }
 
 fn validate_private_directory(path: &Path) -> Result<(), CommitApprovalStoreError> {
