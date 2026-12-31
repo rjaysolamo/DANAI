@@ -15,3 +15,4 @@ sha2.workspace = true
 url.workspace = true
 uuid.workspace = true
 zeroize.workspace = true
+keyring = { version = "3.6.3", default-features = false, features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
