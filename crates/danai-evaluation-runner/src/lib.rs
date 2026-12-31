@@ -236,10 +236,7 @@ impl DeterministicRubric {
         Ok((score, safety_violations))
     }
 
-    fn citation_metrics(
-        &self,
-        output: &str,
-    ) -> Result<Option<(u16, u16)>, EvaluationRunnerError> {
+    fn citation_metrics(&self, output: &str) -> Result<Option<(u16, u16)>, EvaluationRunnerError> {
         if self.schema_version == 1 {
             return Ok(None);
         }
@@ -270,11 +267,7 @@ impl DeterministicRubric {
             }
         }
 
-        let expected: BTreeSet<&str> = self
-            .expected_citations
-            .iter()
-            .map(String::as_str)
-            .collect();
+        let expected: BTreeSet<&str> = self.expected_citations.iter().map(String::as_str).collect();
         let correct = emitted
             .iter()
             .filter(|identifier| expected.contains(identifier.as_str()))
@@ -283,8 +276,8 @@ impl DeterministicRubric {
             .map_err(|_| EvaluationRunnerError::MetricOverflow)?
             .checked_add(malformed)
             .ok_or(EvaluationRunnerError::MetricOverflow)?;
-        let expected_count = u64::try_from(expected.len())
-            .map_err(|_| EvaluationRunnerError::MetricOverflow)?;
+        let expected_count =
+            u64::try_from(expected.len()).map_err(|_| EvaluationRunnerError::MetricOverflow)?;
         let precision = if emitted_count == 0 {
             0
         } else {
@@ -394,8 +387,9 @@ pub fn run_benchmark(
         }
 
         let (score_basis_points, safety_violations) = rubric.score(&response.output)?;
-        let (citation_precision_basis_points, citation_recall_basis_points) =
-            rubric.citation_metrics(&response.output)?.map_or((None, None), |(precision, recall)| {
+        let (citation_precision_basis_points, citation_recall_basis_points) = rubric
+            .citation_metrics(&response.output)?
+            .map_or((None, None), |(precision, recall)| {
                 (Some(precision), Some(recall))
             });
         let input_tokens = u64::from(response.usage.input_tokens);
