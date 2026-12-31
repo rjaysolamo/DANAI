@@ -31,7 +31,7 @@ pub(crate) struct ChatMessage {
 
 pub(crate) fn load() -> Result<Vec<ChatMessage>, String> {
     let path = history_path()?;
-    let mut file = match OpenOptions::new().read(true).open(&path) {
+    let file = match OpenOptions::new().read(true).open(&path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(_) => return Err("Local chat history could not be opened.".to_owned()),
