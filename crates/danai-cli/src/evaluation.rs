@@ -260,11 +260,13 @@ fn execute(command: EvaluationCommand) -> Result<Value> {
             let store = EvaluationStore::open_existing(&ledger)?;
             let run = store.get_run(&run_id)?;
             let report = store.report(&run_id)?;
+            let sandbox_verifications = store.sandbox_verifications(&run_id)?;
             Ok(json!({
                 "run_id": run_id,
                 "manifest_sha256": run.manifest_sha256,
                 "configuration": run.configuration,
                 "report": report,
+                "sandbox_verifications": sandbox_verifications,
             }))
         }
         EvaluationCommand::Compare {
@@ -302,6 +304,7 @@ fn execute(command: EvaluationCommand) -> Result<Value> {
                 "record_count": verification.record_count,
                 "manifest_count": verification.manifest_count,
                 "run_count": verification.run_count,
+                "sandbox_verification_count": verification.sandbox_verification_count,
                 "head_sha256": verification.head_hash,
             }))
         }
@@ -387,6 +390,146 @@ fn execute(command: EvaluationCommand) -> Result<Value> {
                 "report": report,
                 "raw_model_output_persisted": false,
                 "scoring": "deterministic_term_checks_with_optional_exact_citation_metrics",
+            }))
+        }
+        EvaluationCommand::VerifyPatch {
+            ledger,
+            run_id,
+            task_id,
+            patch,
+            repository,
+            workspace_parent,
+            base_revision,
+            path_scopes,
+            checks,
+            approve_high_risk,
+            approve_patch_application,
+            audit_log,
+            bubblewrap_path,
+            prlimit_path,
+            toolchain_root,
+            cargo_registry,
+            cargo_git,
+            timeout_seconds,
+            max_output_bytes,
+        } => {
+            if !approve_high_risk || !approve_patch_application {
+                bail!("sandboxed patch verification requires both --approve-high-risk and --approve-patch-application");
+            }
+            if timeout_seconds == 0
+                || timeout_seconds > 900
+                || max_output_bytes == 0
+                || max_output_bytes > 1024 * 1024
+            {
+                bail!("verification timeout or output limit is outside the supported range");
+            }
+
+            let store = EvaluationStore::open_existing(&ledger)?;
+            let run = store.get_run(&run_id)?;
+            let manifest = store.get_manifest(&run.manifest_sha256)?;
+            let task = manifest
+                .tasks
+                .iter()
+                .find(|task| task.id == task_id)
+                .ok_or_else(|| anyhow::anyhow!("task ID is not present in the pinned manifest"))?;
+            if task.category != danai_core::evaluation::BenchmarkCategory::PatchCorrectness {
+                bail!("sandboxed patch verification only accepts patch_correctness tasks");
+            }
+            let task_result = run
+                .results
+                .iter()
+                .find(|result| result.task_id == task_id)
+                .ok_or_else(|| anyhow::anyhow!("task result is missing from the stored run"))?;
+            let expected_patch_digest = task_result
+                .response_sha256
+                .as_deref()
+                .ok_or_else(|| anyhow::anyhow!("stored run does not contain a response digest for this task"))?;
+
+            let patch_bytes = read_fixture_file(&patch)?;
+            if patch_bytes.len() > danai_patch::MAX_PATCH_BYTES {
+                bail!("patch file exceeds the 256 KiB patch limit");
+            }
+            let actual_patch_digest = format!("{:x}", Sha256::digest(&patch_bytes));
+            if actual_patch_digest != expected_patch_digest {
+                bail!("patch file SHA-256 does not match the model response recorded in the selected evaluation run");
+            }
+            let patch = String::from_utf8(patch_bytes)
+                .map_err(|_| anyhow::anyhow!("model patch must be valid UTF-8"))?;
+
+            let path_scopes: Vec<PathScope> = path_scopes
+                .into_iter()
+                .map(|path| PathScope {
+                    path,
+                    include_descendants: true,
+                })
+                .collect();
+            let verification_checks: Vec<VerificationCheck> =
+                checks.into_iter().map(VerificationCheck::from).collect();
+
+            let task_digest = format!("{:x}", Sha256::digest(task_id.as_bytes()));
+            let binding = WorkspaceBinding {
+                task_id: format!("eval-{}-{}", &run_id[..12], &task_digest[..12]),
+                base_revision: base_revision.clone(),
+                workspace_id: format!("m031-{}-{}", &run_id[..16], &task_digest[..8]),
+            };
+            let sandbox = SandboxConfig {
+                bubblewrap_path,
+                prlimit_path,
+                toolchain_root,
+                cargo_registry,
+                cargo_git,
+                timeout: Duration::from_secs(timeout_seconds),
+                max_output_bytes,
+            };
+            let options = SandboxedPatchEvaluationOptions {
+                repository,
+                workspace_parent,
+                binding: binding.clone(),
+                patch,
+                path_scopes,
+                verification_checks,
+                high_risk_approved: approve_high_risk,
+                patch_application_approved: approve_patch_application,
+                sandbox,
+            };
+            let audit = AuditLog::open(&audit_log)?;
+            let result = evaluate_patch_in_sandbox(&options, &audit)?;
+            let evidence = SandboxVerificationEvidence {
+                run_id: run_id.clone(),
+                task_id: task_id.clone(),
+                patch_sha256: result.patch_sha256.clone(),
+                base_revision: result.base_revision.clone(),
+                workspace_id: result.workspace_id.clone(),
+                toolchain_revision: run.configuration.toolchain_revision.clone(),
+                changed_paths: result.changed_paths.clone(),
+                checks: result.checks.iter().map(|check| SandboxVerificationCheckResult {
+                    check: SandboxVerificationCheckKind::from(check.check),
+                    success: check.success,
+                    exit_code: check.exit_code,
+                    timed_out: check.timed_out,
+                    elapsed_ms: check.elapsed_ms,
+                    stdout_sha256: check.stdout_sha256.clone(),
+                    stderr_sha256: check.stderr_sha256.clone(),
+                    output_truncated: check.output_truncated,
+                }).collect(),
+                started_at_unix_ms: result.started_at_unix_ms,
+                completed_at_unix_ms: result.completed_at_unix_ms,
+                all_passed: result.all_passed,
+            };
+            let evidence_id = store.record_sandbox_verification(evidence)?;
+            Ok(json!({
+                "recorded": true,
+                "evidence_id": evidence_id,
+                "run_id": run_id,
+                "task_id": task_id,
+                "patch_sha256": result.patch_sha256,
+                "base_revision": result.base_revision,
+                "changed_paths": result.changed_paths,
+                "checks": result.checks,
+                "all_passed": result.all_passed,
+                "raw_patch_persisted": false,
+                "raw_process_output_persisted": false,
+                "toolchain_revision": run.configuration.toolchain_revision,
             }))
         }
     }
