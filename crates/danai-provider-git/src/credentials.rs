@@ -283,6 +283,60 @@ mod tests {
     }
 
     #[test]
+    fn rotation_preserves_omitted_refresh_token_and_replaces_supplied_refresh_token() {
+        let store = InMemoryCredentialStore::new();
+        let (_, _, access, refresh) = keys();
+        store
+            .store(
+                refresh.clone(),
+                SecretString::new("old-refresh-token").expect("old refresh token"),
+            )
+            .expect("store old refresh token");
+
+        store
+            .rotate(
+                access.clone(),
+                SecretString::new("first-access-token").expect("first access token"),
+                refresh.clone(),
+                None,
+            )
+            .expect("rotate access only");
+        assert_eq!(
+            store
+                .load(&refresh)
+                .expect("load refresh")
+                .expect("refresh retained")
+                .expose_secret(),
+            "old-refresh-token"
+        );
+
+        store
+            .rotate(
+                access.clone(),
+                SecretString::new("second-access-token").expect("second access token"),
+                refresh.clone(),
+                Some(SecretString::new("new-refresh-token").expect("new refresh token")),
+            )
+            .expect("rotate both tokens");
+        assert_eq!(
+            store
+                .load(&access)
+                .expect("load access")
+                .expect("access present")
+                .expose_secret(),
+            "second-access-token"
+        );
+        assert_eq!(
+            store
+                .load(&refresh)
+                .expect("load refresh")
+                .expect("refresh present")
+                .expose_secret(),
+            "new-refresh-token"
+        );
+    }
+
+    #[test]
     fn invalid_secrets_are_rejected_before_storage() {
         assert!(SecretString::new("").is_err());
         assert!(SecretString::new("bad\ntoken").is_err());
