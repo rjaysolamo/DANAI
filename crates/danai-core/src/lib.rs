@@ -4,6 +4,7 @@
 
 pub mod diagnostics;
 pub mod evaluation;
+pub mod git;
 pub mod knowledge;
 pub mod memory;
 pub mod privacy;
