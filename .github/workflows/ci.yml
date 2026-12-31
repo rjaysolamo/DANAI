@@ -12,7 +12,8 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
+  actions: write
 
 jobs:
   msrv:
@@ -191,19 +192,34 @@ jobs:
   # so it can be committed to the PR and all locked CI checks can run.
   lockfile-recovery:
     name: Generate Cargo.lock recovery artifact
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'feat/danai-desktop-ui-foundation'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
       - uses: dtolnay/rust-toolchain@1.85.0
       - name: Generate workspace lockfile
         run: cargo generate-lockfile
       - name: Verify generated lockfile
         run: cargo metadata --locked --format-version 1 > /dev/null
-      - name: Upload generated Cargo.lock
-        uses: actions/upload-artifact@v4
-        with:
-          name: danai-cargo-lockfile
-          path: Cargo.lock
-          if-no-files-found: error
-          retention-days: 1
+      - name: Commit generated lockfile to the feature branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Cargo.lock
+          if git diff --cached --quiet; then
+            echo "Cargo.lock is already current."
+          else
+            git commit -m "chore: refresh Cargo.lock for Rust UI workspace"
+            git push origin "HEAD:${PR_BRANCH}"
+          fi
+      - name: Dispatch CI for the refreshed lockfile
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: |
+          gh api --method POST "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/dispatches" -f ref="${PR_BRANCH}"
