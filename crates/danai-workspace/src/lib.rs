@@ -999,6 +999,9 @@ mod tests {
         let mut mismatched = task_scope(&[Capability::ReadRepository], root.root_digest());
         mismatched.task_id = "other-task".to_owned();
         assert_eq!(root.read_file_scoped(&mismatched, "src/lib.rs", 128).expect_err("wrong task").kind, WorkspaceErrorKind::ScopeDenied);
+        let mut wrong_root = task_scope(&[Capability::ReadRepository], root.root_digest());
+        wrong_root.repository_root_digest = "c".repeat(64);
+        assert_eq!(root.read_file_scoped(&wrong_root, "src/lib.rs", 128).expect_err("wrong root").kind, WorkspaceErrorKind::ScopeDenied);
     }
 
     #[test]
