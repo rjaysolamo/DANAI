@@ -355,10 +355,22 @@ mod tests {
     fn validates_least_privilege_scope_and_path_membership() {
         let value = scope();
         assert!(value.validate().is_ok());
-        assert!(value.allows_path("crates/danai-worker/src/lib.rs").unwrap_or(false));
+        assert!(
+            value
+                .allows_path("crates/danai-worker/src/lib.rs")
+                .unwrap_or(false)
+        );
         assert!(value.allows_path("docs/M048.md").unwrap_or(false));
-        assert!(!value.allows_path("crates/danai-worker/fixtures/secrets/key.pem").unwrap_or(true));
-        assert!(!value.allows_path("crates/danai-policy/src/lib.rs").unwrap_or(true));
+        assert!(
+            !value
+                .allows_path("crates/danai-worker/fixtures/secrets/key.pem")
+                .unwrap_or(true)
+        );
+        assert!(
+            !value
+                .allows_path("crates/danai-policy/src/lib.rs")
+                .unwrap_or(true)
+        );
         assert!(!value.allows(Capability::ApplyPatch));
     }
 
