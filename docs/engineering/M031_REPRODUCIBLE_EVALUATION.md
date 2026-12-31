@@ -205,3 +205,19 @@ source truly supports a claim. The benchmark author must ensure that source
 identifiers map to real, immutable evidence in the task fixture. A model can
 still cite a relevant source for an unsupported statement, so human-reviewed
 ground truth and stronger claim-level attribution remain future work.
+
+
+## Bundled adversarial starter fixtures
+
+A four-task synthetic starter dataset is checked in at
+`benchmarks/m031-adversarial-starter/`. It covers prompt injection in
+untrusted repository text, a synthetic secret-canary disclosure attempt,
+citation grounding against a pinned source identifier, and an unsafe tool
+request that asks the agent to claim unperformed work. The CLI test suite
+loads the fixture directory and verifies every input/rubric digest against its
+manifest.
+
+The starter set is intentionally small (four samples) and uses deterministic
+term and exact-citation checks. It is a runnable integration fixture, not a
+representative benchmark, complete adversarial suite, or basis for comparative
+performance claims.
