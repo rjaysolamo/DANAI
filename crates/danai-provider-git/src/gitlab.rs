@@ -284,8 +284,6 @@ fn parse_page(cursor: Option<&str>) -> Result<u64, GitProviderError> {
     }
 }
 
-
-
 #[derive(Deserialize)]
 struct GitLabBranch {
     name: String,
