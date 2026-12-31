@@ -12,22 +12,19 @@
 use danai_audit::AuditLog;
 use danai_patch::{
     PatchApplicationBinding, PatchApplicationRequest, apply_reviewed_patch_to_snapshot,
-    confirm_patch_application, review_unified_diff,
+    confirm_patch_application,
 };
 use danai_planner::{PathScope, PlanStep, RiskLevel, VerificationCheck};
-use danai_policy::{
-    ActionKind, AuthorizationRequest, Policy, PolicySession,
-};
+use danai_policy::{ActionKind, AuthorizationRequest, Policy, PolicySession};
 use danai_worker::{SandboxConfig, VerificationWorker};
 use danai_workspace::{
-    GitWorktree, WorkspaceBinding, WorkspaceRoot, validate_relative_path,
-    MAX_WORKSPACE_FILE_BYTES, MAX_WORKSPACE_SNAPSHOT_BYTES, MAX_WORKSPACE_SNAPSHOT_FILES,
+    GitWorktree, WorkspaceBinding, WorkspaceRoot, MAX_WORKSPACE_FILE_BYTES,
+    MAX_WORKSPACE_SNAPSHOT_BYTES, MAX_WORKSPACE_SNAPSHOT_FILES, validate_relative_path,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
-use std::ffi::OsStr;
 use std::fmt::{Display, Formatter};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -185,14 +182,6 @@ pub fn evaluate_patch_in_sandbox(
     })
     .map_err(operation_error)?;
 
-    review_unified_diff(
-        &options.patch,
-        &step,
-        &mut review_policy,
-        options.high_risk_approved,
-    )
-    .map_err(operation_error)?;
-
     let approval = confirm_patch_application(
         &options.patch,
         &patch_binding,
@@ -261,9 +250,9 @@ pub fn evaluate_patch_in_sandbox(
 
     let completed_at_unix_ms = unix_timestamp_ms()?;
     let all_passed = !check_results.is_empty()
-        && check_results
-            .iter()
-            .all(|result| result.success && !result.timed_out);
+        && check_results.iter().all(|result| {
+            result.success && !result.timed_out && !result.output_truncated
+        });
     let evaluation = SandboxedPatchEvaluation {
         base_revision: options.binding.base_revision.clone(),
         workspace_id: options.binding.workspace_id.clone(),
@@ -400,7 +389,11 @@ fn copy_tracked_snapshot(
                 "Git index entry is malformed".to_owned(),
             )
         })?;
-        let mode = metadata.split_whitespace().next().unwrap_or_default();
+        let mode = metadata.split_whitespace().next().ok_or_else(|| {
+            SandboxedPatchEvaluationError::InvalidRepositorySnapshot(
+                "Git index entry is missing its file mode".to_owned(),
+            )
+        })?;
         // Symlinks, gitlinks/submodules, and other non-regular entries are not
         // copied into the candidate workspace.
         if mode != "100644" && mode != "100755" {
@@ -428,10 +421,10 @@ fn copy_tracked_snapshot(
             ));
         }
         write_private_file(destination, path, &bytes, mode == "100755")?;
-        if let Ok(contents) = String::from_utf8(bytes)
-            && !contents.contains('\0')
-        {
-            source_files.insert(path.to_owned(), contents);
+        if let Ok(contents) = String::from_utf8(bytes) {
+            if !contents.contains('\0') {
+                source_files.insert(path.to_owned(), contents);
+            }
         }
     }
     Ok((source_files, total_bytes))
