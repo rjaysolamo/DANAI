@@ -13,8 +13,8 @@ use std::error::Error;
 use std::fmt::{Display, Formatter};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
-use tempfile::Builder;
 use std::path::{Path, PathBuf};
+use tempfile::Builder;
 
 pub const MAX_COMMIT_APPROVAL_BYTES: u64 = 64 * 1024;
 
