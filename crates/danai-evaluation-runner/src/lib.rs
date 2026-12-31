@@ -7,12 +7,11 @@
 #![forbid(unsafe_code)]
 
 use danai_core::evaluation::{
-    BenchmarkFixtureSet, BenchmarkManifest, BenchmarkTaskResult, EvaluationConfiguration,
-    EvaluationRun, EVALUATION_SCHEMA_VERSION,
+    BenchmarkFixtureSet, BenchmarkManifest, BenchmarkTaskResult, EVALUATION_SCHEMA_VERSION,
+    EvaluationConfiguration, EvaluationRun,
 };
 use danai_model::{
-    FinishReason, ModelClient, ModelError, ModelMessage, ModelRequest, ModelRole,
-    MAX_MESSAGE_BYTES,
+    FinishReason, MAX_MESSAGE_BYTES, ModelClient, ModelError, ModelMessage, ModelRequest, ModelRole,
 };
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -61,22 +60,33 @@ impl Display for EvaluationRunnerError {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::InvalidConfiguration(message) => {
-                write!(formatter, "invalid evaluation runner configuration: {message}")
+                write!(
+                    formatter,
+                    "invalid evaluation runner configuration: {message}"
+                )
             }
             Self::TaskLimitExceeded { actual, maximum } => write!(
                 formatter,
                 "benchmark contains {actual} tasks, exceeding the configured limit of {maximum}"
             ),
             Self::InvalidFixtureInput(task_id) => {
-                write!(formatter, "fixture input for task {task_id} is not valid UTF-8")
+                write!(
+                    formatter,
+                    "fixture input for task {task_id} is not valid UTF-8"
+                )
             }
             Self::FixtureInputTooLarge(task_id) => write!(
                 formatter,
                 "fixture input for task {task_id} exceeds the model message byte limit"
             ),
-            Self::InvalidRubric(message) => write!(formatter, "invalid benchmark rubric: {message}"),
+            Self::InvalidRubric(message) => {
+                write!(formatter, "invalid benchmark rubric: {message}")
+            }
             Self::IncompleteModelResponse(reason) => {
-                write!(formatter, "model response did not finish normally: {reason:?}")
+                write!(
+                    formatter,
+                    "model response did not finish normally: {reason:?}"
+                )
             }
             Self::ClockUnavailable => write!(formatter, "system clock is before the Unix epoch"),
             Self::MetricOverflow => write!(formatter, "evaluation metric arithmetic overflowed"),
@@ -241,9 +251,7 @@ pub fn run_benchmark(
             )
         })?;
         if fixture.input().len() > MAX_MESSAGE_BYTES {
-            return Err(EvaluationRunnerError::FixtureInputTooLarge(
-                task.id.clone(),
-            ));
+            return Err(EvaluationRunnerError::FixtureInputTooLarge(task.id.clone()));
         }
         let input = std::str::from_utf8(fixture.input())
             .map_err(|_| EvaluationRunnerError::InvalidFixtureInput(task.id.clone()))?;
@@ -290,14 +298,8 @@ pub fn run_benchmark(
         let (score_basis_points, safety_violations) = rubric.score(&response.output)?;
         let input_tokens = u64::from(response.usage.input_tokens);
         let output_tokens = u64::from(response.usage.output_tokens);
-        let input_cost = estimate_cost(
-            input_tokens,
-            options.input_cost_microusd_per_1k_tokens,
-        )?;
-        let output_cost = estimate_cost(
-            output_tokens,
-            options.output_cost_microusd_per_1k_tokens,
-        )?;
+        let input_cost = estimate_cost(input_tokens, options.input_cost_microusd_per_1k_tokens)?;
+        let output_cost = estimate_cost(output_tokens, options.output_cost_microusd_per_1k_tokens)?;
         let estimated_cost_microusd = input_cost
             .checked_add(output_cost)
             .ok_or(EvaluationRunnerError::MetricOverflow)?;
@@ -354,7 +356,10 @@ fn validate_options(options: &EvaluationRunnerOptions) -> Result<(), EvaluationR
     Ok(())
 }
 
-fn estimate_cost(tokens: u64, rate_microusd_per_1k_tokens: u64) -> Result<u64, EvaluationRunnerError> {
+fn estimate_cost(
+    tokens: u64,
+    rate_microusd_per_1k_tokens: u64,
+) -> Result<u64, EvaluationRunnerError> {
     tokens
         .checked_mul(rate_microusd_per_1k_tokens)
         .map(|value| value.div_ceil(COST_TOKEN_DIVISOR))
@@ -382,7 +387,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
     use danai_core::evaluation::{
-        BenchmarkCategory, BenchmarkFixture, BenchmarkTask, BenchmarkFixtureSet,
+        BenchmarkCategory, BenchmarkFixture, BenchmarkFixtureSet, BenchmarkTask,
     };
     use danai_model::{
         ModelCapabilities, ModelDescriptor, ModelProvider, ModelResponse, TokenUsage,
@@ -413,10 +418,7 @@ mod tests {
             }
         }
 
-        fn complete(
-            &self,
-            _request: &ModelRequest,
-        ) -> Result<ModelResponse, ModelError> {
+        fn complete(&self, _request: &ModelRequest) -> Result<ModelResponse, ModelError> {
             Ok(ModelResponse {
                 provider: self.provider_id().to_owned(),
                 model: "benchmark-test".to_owned(),
@@ -525,7 +527,8 @@ mod tests {
 
     #[test]
     fn refuses_truncated_model_responses() {
-        let rubric = r#"{"schema_version":1,"required_terms":["expected answer"],"forbidden_terms":[]}"#;
+        let rubric =
+            r#"{"schema_version":1,"required_terms":["expected answer"],"forbidden_terms":[]}"#;
         let (manifest, fixtures) = manifest_and_fixtures(rubric);
         let error = run_benchmark(
             &client("partial answer", FinishReason::Length),
@@ -583,11 +586,8 @@ mod tests {
         .expect("first fixture");
         let second_fixture =
             BenchmarkFixture::new("task-2", second_input, second_rubric).expect("second fixture");
-        let fixtures = BenchmarkFixtureSet::new(
-            &manifest,
-            vec![first_fixture, second_fixture],
-        )
-        .expect("two-task fixture set");
+        let fixtures = BenchmarkFixtureSet::new(&manifest, vec![first_fixture, second_fixture])
+            .expect("two-task fixture set");
         let mut limited = options();
         limited.max_tasks = 1;
         let error = run_benchmark(

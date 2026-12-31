@@ -805,6 +805,4 @@ mod tests {
                 .all(|result| result.response_sha256.is_none())
         );
     }
-
-
 }

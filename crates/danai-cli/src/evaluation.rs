@@ -6,18 +6,16 @@ use danai_core::evaluation::{
     BenchmarkFixture, BenchmarkFixtureSet, BenchmarkManifest, EvaluationComparison, EvaluationRun,
     MAX_BENCHMARK_FIXTURE_BYTES, MAX_BENCHMARK_FIXTURE_SET_BYTES,
 };
-use danai_evaluation_runner::{
-    EvaluationRunnerOptions, MAX_EVALUATION_RUN_TASKS, run_benchmark,
-};
+use danai_evaluation_runner::{EvaluationRunnerOptions, MAX_EVALUATION_RUN_TASKS, run_benchmark};
+use danai_evaluation_store::EvaluationStore;
 use danai_model::ModelClient;
 use danai_provider_openai::{http::OpenAiHttpTransport, responses::OpenAiResponsesProvider};
-use std::sync::Arc;
-use danai_evaluation_store::EvaluationStore;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::fs::{self, OpenOptions};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 const MAX_EVALUATION_INPUT_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_EVALUATION_FIXTURE_DIRECTORY_TASKS: usize = MAX_EVALUATION_RUN_TASKS;
@@ -223,10 +221,14 @@ fn execute(command: EvaluationCommand) -> Result<Value> {
             output_cost_microusd_per_1k_tokens,
         } => {
             if !allow_external_provider {
-                bail!("external provider use is disabled; pass --allow-external-provider to send benchmark inputs to OpenAI");
+                bail!(
+                    "external provider use is disabled; pass --allow-external-provider to send benchmark inputs to OpenAI"
+                );
             }
             if !confirm_fixtures_are_public {
-                bail!("benchmark fixtures may contain private or sensitive material; pass --confirm-fixtures-are-public only after verifying every input is approved for external processing");
+                bail!(
+                    "benchmark fixtures may contain private or sensitive material; pass --confirm-fixtures-are-public only after verifying every input is approved for external processing"
+                );
             }
             if context_window_tokens == 0
                 || model_max_output_tokens == 0
@@ -260,8 +262,7 @@ fn execute(command: EvaluationCommand) -> Result<Value> {
             let authorization =
                 super::authorize_openai_external_processing(allow_external_provider)?;
             let transport = Arc::new(OpenAiHttpTransport::new()?);
-            let provider =
-                OpenAiResponsesProvider::from_env(descriptor, transport, authorization)?;
+            let provider = OpenAiResponsesProvider::from_env(descriptor, transport, authorization)?;
             let client = ModelClient::new(Arc::new(provider));
             let options = EvaluationRunnerOptions {
                 model: model.clone(),
@@ -292,8 +293,12 @@ fn execute(command: EvaluationCommand) -> Result<Value> {
 
 
 fn read_fixture_set(manifest: &BenchmarkManifest, directory: &Path) -> Result<BenchmarkFixtureSet> {
-    let metadata = fs::symlink_metadata(directory)
-        .with_context(|| format!("could not inspect fixture directory {}", directory.display()))?;
+    let metadata = fs::symlink_metadata(directory).with_context(|| {
+        format!(
+            "could not inspect fixture directory {}",
+            directory.display()
+        )
+    })?;
     if !metadata.is_dir() || metadata.file_type().is_symlink() {
         bail!("fixture directory must be a regular, non-symlink directory");
     }
@@ -305,7 +310,12 @@ fn read_fixture_set(manifest: &BenchmarkManifest, directory: &Path) -> Result<Be
     let mut total_bytes = 0usize;
 
     for task in &manifest.tasks {
-        if task.id == "." || task.id == ".." || task.id.contains('/') || task.id.contains('\\') || task.id.contains(':') {
+        if task.id == "."
+            || task.id == ".."
+            || task.id.contains('/')
+            || task.id.contains('\\')
+            || task.id.contains(':')
+        {
             bail!("task IDs used as fixture file names must be single path components");
         }
         let input_path = root.join(format!("{}.input", task.id));
@@ -561,7 +571,8 @@ mod tests {
     #[test]
     fn fixture_loader_rejects_symlinked_fixture_files() -> Result<()> {
         use std::os::unix::fs::symlink;
-        let directory = std::env::temp_dir().join(format!("danai-eval-fixture-link-{}", TaskId::new()));
+        let directory =
+            std::env::temp_dir().join(format!("danai-eval-fixture-link-{}", TaskId::new()));
         fs::create_dir(&directory)?;
         let target = directory.join("input-target");
         fs::write(&target, b"input")?;
@@ -593,7 +604,11 @@ mod tests {
             output_cost_microusd_per_1k_tokens: 0,
         })
         .expect_err("provider consent is mandatory");
-        assert!(error.to_string().contains("external provider use is disabled"));
+        assert!(
+            error
+                .to_string()
+                .contains("external provider use is disabled")
+        );
     }
 
     #[test]
