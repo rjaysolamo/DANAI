@@ -165,11 +165,7 @@ fn handle_connection(
     // Provider redirects arrive as top-level browser navigations and normally
     // have no Origin header. The exact Host plus a single-use state is required.
     if path == OAUTH_CALLBACK_PATH {
-        if method != "GET"
-            || headers
-                .get("origin")
-                .is_some_and(|origin| origin != allowed_origin)
-        {
+        if method != "GET" {
             return write_response(&mut stream, 403, "Forbidden", "{}", None);
         }
         let redirect = match (query.get("state"), query.get("code")) {
