@@ -265,26 +265,7 @@ fn link_has_next(value: &str) -> bool {
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
 
-    #[test]
-    fn parses_only_bounded_numeric_page_cursors() {
-        assert_eq!(parse_page(None), Ok(1));
-        assert_eq!(parse_page(Some("3")), Ok(3));
-        assert!(parse_page(Some("0")).is_err());
-        assert!(parse_page(Some("-1")).is_err());
-        assert!(parse_page(Some("1;admin=true")).is_err());
-    }
-
-    #[test]
-    fn recognizes_next_link_without_accepting_other_relations() {
-        assert!(link_has_next("</user/repos?page=2>; rel=\"next\""));
-        assert!(!link_has_next("</user/repos?page=1>; rel=\"last\""));
-        assert!(!link_has_next("not a link header"));
-    }
-}
 
 #[derive(Deserialize)]
 struct GitHubRepositoryLocation {
@@ -623,5 +604,27 @@ impl GitRemoteWriter for GitHubProvider {
         }
         RemoteId::new(created.number.to_string())
             .map_err(|_| provider_error(GitProviderErrorKind::Validation))
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_only_bounded_numeric_page_cursors() {
+        assert_eq!(parse_page(None), Ok(1));
+        assert_eq!(parse_page(Some("3")), Ok(3));
+        assert!(parse_page(Some("0")).is_err());
+        assert!(parse_page(Some("-1")).is_err());
+        assert!(parse_page(Some("1;admin=true")).is_err());
+    }
+
+    #[test]
+    fn recognizes_next_link_without_accepting_other_relations() {
+        assert!(link_has_next("</user/repos?page=2>; rel=\"next\""));
+        assert!(!link_has_next("</user/repos?page=1>; rel=\"last\""));
+        assert!(!link_has_next("not a link header"));
     }
 }
