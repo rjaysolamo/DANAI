@@ -191,7 +191,7 @@ fn send_prompt(
     mut activity: Signal<String>,
     mut busy: Signal<bool>,
     repository_busy: Signal<bool>,
-    share_repository_context: bool,
+    share_repository_context: Signal<bool>,
     external_processing_approved: bool,
 ) {
     let draft = prompt.read().trim().to_owned();
@@ -719,7 +719,7 @@ fn App() -> Element {
                                     activity,
                                     busy,
                                     repository_busy,
-                                    share_repository_context(),
+                                    share_repository_context,
                                     external_processing_approved(),
                                 ),
                                 if repository_busy() { "Indexing…" } else if busy() { "Thinking…" } else { "Send  ↑" }
