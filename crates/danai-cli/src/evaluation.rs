@@ -1,14 +1,24 @@
 //! Command-line workflow for importing and inspecting reproducible evaluation evidence.
 
 use anyhow::{Context, Result, bail};
-use clap::Subcommand;
+use clap::{Subcommand, ValueEnum};
 use danai_core::evaluation::{
     BenchmarkFixture, BenchmarkFixtureSet, BenchmarkManifest, EvaluationComparison, EvaluationRun,
     MAX_BENCHMARK_FIXTURE_BYTES, MAX_BENCHMARK_FIXTURE_SET_BYTES,
 };
-use danai_evaluation_runner::{EvaluationRunnerOptions, MAX_EVALUATION_RUN_TASKS, run_benchmark};
-use danai_evaluation_store::EvaluationStore;
+use danai_evaluation_runner::{
+    EvaluationRunnerOptions, MAX_EVALUATION_RUN_TASKS, SandboxedPatchEvaluationOptions,
+    evaluate_patch_in_sandbox, run_benchmark,
+};
+use danai_evaluation_store::{
+    EvaluationStore, SandboxVerificationCheckKind, SandboxVerificationCheckResult,
+    SandboxVerificationEvidence,
+};
+use danai_audit::AuditLog;
 use danai_model::ModelClient;
+use danai_planner::{PathScope, VerificationCheck};
+use danai_worker::SandboxConfig;
+use danai_workspace::WorkspaceBinding;
 use danai_provider_openai::{http::OpenAiHttpTransport, responses::OpenAiResponsesProvider};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -16,6 +26,8 @@ use std::fs::{self, OpenOptions};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use sha2::{Digest, Sha256};
+use std::time::Duration;
 
 const MAX_EVALUATION_INPUT_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_EVALUATION_FIXTURE_DIRECTORY_TASKS: usize = MAX_EVALUATION_RUN_TASKS;
@@ -118,6 +130,96 @@ pub enum EvaluationCommand {
         #[arg(long, default_value_t = 0)]
         output_cost_microusd_per_1k_tokens: u64,
     },
+    /// Apply a model-generated patch to a disposable snapshot and run typed sandbox checks.
+    VerifyPatch {
+        /// Existing evaluation ledger containing the provider-backed run.
+        #[arg(long)]
+        ledger: PathBuf,
+        /// Stored run ID returned by `danai eval run`.
+        #[arg(long)]
+        run_id: String,
+        /// Patch-correctness task ID within the pinned manifest.
+        #[arg(long)]
+        task_id: String,
+        /// File containing the exact model response bytes (must match response_sha256).
+        #[arg(long)]
+        patch: PathBuf,
+        /// Source Git repository containing the pinned base commit.
+        #[arg(long)]
+        repository: PathBuf,
+        /// Existing private directory (mode 0700) for detached worktrees and scratch copies.
+        #[arg(long)]
+        workspace_parent: PathBuf,
+        /// Full hexadecimal Git commit object ID for the evaluation base.
+        #[arg(long)]
+        base_revision: String,
+        /// Allowed repository-relative path scope; repeat for multiple scopes.
+        #[arg(long = "path-scope", required = true, action = clap::ArgAction::Append)]
+        path_scopes: Vec<String>,
+        /// Typed Cargo verification check; repeat to run multiple checks.
+        #[arg(long = "check", value_enum, required = true, action = clap::ArgAction::Append)]
+        checks: Vec<VerificationCheckArg>,
+        /// Explicit approval for the high-risk patch verification step.
+        #[arg(long)]
+        approve_high_risk: bool,
+        /// Separate explicit approval to materialize the patch in the disposable workspace.
+        #[arg(long)]
+        approve_patch_application: bool,
+        /// Audit log path. Its parent directory must already exist.
+        #[arg(long)]
+        audit_log: PathBuf,
+        /// Absolute path to bubblewrap.
+        #[arg(long, default_value = "/usr/bin/bwrap")]
+        bubblewrap_path: PathBuf,
+        /// Absolute path to prlimit.
+        #[arg(long, default_value = "/usr/bin/prlimit")]
+        prlimit_path: PathBuf,
+        /// Rust toolchain root containing cargo, rustc, rustfmt, rustdoc, cargo-fmt, and cargo-clippy.
+        #[arg(long, default_value = "/opt/rust-toolchain")]
+        toolchain_root: PathBuf,
+        /// Optional read-only Cargo registry cache directory for offline verification.
+        #[arg(long)]
+        cargo_registry: Option<PathBuf>,
+        /// Optional read-only Cargo git cache directory for offline verification.
+        #[arg(long)]
+        cargo_git: Option<PathBuf>,
+        /// Maximum execution time in seconds per check.
+        #[arg(long, default_value_t = 600)]
+        timeout_seconds: u64,
+        /// Maximum captured bytes per output stream.
+        #[arg(long, default_value_t = 256 * 1024)]
+        max_output_bytes: usize,
+    },
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum VerificationCheckArg {
+    CargoFmt,
+    CargoCheck,
+    CargoClippy,
+    CargoTest,
+}
+
+impl From<VerificationCheckArg> for VerificationCheck {
+    fn from(value: VerificationCheckArg) -> Self {
+        match value {
+            VerificationCheckArg::CargoFmt => Self::CargoFmt,
+            VerificationCheckArg::CargoCheck => Self::CargoCheck,
+            VerificationCheckArg::CargoClippy => Self::CargoClippy,
+            VerificationCheckArg::CargoTest => Self::CargoTest,
+        }
+    }
+}
+
+impl From<VerificationCheck> for SandboxVerificationCheckKind {
+    fn from(value: VerificationCheck) -> Self {
+        match value {
+            VerificationCheck::CargoFmt => Self::CargoFmt,
+            VerificationCheck::CargoCheck => Self::CargoCheck,
+            VerificationCheck::CargoClippy => Self::CargoClippy,
+            VerificationCheck::CargoTest => Self::CargoTest,
+        }
+    }
 }
 
 /// Execute one evaluation evidence operation and print its structured result as JSON.
