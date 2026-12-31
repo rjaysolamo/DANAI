@@ -1003,7 +1003,7 @@ mod tests {
             workspace_parent: directory.join("workspaces"),
             base_revision: "b".repeat(40),
             path_scopes: vec!["src".to_owned()],
-            checks: vec![VerificationCheckArg::CargoCheck],
+            checks: vec![VerificationCheckArg::Check],
             approve_high_risk: true,
             approve_patch_application: true,
             audit_log: directory.join("audit.jsonl"),
