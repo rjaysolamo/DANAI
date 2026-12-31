@@ -15,6 +15,18 @@ const MODEL_ID: &str = "gpt-4.1-mini";
 const MAX_HISTORY_MESSAGES: usize = 40;
 const MAX_OUTPUT_TOKENS: u32 = 2_048;
 
+pub(crate) fn repository_context_for_request(
+    repository_context: Option<RepositoryContextBundle>,
+    openai_sharing_enabled: bool,
+    repository_sharing_enabled: bool,
+) -> Option<RepositoryContextBundle> {
+    if openai_sharing_enabled && repository_sharing_enabled {
+        repository_context
+    } else {
+        None
+    }
+}
+
 pub(crate) fn complete_chat(
     history: Vec<(bool, String)>,
     external_processing_approved: bool,
@@ -126,6 +138,78 @@ mod tests {
         let error = complete_chat(vec![(false, "hello".to_owned())], false, None)
             .expect_err("unapproved external processing must fail");
         assert!(error.contains("not explicitly authorized"));
+    }
+
+
+    #[test]
+    fn repository_context_requires_both_explicit_sharing_controls() {
+        let context = RepositoryContextBundle {
+            link: crate::RepositoryLink {
+                provider: crate::Provider::GitHub,
+                slug: "owner/project".to_owned(),
+                url: "https://github.com/owner/project".to_owned(),
+            },
+            revision: "a".repeat(40),
+            files: Vec::new(),
+            total_bytes: 0,
+            omitted_files: 0,
+            truncated: false,
+        };
+
+        assert!(
+            repository_context_for_request(Some(context.clone()), true, false).is_none(),
+            "repository sharing disabled must keep source out of model requests"
+        );
+        assert!(
+            repository_context_for_request(Some(context.clone()), false, true).is_none(),
+            "OpenAI sharing disabled must keep source out of model requests"
+        );
+        assert!(
+            repository_context_for_request(Some(context), true, true).is_some(),
+            "both explicit approvals are required to attach repository source"
+        );
+    }
+
+    #[test]
+    fn redacted_repository_secrets_are_the_only_content_eligible_for_sharing() {
+        use danai_context::{ContextOptions, build_repository_context};
+        use std::fs;
+
+        let root = tempfile::tempdir().expect("temporary repository");
+        let private_key = "-----BEGIN PRIVATE KEY-----\\nprivate-key-material-must-not-leak\\n-----END PRIVATE KEY-----";
+        let source = format!(
+            "const API_KEY: &str = \"repository-secret-value\";\\n{private_key}\\n"
+        );
+        fs::write(root.path().join("README.md"), source).expect("repository fixture");
+        let context = build_repository_context(root.path(), ContextOptions::default())
+            .expect("redacted repository context");
+        let bundle = RepositoryContextBundle {
+            link: crate::RepositoryLink {
+                provider: crate::Provider::GitHub,
+                slug: "owner/project".to_owned(),
+                url: "https://github.com/owner/project".to_owned(),
+            },
+            revision: "b".repeat(40),
+            files: context.files,
+            total_bytes: context.total_bytes,
+            omitted_files: context.omitted_files,
+            truncated: context.truncated,
+        };
+
+        let approved =
+            repository_context_for_request(Some(bundle), true, true).expect("two approvals");
+        let request = build_request(Vec::new(), Some(&approved));
+        let sent_content = request
+            .messages
+            .iter()
+            .map(|message| message.content.as_str())
+            .collect::<Vec<_>>()
+            .join("\\n");
+
+        assert!(sent_content.contains("[REDACTED]"));
+        assert!(sent_content.contains("[REDACTED PRIVATE KEY]"));
+        assert!(!sent_content.contains("repository-secret-value"));
+        assert!(!sent_content.contains("private-key-material-must-not-leak"));
     }
 
     #[test]
