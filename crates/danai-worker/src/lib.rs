@@ -705,22 +705,15 @@ mod tests {
         assert!(report.hypotheses.is_empty());
         assert_eq!(report.remediation_steps.len(), 1);
 
-        let serialized = serde_json::to_string(&report).expect("serialize report");
-        assert!(!serialized.contains(secret));
-        assert!(!serialized.contains("one test failed"));
+        let rendered = format!("{report:?}");
+        assert!(!rendered.contains(secret));
+        assert!(!rendered.contains("one test failed"));
+        let mut expected_evidence = result.stdout.as_bytes().to_vec();
+        expected_evidence.push(0);
+        expected_evidence.extend_from_slice(result.stderr.as_bytes());
         assert_eq!(
             report.evidence[0].sha256,
-            format!(
-                "{:x}",
-                Sha256::digest(
-                    [
-                        result.stdout.as_bytes(),
-                        &[0],
-                        result.stderr.as_bytes()
-                    ]
-                    .concat()
-                )
-            )
+            format!("{:x}", Sha256::digest(expected_evidence))
         );
     }
 
