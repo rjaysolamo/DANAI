@@ -7,6 +7,9 @@ license = "MIT"
 
 [dependencies]
 dioxus.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+libc.workspace = true
 danai-context = { path = "../../crates/danai-context" }
 danai-core = { path = "../../crates/danai-core" }
 danai-model = { path = "../../crates/danai-model" }
