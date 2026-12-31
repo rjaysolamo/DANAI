@@ -176,9 +176,9 @@ mod tests {
         use std::fs;
 
         let root = tempfile::tempdir().expect("temporary repository");
-        let private_key = "-----BEGIN PRIVATE KEY-----\\nprivate-key-material-must-not-leak\\n-----END PRIVATE KEY-----";
+        let private_key = "-----BEGIN PRIVATE KEY-----\nprivate-key-material-must-not-leak\n-----END PRIVATE KEY-----";
         let source = format!(
-            "const API_KEY: &str = \"repository-secret-value\";\\n{private_key}\\n"
+            "const API_KEY: &str = \"repository-secret-value\";\n{private_key}\n"
         );
         fs::write(root.path().join("README.md"), source).expect("repository fixture");
         let context = build_repository_context(root.path(), ContextOptions::default())
@@ -204,7 +204,7 @@ mod tests {
             .iter()
             .map(|message| message.content.as_str())
             .collect::<Vec<_>>()
-            .join("\\n");
+            .join("\n");
 
         assert!(sent_content.contains("[REDACTED]"));
         assert!(sent_content.contains("[REDACTED PRIVATE KEY]"));
