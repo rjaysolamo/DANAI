@@ -8,12 +8,12 @@ use repository_runtime::{
     RepositoryCancellation, RepositoryContextBundle, fetch_public_repository,
 };
 
+use dioxus::desktop::{Config, WindowBuilder};
+use dioxus::prelude::*;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
-use dioxus::desktop::{Config, WindowBuilder};
-use dioxus::prelude::*;
 
 fn main() {
     let config = Config::new().with_window(WindowBuilder::new().with_title("DANAI"));
@@ -175,40 +175,41 @@ fn begin_repository_fetch(
             activity.set("Repository fetch cancelled.".to_owned());
         } else {
             match result {
-            Ok(Ok(context)) => {
-                let slug = context.link.slug.clone();
-                let revision = context.revision.chars().take(12).collect::<String>();
-                let file_count = context.files.len();
-                let total_bytes = context.total_bytes;
-                let omitted_files = context.omitted_files;
-                let truncated = context.truncated;
-                repository.set(Some(context.link.clone()));
-                repository_context.set(Some(context));
-                messages.write().push(ChatMessage {
-                    role: MessageRole::Workspace,
-                    content: format!(
-                        "Fetched public repository {slug} at {revision}. Indexed {file_count} redacted files ({total_bytes} bytes); {omitted_files} files were omitted. Truncated: {truncated}. Repository code was not executed."
-                    ),
-                });
-                activity.set(format!("{} indexed at {}.", slug, revision));
-            }
-            Ok(Err(error)) => {
-                repository_context.set(None);
-                messages.write().push(ChatMessage {
-                    role: MessageRole::Workspace,
-                    content: format!("Repository ingestion failed: {error}"),
-                });
-                activity.set("Repository ingestion failed.".to_owned());
-            }
-            Err(_) => {
-                repository_context.set(None);
-                messages.write().push(ChatMessage {
-                    role: MessageRole::Workspace,
-                    content: "The repository ingestion worker stopped before returning a result."
-                        .to_owned(),
-                });
-                activity.set("Repository ingestion worker stopped.".to_owned());
-            }
+                Ok(Ok(context)) => {
+                    let slug = context.link.slug.clone();
+                    let revision = context.revision.chars().take(12).collect::<String>();
+                    let file_count = context.files.len();
+                    let total_bytes = context.total_bytes;
+                    let omitted_files = context.omitted_files;
+                    let truncated = context.truncated;
+                    repository.set(Some(context.link.clone()));
+                    repository_context.set(Some(context));
+                    messages.write().push(ChatMessage {
+                        role: MessageRole::Workspace,
+                        content: format!(
+                            "Fetched public repository {slug} at {revision}. Indexed {file_count} redacted files ({total_bytes} bytes); {omitted_files} files were omitted. Truncated: {truncated}. Repository code was not executed."
+                        ),
+                    });
+                    activity.set(format!("{} indexed at {}.", slug, revision));
+                }
+                Ok(Err(error)) => {
+                    repository_context.set(None);
+                    messages.write().push(ChatMessage {
+                        role: MessageRole::Workspace,
+                        content: format!("Repository ingestion failed: {error}"),
+                    });
+                    activity.set("Repository ingestion failed.".to_owned());
+                }
+                Err(_) => {
+                    repository_context.set(None);
+                    messages.write().push(ChatMessage {
+                        role: MessageRole::Workspace,
+                        content:
+                            "The repository ingestion worker stopped before returning a result."
+                                .to_owned(),
+                    });
+                    activity.set("Repository ingestion worker stopped.".to_owned());
+                }
             }
         }
         repository_cancellation.set(None);
@@ -402,8 +403,7 @@ fn App() -> Element {
     let mut repository = use_signal(|| None::<RepositoryLink>);
     let mut repository_context = use_signal(|| None::<RepositoryContextBundle>);
     let mut share_repository_context = use_signal(|| false);
-    let mut repository_cancellation =
-        use_signal(|| None::<RepositoryCancellation>);
+    let mut repository_cancellation = use_signal(|| None::<RepositoryCancellation>);
     let mut messages = use_signal(Vec::<ChatMessage>::new);
     let mut provider_dialog = use_signal(|| None::<Provider>);
     let mut external_processing_approved = use_signal(|| false);
