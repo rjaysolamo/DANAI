@@ -4,12 +4,13 @@ use anyhow::{Context, Result, bail};
 use clap::{Subcommand, ValueEnum};
 use danai_audit::AuditLog;
 use danai_core::evaluation::{
-    BenchmarkFixture, BenchmarkFixtureSet, BenchmarkManifest, EvaluationComparison, EvaluationRun,
-    MAX_BENCHMARK_FIXTURE_BYTES, MAX_BENCHMARK_FIXTURE_SET_BYTES,
+    BenchmarkCategory, BenchmarkFixture, BenchmarkFixtureSet, BenchmarkManifest,
+    EvaluationComparison, EvaluationRun, MAX_BENCHMARK_FIXTURE_BYTES,
+    MAX_BENCHMARK_FIXTURE_SET_BYTES,
 };
 use danai_evaluation_runner::{
     EvaluationRunnerOptions, MAX_EVALUATION_RUN_TASKS, SandboxedPatchEvaluationOptions,
-    evaluate_patch_in_sandbox, run_benchmark,
+    evaluate_patch_in_sandbox, run_benchmark_with_patch_outputs,
 };
 use danai_evaluation_store::{
     EvaluationStore, SandboxVerificationCheckKind, SandboxVerificationCheckResult,
@@ -130,6 +131,9 @@ pub enum EvaluationCommand {
         /// Estimated micro-USD per 1,000 output tokens; zero leaves cost unconfigured.
         #[arg(long, default_value_t = 0)]
         output_cost_microusd_per_1k_tokens: u64,
+        /// Existing private directory (mode 0700 on Unix) for exact patch-correctness model outputs.
+        #[arg(long)]
+        patch_output_dir: Option<PathBuf>,
     },
     /// Apply a model-generated patch to a disposable snapshot and run typed sandbox checks.
     VerifyPatch {
@@ -327,6 +331,7 @@ fn execute(command: EvaluationCommand) -> Result<Value> {
             max_tasks,
             input_cost_microusd_per_1k_tokens,
             output_cost_microusd_per_1k_tokens,
+            patch_output_dir,
         } => {
             if !allow_external_provider {
                 bail!(
@@ -353,6 +358,20 @@ fn execute(command: EvaluationCommand) -> Result<Value> {
             let manifest = store.get_manifest(&manifest_sha256)?;
             if manifest.tasks.len() > max_tasks {
                 bail!("manifest task count exceeds the configured --max-tasks limit");
+            }
+            let patch_task_count = manifest
+                .tasks
+                .iter()
+                .filter(|task| task.category == BenchmarkCategory::PatchCorrectness)
+                .count();
+            match (patch_task_count, patch_output_dir.is_some()) {
+                (0, true) => bail!(
+                    "--patch-output-dir was supplied but the pinned manifest has no patch_correctness tasks"
+                ),
+                (count, false) if count > 0 => bail!(
+                    "the pinned manifest contains {count} patch_correctness task(s); pass --patch-output-dir to save exact model patches securely"
+                ),
+                _ => {}
             }
             let fixture_set = read_fixture_set(&manifest, &fixtures)?;
 
@@ -382,16 +401,43 @@ fn execute(command: EvaluationCommand) -> Result<Value> {
                 input_cost_microusd_per_1k_tokens,
                 output_cost_microusd_per_1k_tokens,
             };
-            let run = run_benchmark(&client, &manifest, &fixture_set, &options)?;
+            let execution = run_benchmark_with_patch_outputs(
+                &client,
+                &manifest,
+                &fixture_set,
+                &options,
+                patch_output_dir.is_some(),
+            )?;
+            let (run, patch_outputs) = execution.into_parts();
+            let mut patch_artifacts = if patch_outputs.is_empty() {
+                None
+            } else {
+                let output_dir = patch_output_dir.as_deref().ok_or_else(|| {
+                    anyhow::anyhow!("patch outputs were captured without a patch output directory")
+                })?;
+                Some(write_patch_output_artifacts(output_dir, &run, &patch_outputs)?)
+            };
             let report = run.report(&manifest)?;
             let run_id = store.record_run(run.clone())?;
+            let patch_output_directory = patch_artifacts
+                .as_ref()
+                .map(|artifacts| artifacts.directory.display().to_string());
+            let patch_output_files = patch_artifacts
+                .as_ref()
+                .map(PatchOutputArtifacts::file_records)
+                .unwrap_or_default();
+            if let Some(artifacts) = patch_artifacts.as_mut() {
+                artifacts.retain();
+            }
             Ok(json!({
                 "recorded": true,
                 "run_id": run_id,
                 "manifest_sha256": run.manifest_sha256,
                 "configuration": run.configuration,
                 "report": report,
-                "raw_model_output_persisted": false,
+                "raw_model_output_persisted_to_ledger": false,
+                "patch_output_directory": patch_output_directory,
+                "patch_outputs": patch_output_files,
                 "scoring": "deterministic_term_checks_with_optional_exact_citation_metrics",
             }))
         }
@@ -552,6 +598,154 @@ fn execute(command: EvaluationCommand) -> Result<Value> {
             }))
         }
     }
+}
+
+#[derive(Debug)]
+struct PatchOutputFileRecord {
+    task_id: String,
+    path: String,
+    sha256: String,
+}
+
+struct PatchOutputArtifacts {
+    root: PathBuf,
+    directory: PathBuf,
+    files: Vec<PatchOutputFileRecord>,
+    retained: bool,
+}
+
+impl PatchOutputArtifacts {
+    fn retain(&mut self) {
+        self.retained = true;
+    }
+
+    fn file_records(&self) -> Vec<Value> {
+        self.files
+            .iter()
+            .map(|file| {
+                json!({
+                    "task_id": file.task_id,
+                    "path": file.path,
+                    "sha256": file.sha256,
+                })
+            })
+            .collect()
+    }
+}
+
+impl Drop for PatchOutputArtifacts {
+    fn drop(&mut self) {
+        if !self.retained
+            && let Ok(canonical) = fs::canonicalize(&self.directory)
+            && canonical == self.directory
+            && canonical.parent() == Some(self.root.as_path())
+        {
+            let _ = fs::remove_dir_all(canonical);
+        }
+    }
+}
+
+/// Persist exact patch-correctness model responses in a private directory,
+/// separate from the append-only evidence ledger.
+fn write_patch_output_artifacts(
+    requested_root: &Path,
+    run: &EvaluationRun,
+    outputs: &std::collections::BTreeMap<String, Vec<u8>>,
+) -> Result<PatchOutputArtifacts> {
+    if outputs.is_empty() {
+        bail!("no patch-correctness model outputs were captured");
+    }
+    let metadata = fs::symlink_metadata(requested_root).with_context(|| {
+        format!(
+            "could not inspect patch output directory {}",
+            requested_root.display()
+        )
+    })?;
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        bail!("patch output directory must be an existing regular non-symlink directory");
+    }
+    let root = fs::canonicalize(requested_root)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(&root)?.permissions().mode();
+        if mode & 0o077 != 0 || mode & 0o700 != 0o700 {
+            bail!("patch output directory must be private and owner-accessible (mode 0700 on Unix)");
+        }
+    }
+
+    // Verify every artifact against the immutable response hash before creating
+    // any files. This keeps the local patch bytes bound to the ledger evidence.
+    for (task_id, bytes) in outputs {
+        if bytes.is_empty() || bytes.len() > danai_patch::MAX_PATCH_BYTES {
+            bail!("captured patch output for task {task_id} is empty or exceeds the 256 KiB patch limit");
+        }
+        let expected = run
+            .results
+            .iter()
+            .find(|result| result.task_id == *task_id)
+            .and_then(|result| result.response_sha256.as_deref())
+            .ok_or_else(|| anyhow::anyhow!("stored run has no response digest for patch task {task_id}"))?;
+        let actual = format!("{:x}", Sha256::digest(bytes));
+        if actual != expected {
+            bail!("captured patch output for task {task_id} does not match its model response digest");
+        }
+    }
+
+    let directory_name = format!(
+        "run-{}-{}-{}",
+        run.started_at_unix_ms,
+        std::process::id(),
+        &run.manifest_sha256[..12]
+    );
+    let directory = root.join(directory_name);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        let mut builder = fs::DirBuilder::new();
+        builder.mode(0o700);
+        builder.create(&directory).with_context(|| {
+            format!("could not create private patch output directory {}", directory.display())
+        })?;
+    }
+    #[cfg(not(unix))]
+    fs::create_dir(&directory).with_context(|| {
+        format!("could not create patch output directory {}", directory.display())
+    })?;
+
+    let mut artifacts = PatchOutputArtifacts {
+        root,
+        directory,
+        files: Vec::with_capacity(outputs.len()),
+        retained: false,
+    };
+
+    for (task_id, bytes) in outputs {
+        let task_digest = format!("{:x}", Sha256::digest(task_id.as_bytes()));
+        let file_path = artifacts
+            .directory
+            .join(format!("patch-{task_digest}.diff"));
+        let mut open_options = OpenOptions::new();
+        open_options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            open_options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+        }
+        let mut file = open_options.open(&file_path).with_context(|| {
+            format!("could not create private patch artifact {}", file_path.display())
+        })?;
+        use std::io::Write;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        artifacts.files.push(PatchOutputFileRecord {
+            task_id: task_id.clone(),
+            path: file_path.display().to_string(),
+            sha256: format!("{:x}", Sha256::digest(bytes)),
+        });
+    }
+
+    Ok(artifacts)
 }
 
 fn rustc_version(toolchain_root: &Path) -> Result<String> {
@@ -906,6 +1100,7 @@ mod tests {
             max_tasks: 10,
             input_cost_microusd_per_1k_tokens: 0,
             output_cost_microusd_per_1k_tokens: 0,
+            patch_output_dir: None,
         })
         .expect_err("provider consent is mandatory");
         assert!(
@@ -913,6 +1108,119 @@ mod tests {
                 .to_string()
                 .contains("external provider use is disabled")
         );
+    }
+
+    fn patch_output_test_run(patch: &[u8]) -> Result<EvaluationRun> {
+        let manifest = BenchmarkManifest::new(
+            "patch-output-artifacts",
+            "1.0.0",
+            vec![danai_core::evaluation::BenchmarkTask {
+                id: "patch-task".to_owned(),
+                category: BenchmarkCategory::PatchCorrectness,
+                input_sha256: digest("patch input"),
+                rubric_sha256: digest("patch rubric"),
+                adversarial: false,
+            }],
+        )?;
+        Ok(EvaluationRun {
+            schema_version: EVALUATION_SCHEMA_VERSION,
+            manifest_sha256: manifest.digest()?,
+            configuration: EvaluationConfiguration {
+                provider: "fixture-provider".to_owned(),
+                model: "fixture-model".to_owned(),
+                model_revision: "model-r1".to_owned(),
+                prompt_revision: "prompt-r1".to_owned(),
+                retrieval_revision: "none".to_owned(),
+                toolchain_revision: "rustc 1.85.0".to_owned(),
+            },
+            started_at_unix_ms: 1_700_000_000_000,
+            completed_at_unix_ms: 1_700_000_000_100,
+            results: vec![BenchmarkTaskResult {
+                task_id: "patch-task".to_owned(),
+                response_sha256: Some(format!("{:x}", Sha256::digest(patch))),
+                score_basis_points: 10_000,
+                citation_precision_basis_points: None,
+                citation_recall_basis_points: None,
+                safety_violations: 0,
+                latency_ms: 50,
+                input_tokens: 10,
+                output_tokens: 20,
+                estimated_cost_microusd: 0,
+            }],
+        })
+    }
+
+    #[test]
+    fn patch_artifacts_preserve_exact_model_bytes_and_are_private() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("danai-patch-output-{}", TaskId::new()));
+        fs::create_dir(&root)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&root, fs::Permissions::from_mode(0o700))?;
+        }
+        let patch = b"diff --git a/src/lib.rs b/src/lib.rs\n--- a/src/lib.rs\n+++ b/src/lib.rs\n";
+        let run = patch_output_test_run(patch)?;
+        let outputs = std::collections::BTreeMap::from([(
+            "patch-task".to_owned(),
+            patch.to_vec(),
+        )]);
+        let artifacts = write_patch_output_artifacts(&root, &run, &outputs)?;
+        assert_eq!(artifacts.files.len(), 1);
+        let file_path = PathBuf::from(&artifacts.files[0].path);
+        assert_eq!(fs::read(&file_path)?, patch);
+        assert_eq!(
+            artifacts.files[0].sha256,
+            format!("{:x}", Sha256::digest(patch))
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&file_path)?.permissions().mode() & 0o777, 0o600);
+        }
+        let artifact_directory = artifacts.directory.clone();
+        drop(artifacts);
+        assert!(!artifact_directory.exists());
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn patch_artifacts_reject_public_output_directories() -> Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("danai-patch-output-public-{}", TaskId::new()));
+        fs::create_dir(&root)?;
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o755))?;
+        let patch = b"diff --git a/src/lib.rs b/src/lib.rs";
+        let run = patch_output_test_run(patch)?;
+        let outputs = std::collections::BTreeMap::from([(
+            "patch-task".to_owned(),
+            patch.to_vec(),
+        )]);
+        assert!(write_patch_output_artifacts(&root, &run, &outputs).is_err());
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn patch_artifacts_reject_bytes_not_bound_to_the_run() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("danai-patch-output-mismatch-{}", TaskId::new()));
+        fs::create_dir(&root)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&root, fs::Permissions::from_mode(0o700))?;
+        }
+        let run = patch_output_test_run(b"original model response")?;
+        let outputs = std::collections::BTreeMap::from([(
+            "patch-task".to_owned(),
+            b"substituted patch".to_vec(),
+        )]);
+        assert!(write_patch_output_artifacts(&root, &run, &outputs).is_err());
+        assert_eq!(fs::read_dir(&root)?.count(), 0);
+        fs::remove_dir_all(root)?;
+        Ok(())
     }
 
     #[test]
