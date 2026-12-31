@@ -129,7 +129,6 @@ pub fn evaluate_patch_in_sandbox(
     }
 
     let started_at_unix_ms = unix_timestamp_ms()?;
-    let started = Instant::now();
     let worktree = GitWorktree::create_audited(
         &options.repository,
         &options.workspace_parent,
@@ -140,7 +139,7 @@ pub fn evaluate_patch_in_sandbox(
     let mut worktree_guard = WorktreeCleanup::new(worktree);
 
     let source_root = worktree_guard
-        .worktree()
+        .worktree()?
         .open_workspace_root()
         .map_err(operation_error)?;
     let scratch = ScratchWorkspace::create(
@@ -148,7 +147,7 @@ pub fn evaluate_patch_in_sandbox(
         &options.binding.workspace_id,
     )?;
     let (source_files, copied_bytes) = copy_tracked_snapshot(
-        worktree_guard.worktree().path(),
+        worktree_guard.worktree()?.path(),
         &source_root,
         scratch.path(),
     )?;
@@ -158,7 +157,7 @@ pub fn evaluate_patch_in_sandbox(
         ));
     }
 
-    let mut patch_binding = PatchApplicationBinding {
+    let patch_binding = PatchApplicationBinding {
         task_id: options.binding.task_id.clone(),
         base_revision: options.binding.base_revision.clone(),
         workspace_id: options.binding.workspace_id.clone(),
@@ -281,9 +280,6 @@ pub fn evaluate_patch_in_sandbox(
     // private scratch directory.
     scratch.remove()?;
     worktree_guard.remove()?;
-    let _elapsed_ms = u64::try_from(started.elapsed().as_millis())
-        .map_err(|_| SandboxedPatchEvaluationError::MetricOverflow)?;
-    patch_binding.task_id.clear();
     Ok(evaluation)
 }
 
@@ -599,10 +595,10 @@ impl WorktreeCleanup {
         }
     }
 
-    fn worktree(&self) -> &GitWorktree {
-        self.worktree
-            .as_ref()
-            .expect("worktree cleanup guard is armed")
+    fn worktree(&self) -> Result<&GitWorktree, SandboxedPatchEvaluationError> {
+        self.worktree.as_ref().ok_or_else(|| {
+            operation_error("worktree cleanup guard has already been disarmed")
+        })
     }
 
     fn remove(mut self) -> Result<(), SandboxedPatchEvaluationError> {
