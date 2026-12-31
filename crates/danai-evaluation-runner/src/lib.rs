@@ -9,9 +9,8 @@
 mod sandbox;
 
 pub use sandbox::{
-    PatchVerificationCheckResult, SandboxedPatchEvaluation,
-    SandboxedPatchEvaluationError, SandboxedPatchEvaluationOptions,
-    evaluate_patch_in_sandbox,
+    PatchVerificationCheckResult, SandboxedPatchEvaluation, SandboxedPatchEvaluationError,
+    SandboxedPatchEvaluationOptions, evaluate_patch_in_sandbox,
 };
 
 use danai_core::evaluation::{
