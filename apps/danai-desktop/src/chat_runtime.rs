@@ -138,7 +138,7 @@ mod tests {
         let history = (0..MAX_HISTORY_MESSAGES + 8)
             .map(|index| (false, format!("message {index}")))
             .collect::<Vec<_>>();
-            let request = build_request(history, None);
+        let request = build_request(history, None);
 
         assert_eq!(request.messages.len(), MAX_HISTORY_MESSAGES + 1);
         assert_eq!(request.messages[0].role, ModelRole::System);

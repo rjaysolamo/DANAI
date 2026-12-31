@@ -12,7 +12,6 @@ use std::fs;
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
-use tempfile::TempDir;
 
 const CLONE_TIMEOUT: Duration = Duration::from_secs(90);
 const CONTEXT_MAX_FILES: usize = 48;
@@ -82,12 +81,7 @@ pub(crate) fn fetch_public_repository(
     fs::create_dir(&disabled_hooks)
         .map_err(|error| format!("Could not prepare isolated Git hooks directory: {error}"))?;
 
-    clone_repository(
-        &link.url,
-        &checkout,
-        &global_config,
-        &disabled_hooks,
-    )?;
+    clone_repository(&link.url, &checkout, &global_config, &disabled_hooks)?;
 
     let revision = git_revision(&checkout, &global_config, &disabled_hooks)?;
     let options = ContextOptions {
