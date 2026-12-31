@@ -78,7 +78,7 @@ pub enum EvaluationCommand {
         /// Registered manifest SHA-256 returned by register-manifest.
         #[arg(long)]
         manifest_sha256: String,
-        /// Directory containing <task-id>.input and <task-id>.rubric.json fixture files.
+        /// Directory containing `task-id.input` and `task-id.rubric.json` fixture files.
         #[arg(long)]
         fixtures: PathBuf,
         /// Explicitly permit sending fixture inputs to the OpenAI API.
