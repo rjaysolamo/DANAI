@@ -141,13 +141,18 @@ impl GitWorktree {
         git_output(&repository, ["rev-parse", "--verify", revision.as_str()])
             .map_err(GitWorktreeError::Git)?;
 
+        #[cfg(windows)]
+        let git_worktree_path = windows_git_path(&path).map_err(GitWorktreeError::Git)?;
+        #[cfg(not(windows))]
+        let git_worktree_path = path.clone();
+
         git_output(
             &repository,
             [
                 OsStr::new("worktree"),
                 OsStr::new("add"),
                 OsStr::new("--detach"),
-                path.as_os_str(),
+                git_worktree_path.as_os_str(),
                 OsStr::new(&binding.base_revision),
             ],
         )
@@ -591,12 +596,18 @@ impl GitWorktree {
         if current != self.path || !current.starts_with(&self.managed_parent) {
             return Err(GitWorktreeError::EscapedWorkspace);
         }
+        #[cfg(windows)]
+        let git_worktree_path =
+            windows_git_path(&current).map_err(GitWorktreeError::Git)?;
+        #[cfg(not(windows))]
+        let git_worktree_path = current.clone();
+
         git_output(
             &self.repository,
             [
                 OsStr::new("worktree"),
                 OsStr::new("remove"),
-                current.as_os_str(),
+                git_worktree_path.as_os_str(),
             ],
         )
         .map_err(GitWorktreeError::Git)?;
@@ -620,12 +631,17 @@ fn audit_step_id(task_id: &str) -> Option<String> {
 }
 
 fn remove_created_worktree(repository: &Path, path: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    let git_worktree_path = windows_git_path(path)?;
+    #[cfg(not(windows))]
+    let git_worktree_path = path.to_path_buf();
+
     git_output(
         repository,
         [
             OsStr::new("worktree"),
             OsStr::new("remove"),
-            path.as_os_str(),
+            git_worktree_path.as_os_str(),
         ],
     )
     .map(|_| ())
@@ -681,14 +697,29 @@ fn validate_private_directory(path: &Path) -> Result<(), GitWorktreeError> {
 
 #[cfg(windows)]
 fn windows_git_path(path: &Path) -> Result<PathBuf, String> {
-    let path = path.as_os_str().to_string_lossy();
-    let Some(normal) = path.strip_prefix(r"\\?\") else {
-        return Ok(PathBuf::from(path.as_ref()));
-    };
-    if normal.as_bytes().get(1) != Some(&b':') {
-        return Err("unsupported Windows extended path prefix".to_owned());
+    use std::ffi::OsString;
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+
+    let wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+    const EXTENDED_PREFIX: [u16; 4] = [b'\\' as u16, b'\\' as u16, b'?' as u16, b'\\' as u16];
+    const EXTENDED_UNC_PREFIX: [u16; 8] = [
+        b'\\' as u16, b'\\' as u16, b'?' as u16, b'\\' as u16,
+        b'U' as u16, b'N' as u16, b'C' as u16, b'\\' as u16,
+    ];
+
+    if wide.starts_with(&EXTENDED_UNC_PREFIX) {
+        let mut normal = vec![b'\\' as u16, b'\\' as u16];
+        normal.extend_from_slice(&wide[EXTENDED_UNC_PREFIX.len()..]);
+        return Ok(PathBuf::from(OsString::from_wide(&normal)));
     }
-    Ok(PathBuf::from(normal))
+    if wide.starts_with(&EXTENDED_PREFIX) {
+        let normal = &wide[EXTENDED_PREFIX.len()..];
+        if normal.get(1) != Some(&(b':' as u16)) {
+            return Err("unsupported Windows extended path namespace".to_owned());
+        }
+        return Ok(PathBuf::from(OsString::from_wide(normal)));
+    }
+    Ok(path.to_path_buf())
 }
 
 fn git_output<I, S>(repository: &Path, args: I) -> Result<String, String>
