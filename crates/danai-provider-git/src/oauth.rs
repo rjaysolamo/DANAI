@@ -466,13 +466,15 @@ impl OAuthTokenBundle {
             account.clone(),
             CredentialPurpose::AccessToken,
         );
-        let refresh_key = CredentialKey::new(
-            self.provider,
-            account,
-            CredentialPurpose::RefreshToken,
-        );
+        let refresh_key =
+            CredentialKey::new(self.provider, account, CredentialPurpose::RefreshToken);
         store
-            .rotate(access_key, self.access_token, refresh_key, self.refresh_token)
+            .rotate(
+                access_key,
+                self.access_token,
+                refresh_key,
+                self.refresh_token,
+            )
             .map_err(|_| OAuthError::new(OAuthErrorKind::CredentialStore))?;
         Ok(self.metadata)
     }
