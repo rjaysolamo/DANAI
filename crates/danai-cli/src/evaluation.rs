@@ -290,8 +290,6 @@ fn execute(command: EvaluationCommand) -> Result<Value> {
     }
 }
 
-
-
 fn read_fixture_set(manifest: &BenchmarkManifest, directory: &Path) -> Result<BenchmarkFixtureSet> {
     let metadata = fs::symlink_metadata(directory).with_context(|| {
         format!(
