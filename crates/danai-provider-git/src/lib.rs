@@ -14,7 +14,7 @@ pub mod write;
 
 pub use credentials::{
     CredentialError, CredentialKey, CredentialPurpose, CredentialStore, InMemoryCredentialStore,
-    SecretString,
+    OsCredentialStore, SecretString,
 };
 pub use github::GitHubProvider;
 pub use gitlab::GitLabProvider;
