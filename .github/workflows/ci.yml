@@ -12,15 +12,16 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
+  actions: write
 
 jobs:
   msrv:
-    name: MSRV (Rust 1.85)
+    name: MSRV (Rust 1.88)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.85.0
+      - uses: dtolnay/rust-toolchain@1.88.0
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
@@ -185,3 +186,42 @@ jobs:
         run: cargo run --locked -p danai -- eval verify-patch --help
       - name: Smoke test bounded repository context CLI
         run: cargo run --locked -p danai -- context build . --max-files 4 --max-file-bytes 1024 --max-total-bytes 4096 --max-depth 4 > /dev/null
+
+
+  # Temporary, branch-scoped recovery job to commit the patched transitive time version.
+  lockfile-recovery:
+    name: Refresh time dependency lockfile
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'feat/danai-desktop-ui-foundation'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+      - uses: dtolnay/rust-toolchain@1.88.0
+      - name: Update vulnerable time dependency
+        run: cargo update -p time --precise 0.3.47
+      - name: Verify patched dependency and lockfile
+        run: |
+          cargo metadata --locked --format-version 1 > /dev/null
+          cargo tree --locked -i time
+          grep -A2 -F 'name = "time"' Cargo.lock
+      - name: Commit patched lockfile to the feature branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Cargo.lock
+          if git diff --cached --quiet; then
+            echo "Cargo.lock already contains the patched time release."
+          else
+            git commit -m "chore: upgrade time to patched 0.3.47"
+            git push origin "HEAD:${PR_BRANCH}"
+          fi
+      - name: Dispatch CI for the patched lockfile
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: |
+          gh api --method POST "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/dispatches" -f ref="${PR_BRANCH}"
