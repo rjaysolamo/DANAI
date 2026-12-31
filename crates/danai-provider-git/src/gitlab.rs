@@ -284,27 +284,7 @@ fn parse_page(cursor: Option<&str>) -> Result<u64, GitProviderError> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
 
-    #[test]
-    fn accepts_only_https_gitlab_instances_without_credentials_or_query() {
-        assert!(validate_instance_base_url("https://gitlab.com").is_ok());
-        assert!(validate_instance_base_url("https://git.example.org/gitlab").is_ok());
-        assert!(validate_instance_base_url("http://gitlab.com").is_err());
-        assert!(validate_instance_base_url("https://user@gitlab.com").is_err());
-        assert!(validate_instance_base_url("https://gitlab.com?redirect=attacker").is_err());
-    }
-
-    #[test]
-    fn pagination_cursors_are_bounded_positive_integers() {
-        assert_eq!(parse_page(None), Ok(1));
-        assert_eq!(parse_page(Some("4")), Ok(4));
-        assert!(parse_page(Some("0")).is_err());
-        assert!(parse_page(Some("next")).is_err());
-    }
-}
 
 #[derive(Deserialize)]
 struct GitLabBranch {
@@ -570,5 +550,28 @@ impl GitRemoteWriter for GitLabProvider {
         }
         RemoteId::new(created.iid.to_string())
             .map_err(|_| provider_error(GitProviderErrorKind::Validation))
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accepts_only_https_gitlab_instances_without_credentials_or_query() {
+        assert!(validate_instance_base_url("https://gitlab.com").is_ok());
+        assert!(validate_instance_base_url("https://git.example.org/gitlab").is_ok());
+        assert!(validate_instance_base_url("http://gitlab.com").is_err());
+        assert!(validate_instance_base_url("https://user@gitlab.com").is_err());
+        assert!(validate_instance_base_url("https://gitlab.com?redirect=attacker").is_err());
+    }
+
+    #[test]
+    fn pagination_cursors_are_bounded_positive_integers() {
+        assert_eq!(parse_page(None), Ok(1));
+        assert_eq!(parse_page(Some("4")), Ok(4));
+        assert!(parse_page(Some("0")).is_err());
+        assert!(parse_page(Some("next")).is_err());
     }
 }
