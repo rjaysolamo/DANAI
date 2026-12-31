@@ -119,12 +119,12 @@ fn parse_repository_url(input: &str) -> Result<RepositoryLink, String> {
 
 fn begin_repository_fetch(
     link: RepositoryLink,
-    repository: Signal<Option<RepositoryLink>>,
-    repository_context: Signal<Option<RepositoryContextBundle>>,
-    messages: Signal<Vec<ChatMessage>>,
-    activity: Signal<String>,
-    repository_busy: Signal<bool>,
-    share_repository_context: Signal<bool>,
+    mut repository: Signal<Option<RepositoryLink>>,
+    mut repository_context: Signal<Option<RepositoryContextBundle>>,
+    mut messages: Signal<Vec<ChatMessage>>,
+    mut activity: Signal<String>,
+    mut repository_busy: Signal<bool>,
+    mut share_repository_context: Signal<bool>,
 ) {
     if repository_busy() {
         return;
@@ -189,9 +189,9 @@ fn send_prompt(
     repository: Signal<Option<RepositoryLink>>,
     repository_context: Signal<Option<RepositoryContextBundle>>,
     mut activity: Signal<String>,
-    busy: Signal<bool>,
+    mut busy: Signal<bool>,
     repository_busy: Signal<bool>,
-    share_repository_context: Signal<bool>,
+    share_repository_context: bool,
     external_processing_approved: bool,
 ) {
     let draft = prompt.read().trim().to_owned();
