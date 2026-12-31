@@ -607,7 +607,6 @@ impl GitRemoteWriter for GitHubProvider {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
