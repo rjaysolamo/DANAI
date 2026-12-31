@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod evaluation;
+mod host;
 
 use anyhow::{Result, bail};
 use clap::{Args, Parser, Subcommand, ValueEnum};
@@ -57,6 +58,11 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Run the authenticated loopback host for the browser Workspace.
+    Host {
+        #[command(subcommand)]
+        command: HostCommand,
+    },
     /// Print the current application status.
     Status,
     /// Validate configuration and report startup readiness.
@@ -105,6 +111,19 @@ enum Command {
     Eval {
         #[command(subcommand)]
         command: evaluation::EvaluationCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum HostCommand {
+    /// Serve the authenticated local Workspace health endpoint.
+    Serve {
+        /// Loopback address and port for the local host.
+        #[arg(long, default_value = "127.0.0.1:8765")]
+        bind: String,
+        /// Exact browser origin served by the Leptos Workspace.
+        #[arg(long)]
+        allowed_origin: String,
     },
 }
 
@@ -580,6 +599,19 @@ fn main() -> Result<()> {
     let app = Application::new(config)?;
 
     match cli.command {
+        Command::Host { command } => match command {
+            HostCommand::Serve {
+                bind,
+                allowed_origin,
+            } => {
+                let token = std::env::var("DANAI_HOST_TOKEN").map_err(|_| {
+                    anyhow::anyhow!(
+                        "DANAI_HOST_TOKEN must contain a random 32-byte-or-longer secret"
+                    )
+                })?;
+                host::serve(&bind, &allowed_origin, &token)?;
+            }
+        },
         Command::Eval { command } => evaluation::run(command)?,
         Command::Status => {
             let status = app.status();

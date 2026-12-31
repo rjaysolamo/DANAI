@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod host_client;
 mod theme;
 
 use leptos::prelude::*;
@@ -15,6 +16,9 @@ pub fn mount() {
 #[component]
 pub fn App() -> impl IntoView {
     let (active_view, set_active_view) = signal("Overview");
+    let (host_endpoint, set_host_endpoint) = signal("http://127.0.0.1:8765".to_owned());
+    let (host_token, set_host_token) = signal(String::new());
+    let (host_status, set_host_status) = signal("Disconnected".to_owned());
     let (task_filter, set_task_filter) = signal("All tasks");
     let (show_intake, set_show_intake) = signal(false);
     let nav_items = [
@@ -76,17 +80,37 @@ pub fn App() -> impl IntoView {
                     }).collect_view()}
                 </nav>
                 <div class="sidebar-bottom">
-                    <div class="host-state"><span class="state-dot"></span><strong>"HOST DISCONNECTED"</strong><small>"Connect a DANAI desktop host to begin."</small></div>
+                    <div class="host-state"><span class="state-dot"></span><strong>{move || if host_status.get().starts_with("Connected") { "HOST CONNECTED" } else { "HOST DISCONNECTED" }}</strong><small>{move || host_status.get()}</small></div>
                     <div class="operator"><span class="operator-avatar">"RJ"</span><span><strong>"Workspace owner"</strong><small>"Operator"</small></span></div>
                 </div>
             </aside>
             <section class="main-panel">
-                <header class="topbar"><span>"Workspace  /  " {move || active_view.get()}</span><span class="environment">"●  LOCAL PREVIEW"</span></header>
+                <header class="topbar"><span>"Workspace  /  " {move || active_view.get()}</span><span class="environment">{move || if host_status.get().starts_with("Connected") { "●  LOCAL HOST CONNECTED" } else { "●  LOCAL PREVIEW" }}</span></header>
                 <div class="page">
                     <div class="page-heading">
                         <div><p class="eyebrow">"ENGINEERING CONTROL CENTER"</p><h1>{move || active_view.get()}</h1><p class="subheading">"A deliberate workspace for engineering tasks, decisions, and evidence."</p></div>
                         <button class="primary-button" on:click=move |_| set_show_intake.set(true)>"＋  New task"</button>
                     </div>
+                    <section class="work-card host-connection-card">
+                        <div class="card-heading"><div><p class="eyebrow">"LOCAL RUNTIME"</p><h2>"Connect DANAI host"</h2></div><span class="status">{move || if host_status.get().starts_with("Connected") { "CONNECTED" } else { "NOT CONNECTED" }}</span></div>
+                        <p class="card-copy">"Connect this browser to a DANAI host running on your machine. The session token stays in this page's memory and is sent only to a loopback address."</p>
+                        <div class="host-connect-fields">
+                            <label>"Host endpoint"<input type="url" prop:value=move || host_endpoint.get() on:input=move |event| set_host_endpoint.set(event_target_value(&event)) /></label>
+                            <label>"Session token"<input type="password" autocomplete="off" prop:value=move || host_token.get() on:input=move |event| set_host_token.set(event_target_value(&event)) /></label>
+                            <button class="secondary-button" on:click=move |_| {
+                                let endpoint = host_endpoint.get();
+                                let token = host_token.get();
+                                set_host_status.set("Connecting…".to_owned());
+                                host_client::connect(endpoint, token, move |result| {
+                                    set_host_status.set(match result {
+                                        Ok(()) => "Connected · local host health verified".to_owned(),
+                                        Err(error) => format!("Disconnected · {error}"),
+                                    });
+                                });
+                            }>"Connect to host"</button>
+                        </div>
+                        <p class="host-connection-status">{move || host_status.get()}</p>
+                    </section>
                     <div class="preview-note"><strong>"Preview state"</strong><span>" UI is running locally; task, policy, worker, and audit services are not connected."</span></div>
                     <Show when=move || active_view.get() == "Overview">
                         <section class="metric-grid">

@@ -44,7 +44,7 @@ The Leptos navigation includes an Architecture view. It presents the current app
 
 ## Current status
 
-The project has a Rust-native Leptos UI scaffold and an interactive Dioxus desktop workspace shell. The native shell supports local navigation, GitHub/GitLab URL validation, repository context pinned in the current in-memory session, and OpenAI chat when external processing is explicitly enabled and DANAI_OPENAI_API_KEY is configured. It does not claim live OAuth authorization, remote repository access, tool execution, task execution, policy decisions, worker results, or audit verification. The Leptos WebAssembly bundle is not yet loaded by the Dioxus host.
+The project has a Rust-native Leptos UI scaffold and an interactive Dioxus desktop workspace shell. The native shell supports local navigation, GitHub/GitLab URL validation, repository context pinned in the current in-memory session, and OpenAI chat when external processing is explicitly enabled and DANAI_OPENAI_API_KEY is configured. It does not claim live OAuth authorization, remote repository access, tool execution, task execution, policy decisions, worker results, or audit verification. The Leptos WebAssembly bundle is not yet loaded by the Dioxus host. A separate authenticated loopback host health handshake is now available for browser-served Leptos pages; it does not yet expose chat or backend operations. See [browser host integration](BROWSER_HOST_INTEGRATION.md).
 
 ## Validation required before merge
 

@@ -36,5 +36,12 @@ pub(crate) const STYLE_SHEET: &str = r##"
 .architecture-footnote{margin:12px 2px 0;color:var(--danai-muted);font-size:9px;line-height:1.6}
 @media(max-width:1000px){.architecture-boundaries{grid-template-columns:repeat(2,minmax(0,1fr))}.tree-role{width:100%;margin-left:46px;text-align:left}}
 @media(max-width:620px){.architecture-metrics{grid-template-columns:1fr}.architecture-metric{grid-template-columns:1fr auto;align-items:center}.architecture-metric>small{grid-column:1/-1}.architecture-title{flex-direction:column;gap:10px}.architecture-card{padding:13px}.tree-root{font-size:10px}.tree-group{margin-left:3px;padding-left:5px}.tree-children{margin-left:9px;padding-left:8px}.tree-branch{width:20px;flex-basis:20px}.tree-leaf{gap:5px}.tree-leaf strong{font-size:9px}.tree-role{margin-left:33px;font-size:8px}.architecture-boundaries{grid-template-columns:1fr 1fr;gap:7px}.boundary-card{padding:11px;min-height:145px}}
+.host-connection-card{margin-bottom:18px}
+.host-connect-fields{display:grid;grid-template-columns:minmax(180px,1fr) minmax(180px,1fr) auto;gap:10px;align-items:end;margin-top:15px}
+.host-connect-fields label{display:grid;gap:6px;color:var(--danai-muted);font:9px ui-monospace,monospace}
+.host-connect-fields input{width:100%;min-width:0;padding:10px 11px;border:1px solid var(--danai-border);border-radius:5px;background:var(--danai-raised);color:var(--danai-text);font:10px ui-monospace,monospace}
+.host-connect-fields input:focus{outline:1px solid var(--danai-accent);border-color:var(--danai-accent)}
+.host-connection-status{margin:12px 0 0;color:var(--danai-muted);font:9px ui-monospace,monospace}
+@media(max-width:760px){.host-connect-fields{grid-template-columns:1fr}.host-connect-fields button{justify-self:start}}
 
 "##;
