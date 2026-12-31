@@ -288,7 +288,6 @@ pub trait GitProvider: Send + Sync {
         &self,
         request: &PageRequest,
     ) -> Result<Page<RepositorySummary>, GitProviderError>;
-
 }
 
 /// Stable provider failure categories. Raw provider responses must not be
@@ -344,7 +343,6 @@ impl Display for GitContractError {
 }
 
 impl Error for GitContractError {}
-
 
 fn validate_task_id(value: &str) -> Result<(), GitContractError> {
     if value.is_empty()
