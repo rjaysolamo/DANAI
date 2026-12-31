@@ -1,0 +1,13 @@
+[package]
+name = "danai-ui"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+leptos.workspace = true
+danai-design = { path = "../../crates/danai-design" }
