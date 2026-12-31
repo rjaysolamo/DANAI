@@ -239,9 +239,9 @@ impl GitProvider for GitLabProvider {
         GitCapabilities {
             list_repositories: true,
             read_repository: false,
-            create_branch: false,
-            create_commit: false,
-            create_change_request: false,
+            create_branch: true,
+            create_commit: true,
+            create_change_request: true,
         }
     }
 
