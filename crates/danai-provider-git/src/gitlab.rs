@@ -9,12 +9,18 @@ use crate::http::{
     http_client, parse_json, provider_error, validate_https_resource_url, validate_safe_text,
 };
 use crate::oauth::{OAuthTokenBundle, OAuthTokenMetadata};
+use crate::write::{
+    GitRemoteWriter, branch_write_scope, change_request_write_scope, commit_write_scope,
+    encode_commit_file, validate_write_authorization,
+};
 use danai_core::git::{
-    AccountIdentity, GitCapabilities, GitProvider, GitProviderError, GitProviderErrorKind,
-    Page, PageRequest, ProviderId, RemoteId, RepositorySummary, RepositoryVisibility,
+    AccountIdentity, CreateBranchRequest, CreateChangeRequest, CreateCommitRequest,
+    GitCapabilities, GitProvider, GitProviderError, GitProviderErrorKind, Page, PageRequest,
+    ProviderId, RemoteId, RepositorySummary, RepositoryVisibility,
 };
 use reqwest::blocking::Client;
 use serde::Deserialize;
+use serde_json::{Value, json};
 use std::sync::Arc;
 use url::Url;
 
@@ -302,5 +308,247 @@ mod tests {
         assert_eq!(parse_page(Some("4")), Ok(4));
         assert!(parse_page(Some("0")).is_err());
         assert!(parse_page(Some("next")).is_err());
+    }
+}
+
+
+#[derive(Deserialize)]
+struct GitLabBranch {
+    name: String,
+    commit: GitLabBranchCommit,
+}
+
+#[derive(Deserialize)]
+struct GitLabBranchCommit {
+    id: String,
+}
+
+#[derive(Deserialize)]
+struct GitLabCommit {
+    id: String,
+}
+
+#[derive(Deserialize)]
+struct GitLabMergeRequest {
+    iid: u64,
+}
+
+impl GitLabProvider {
+    fn numeric_project_id(&self, repository: &RemoteId) -> Result<u64, GitProviderError> {
+        let id = repository
+            .as_str()
+            .parse::<u64>()
+            .map_err(|_| provider_error(GitProviderErrorKind::Validation))?;
+        if id == 0 {
+            return Err(provider_error(GitProviderErrorKind::Validation));
+        }
+        Ok(id)
+    }
+
+    fn encoded_branch(branch: &str) -> String {
+        url::form_urlencoded::byte_serialize(branch.as_bytes()).collect()
+    }
+
+    fn branch_revision(
+        &self,
+        token: &str,
+        project_id: u64,
+        branch: &str,
+    ) -> Result<String, GitProviderError> {
+        let encoded = Self::encoded_branch(branch);
+        let response: GitLabBranch = parse_json(
+            self.client
+                .get(format!(
+                    "{}/projects/{project_id}/repository/branches/{encoded}",
+                    self.api_base_url
+                ))
+                .bearer_auth(token)
+                .header(reqwest::header::USER_AGENT, USER_AGENT)
+                .send()
+                .map_err(|_| provider_error(GitProviderErrorKind::Transport))?,
+        )?;
+        if response.name != branch
+            || !(response.commit.id.len() == 40 || response.commit.id.len() == 64)
+            || !response.commit.id.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            return Err(provider_error(GitProviderErrorKind::Validation));
+        }
+        Ok(response.commit.id)
+    }
+
+    fn send_write_json(
+        &self,
+        token: &str,
+        url: String,
+        body: Value,
+    ) -> Result<Value, GitProviderError> {
+        parse_json(
+            self.client
+                .post(url)
+                .bearer_auth(token)
+                .header(reqwest::header::USER_AGENT, USER_AGENT)
+                .json(&body)
+                .send()
+                .map_err(|_| provider_error(GitProviderErrorKind::Transport))?,
+        )
+    }
+}
+
+impl GitRemoteWriter for GitLabProvider {
+    fn create_branch_authorized(
+        &self,
+        request: &CreateBranchRequest,
+        authorization: danai_policy::GitWriteAuthorization,
+    ) -> Result<(), GitProviderError> {
+        let scope = branch_write_scope(&self.account.provider, &self.account.remote_id, request)?;
+        validate_write_authorization(authorization, scope)?;
+        let token = self.access_token()?;
+        let project_id = self.numeric_project_id(&request.repository)?;
+        let source_revision = self.branch_revision(
+            token.expose_secret(),
+            project_id,
+            &request.source_branch,
+        )?;
+        if !source_revision.eq_ignore_ascii_case(&request.base_revision) {
+            return Err(provider_error(GitProviderErrorKind::Conflict));
+        }
+        let created: GitLabBranch = parse_json(
+            self.client
+                .post(format!(
+                    "{}/projects/{project_id}/repository/branches",
+                    self.api_base_url
+                ))
+                .bearer_auth(token.expose_secret())
+                .header(reqwest::header::USER_AGENT, USER_AGENT)
+                .query(&[
+                    ("branch", request.name.as_str()),
+                    ("ref", request.source_branch.as_str()),
+                ])
+                .send()
+                .map_err(|_| provider_error(GitProviderErrorKind::Transport))?,
+        )?;
+        if created.name != request.name
+            || !created.commit.id.eq_ignore_ascii_case(&request.base_revision)
+        {
+            return Err(provider_error(GitProviderErrorKind::Conflict));
+        }
+        Ok(())
+    }
+
+    fn create_commit_authorized(
+        &self,
+        request: &CreateCommitRequest,
+        authorization: danai_policy::GitWriteAuthorization,
+    ) -> Result<RemoteId, GitProviderError> {
+        request
+            .validate()
+            .map_err(|_| provider_error(GitProviderErrorKind::Validation))?;
+        let scope = commit_write_scope(&self.account.provider, &self.account.remote_id, request)?;
+        validate_write_authorization(authorization, scope)?;
+        let token = self.access_token()?;
+        let project_id = self.numeric_project_id(&request.repository)?;
+        let branch_revision = self.branch_revision(
+            token.expose_secret(),
+            project_id,
+            &request.branch,
+        )?;
+        if !branch_revision.eq_ignore_ascii_case(&request.base_revision) {
+            return Err(provider_error(GitProviderErrorKind::Conflict));
+        }
+
+        let actions = request
+            .changes
+            .iter()
+            .map(|change| {
+                json!({
+                    "action": "update",
+                    "file_path": change.path,
+                    "content": encode_commit_file(&change.contents),
+                    "encoding": "base64",
+                })
+            })
+            .collect::<Vec<_>>();
+        let created: GitLabCommit = parse_json(
+            self.client
+                .post(format!(
+                    "{}/projects/{project_id}/repository/commits",
+                    self.api_base_url
+                ))
+                .bearer_auth(token.expose_secret())
+                .header(reqwest::header::USER_AGENT, USER_AGENT)
+                .json(&json!({
+                    "branch": request.branch,
+                    "commit_message": request.message,
+                    "start_sha": request.base_revision,
+                    "actions": actions,
+                }))
+                .send()
+                .map_err(|_| provider_error(GitProviderErrorKind::Transport))?,
+        )?;
+        if !(created.id.len() == 40 || created.id.len() == 64)
+            || !created.id.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            return Err(provider_error(GitProviderErrorKind::Validation));
+        }
+        RemoteId::new(created.id).map_err(|_| provider_error(GitProviderErrorKind::Validation))
+    }
+
+    fn create_change_request_authorized(
+        &self,
+        request: &CreateChangeRequest,
+        authorization: danai_policy::GitWriteAuthorization,
+    ) -> Result<RemoteId, GitProviderError> {
+        request
+            .validate()
+            .map_err(|_| provider_error(GitProviderErrorKind::Validation))?;
+        let scope =
+            change_request_write_scope(&self.account.provider, &self.account.remote_id, request)?;
+        validate_write_authorization(authorization, scope)?;
+        let token = self.access_token()?;
+        let project_id = self.numeric_project_id(&request.repository)?;
+        let target_revision = self.branch_revision(
+            token.expose_secret(),
+            project_id,
+            &request.target_branch,
+        )?;
+        if !target_revision.eq_ignore_ascii_case(&request.base_revision) {
+            return Err(provider_error(GitProviderErrorKind::Conflict));
+        }
+        let source_revision = self.branch_revision(
+            token.expose_secret(),
+            project_id,
+            &request.source_branch,
+        )?;
+        if source_revision.eq_ignore_ascii_case(&target_revision) {
+            return Err(provider_error(GitProviderErrorKind::Validation));
+        }
+
+        let title = if request.draft && !request.title.starts_with("Draft: ") {
+            format!("Draft: {}", request.title)
+        } else {
+            request.title.clone()
+        };
+        let created: GitLabMergeRequest = parse_json(
+            self.client
+                .post(format!(
+                    "{}/projects/{project_id}/merge_requests",
+                    self.api_base_url
+                ))
+                .bearer_auth(token.expose_secret())
+                .header(reqwest::header::USER_AGENT, USER_AGENT)
+                .json(&json!({
+                    "source_branch": request.source_branch,
+                    "target_branch": request.target_branch,
+                    "title": title,
+                    "description": request.description,
+                }))
+                .send()
+                .map_err(|_| provider_error(GitProviderErrorKind::Transport))?,
+        )?;
+        if created.iid == 0 {
+            return Err(provider_error(GitProviderErrorKind::Validation));
+        }
+        RemoteId::new(created.iid.to_string())
+            .map_err(|_| provider_error(GitProviderErrorKind::Validation))
     }
 }
