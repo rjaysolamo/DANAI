@@ -6,8 +6,8 @@ use anyhow::{Context, Result, bail};
 use danai_core::git::{AccountIdentity, Page, PageRequest, RepositorySummary};
 use danai_provider_git::{
     CredentialKey, CredentialPurpose, CredentialStore, GitHubProvider, GitLabProvider,
-    OsCredentialStore, OAuthAuthorizationRequest, OAuthCodeGrant, OAuthProviderConfig,
-    OAuthTokenClient, OAuthTransactionStore, SecretString, disconnect_account,
+    OAuthAuthorizationRequest, OAuthCodeGrant, OAuthProviderConfig, OAuthTokenClient,
+    OAuthTransactionStore, OsCredentialStore, SecretString, disconnect_account,
 };
 use std::collections::HashMap;
 use std::net::SocketAddr;
