@@ -1145,6 +1145,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "danai-provider-git"
+version = "0.1.0"
+dependencies = [
+ "danai-core",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "url",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
 name = "danai-provider-openai"
 version = "0.1.0"
 dependencies = [
