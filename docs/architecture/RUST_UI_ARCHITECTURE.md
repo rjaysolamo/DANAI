@@ -1,0 +1,40 @@
+# DANAI Rust UI architecture
+
+## Product decision
+
+DANAI's product UI is Rust-first. The former static HTML/CSS/JavaScript preview has been removed.
+
+- **Leptos** owns UI components, view composition, state, and interaction logic.
+- **Katang** supplies renderer-independent typed design primitives and animation values. DANAI's semantic palette and reusable styles live in `danai-design`; UI code must consume this design layer rather than duplicate design tokens.
+- **Dioxus Desktop** owns the native desktop process, window lifecycle, platform integration, and packaged application boundary.
+- **DANAI application/domain crates** remain the source of task, policy, approval, verification, and audit truth.
+
+## Workspace layout
+
+- `crates/danai-design`: semantic tokens and reusable style values built on Katang.
+- `apps/danai-ui`: Leptos Rust UI, compiled to WebAssembly for the webview renderer.
+- `apps/danai-desktop`: Dioxus Desktop native host.
+- Existing `crates/*`: backend and domain capabilities.
+
+## Rendering boundary
+
+Leptos renders the interface inside a webview. Dioxus Desktop is the native host. The desktop integration must package and load the Leptos WASM bundle through an explicit, versioned local asset/protocol adapter; it must not duplicate the Leptos screens in Dioxus RSX. The current Dioxus shell is only a host bootstrap and does not yet embed the Leptos bundle.
+
+Katang is not a DOM renderer or CSS compiler. The design adapter translates Katang's typed style, color, responsive, and transition values into Leptos-rendered style attributes/classes. Katang's host-driven timing contract remains owned by the UI/desktop host.
+
+## Safety boundary
+
+The UI is a presentation client, not an authorization engine. It may display policy decisions and collect operator intent, but the Rust application/policy layer must validate approval artifacts and enforce authorization before any side effect. Repository scanning, patch application, tool invocation, verification, and remote Git actions must never run directly from view components.
+
+## Current status
+
+This PR establishes the Rust workspace crates, semantic design foundation, Leptos application scaffold, and Dioxus desktop host bootstrap. The Leptos UI currently uses clearly marked sample data. It does not claim live task persistence, host connectivity, policy decisions, worker results, or audit verification.
+
+## Validation required before merge
+
+- `cargo fmt --all -- --check`
+- `cargo metadata --locked --format-version 1`
+- `cargo check --locked --workspace --all-targets`
+- `cargo clippy --locked --workspace --all-targets -- -D warnings`
+- `cargo test --locked --workspace --all-targets`
+- Build the Leptos WASM target and verify the Dioxus host can load the packaged bundle on supported desktop platforms.
