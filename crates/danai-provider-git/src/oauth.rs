@@ -363,6 +363,19 @@ impl OAuthTransactionStore {
                 .map_err(|_| OAuthError::new(OAuthErrorKind::InvalidCallback))?,
         })
     }
+    /// Removes a pending transaction after a provider-side access_denied or
+    /// malformed callback. It never consumes another transaction.
+    pub fn cancel_callback_state(&self, state: &str) -> Result<bool, OAuthError> {
+        if state.len() != 32 || !state.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(OAuthError::new(OAuthErrorKind::InvalidCallback));
+        }
+        let mut pending = self
+            .pending
+            .lock()
+            .map_err(|_| OAuthError::new(OAuthErrorKind::Unavailable))?;
+        Ok(pending.remove(state).is_some())
+    }
+
     #[must_use]
     pub fn pending_count(&self) -> Result<usize, OAuthError> {
         let pending = self
