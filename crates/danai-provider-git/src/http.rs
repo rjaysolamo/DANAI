@@ -31,13 +31,12 @@ pub(crate) fn map_http_status(response: &Response) -> GitProviderError {
     let status = response.status();
     let kind = match status.as_u16() {
         401 => GitProviderErrorKind::Authentication,
-        403 | 404 => {
+        403 => {
             if response
                 .headers()
                 .get("x-ratelimit-remaining")
                 .and_then(|value| value.to_str().ok())
                 == Some("0")
-                || response.status().as_u16() == 429
             {
                 GitProviderErrorKind::RateLimited
             } else {
