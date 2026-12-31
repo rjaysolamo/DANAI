@@ -9,11 +9,36 @@
 use crate::RepositoryLink;
 use danai_context::{ContextFile, ContextOptions, build_repository_context};
 use std::fs;
-use std::process::{Command, Stdio};
+use std::ffi::OsStr;
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::thread;
 use std::time::{Duration, Instant};
 
 const CLONE_TIMEOUT: Duration = Duration::from_secs(90);
+const CLONE_POLL_INTERVAL: Duration = Duration::from_millis(10);
+const CLONE_MAX_WORKSPACE_BYTES: u64 = 64 * 1024 * 1024;
+const CLONE_MAX_FILES: usize = 4_096;
+const CLONE_MAX_ENTRIES: usize = 16_384;
+
+pub(crate) type RepositoryCancellation = Arc<AtomicBool>;
+
+#[derive(Debug, Clone, Copy)]
+struct CloneBudget {
+    max_bytes: u64,
+    max_files: usize,
+    max_entries: usize,
+}
+
+const CLONE_BUDGET: CloneBudget = CloneBudget {
+    max_bytes: CLONE_MAX_WORKSPACE_BYTES,
+    max_files: CLONE_MAX_FILES,
+    max_entries: CLONE_MAX_ENTRIES,
+};
 const CONTEXT_MAX_FILES: usize = 48;
 const CONTEXT_MAX_FILE_BYTES: usize = 12 * 1024;
 const CONTEXT_MAX_TOTAL_BYTES: usize = 48 * 1024;
@@ -68,7 +93,12 @@ impl RepositoryContextBundle {
 /// this function returns; only the redacted snapshot remains in memory.
 pub(crate) fn fetch_public_repository(
     link: RepositoryLink,
+    cancellation: RepositoryCancellation,
 ) -> Result<RepositoryContextBundle, String> {
+    if cancellation.load(Ordering::Acquire) {
+        return Err("Repository fetch was cancelled.".to_owned());
+    }
+
     let temp_dir = tempfile::Builder::new()
         .prefix("danai-public-repository-")
         .tempdir()
@@ -83,7 +113,18 @@ pub(crate) fn fetch_public_repository(
     fs::create_dir(&disabled_hooks)
         .map_err(|error| format!("Could not prepare isolated Git hooks directory: {error}"))?;
 
-    clone_repository(&link.url, &checkout, &global_config, &disabled_hooks)?;
+    clone_repository(
+        &link.url,
+        &checkout,
+        &global_config,
+        &disabled_hooks,
+        temp_dir.path(),
+        &cancellation,
+    )?;
+
+    if cancellation.load(Ordering::Acquire) {
+        return Err("Repository fetch was cancelled.".to_owned());
+    }
 
     let revision = git_revision(&checkout, &global_config, &disabled_hooks)?;
     let options = ContextOptions {
@@ -96,6 +137,10 @@ pub(crate) fn fetch_public_repository(
     let context = build_repository_context(&checkout, options)
         .map_err(|error| format!("Repository context indexing failed: {error}"))?;
 
+    if cancellation.load(Ordering::Acquire) {
+        return Err("Repository fetch was cancelled.".to_owned());
+    }
+
     Ok(RepositoryContextBundle {
         link,
         revision,
@@ -107,10 +152,11 @@ pub(crate) fn fetch_public_repository(
 }
 
 fn isolated_git_command(
-    global_config: &std::path::Path,
-    disabled_hooks: &std::path::Path,
+    git_binary: &OsStr,
+    global_config: &Path,
+    disabled_hooks: &Path,
 ) -> Command {
-    let mut command = Command::new("git");
+    let mut command = Command::new(git_binary);
     command
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", global_config)
@@ -141,11 +187,33 @@ fn isolated_git_command(
 
 fn clone_repository(
     url: &str,
-    destination: &std::path::Path,
-    global_config: &std::path::Path,
-    disabled_hooks: &std::path::Path,
+    destination: &Path,
+    global_config: &Path,
+    disabled_hooks: &Path,
+    workspace: &Path,
+    cancellation: &AtomicBool,
 ) -> Result<(), String> {
-    let mut command = isolated_git_command(global_config, disabled_hooks);
+    clone_repository_with_git_binary(
+        OsStr::new("git"),
+        url,
+        destination,
+        global_config,
+        disabled_hooks,
+        workspace,
+        cancellation,
+    )
+}
+
+fn clone_repository_with_git_binary(
+    git_binary: &OsStr,
+    url: &str,
+    destination: &Path,
+    global_config: &Path,
+    disabled_hooks: &Path,
+    workspace: &Path,
+    cancellation: &AtomicBool,
+) -> Result<(), String> {
+    let mut command = isolated_git_command(git_binary, global_config, disabled_hooks);
     command
         .args([
             "clone",
@@ -162,14 +230,26 @@ fn clone_repository(
         .stdout(Stdio::null())
         .stderr(Stdio::null());
 
-    let mut child = command.spawn().map_err(|_| {
+    let child = command.spawn().map_err(|_| {
         "Git is required to fetch a public repository. Install Git and try again.".to_owned()
     })?;
+    let mut child = ChildGuard(child);
     let started = Instant::now();
 
     loop {
-        match child.try_wait() {
-            Ok(Some(status)) if status.success() => return Ok(()),
+        if cancellation.load(Ordering::Acquire) {
+            return Err("Repository fetch was cancelled.".to_owned());
+        }
+
+        if let Err(error) = check_workspace_budget(workspace, CLONE_BUDGET) {
+            return Err(error);
+        }
+
+        match child.0.try_wait() {
+            Ok(Some(status)) if status.success() => {
+                check_workspace_budget(workspace, CLONE_BUDGET)?;
+                return Ok(());
+            }
             Ok(Some(_)) => {
                 return Err(
                     "Git could not fetch this repository. Check the URL and public visibility. Private repositories require a configured provider account."
@@ -177,18 +257,79 @@ fn clone_repository(
                 );
             }
             Ok(None) if started.elapsed() >= CLONE_TIMEOUT => {
-                let _ = child.kill();
-                let _ = child.wait();
                 return Err("Repository clone exceeded the 90-second time limit.".to_owned());
             }
-            Ok(None) => thread::sleep(Duration::from_millis(100)),
+            Ok(None) => thread::sleep(CLONE_POLL_INTERVAL),
             Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
                 return Err(format!("Could not monitor the Git clone process: {error}"));
             }
         }
     }
+}
+
+struct ChildGuard(Child);
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn check_workspace_budget(root: &Path, budget: CloneBudget) -> Result<(), String> {
+    let mut pending = vec![root.to_path_buf()];
+    let mut total_bytes = 0_u64;
+    let mut file_count = 0_usize;
+    let mut entry_count = 0_usize;
+
+    while let Some(directory) = pending.pop() {
+        let entries = fs::read_dir(&directory)
+            .map_err(|error| format!("Could not inspect the repository workspace: {error}"))?;
+
+        for entry in entries {
+            let entry = entry
+                .map_err(|error| format!("Could not inspect the repository workspace: {error}"))?;
+            entry_count = entry_count.saturating_add(1);
+            if entry_count > budget.max_entries {
+                return Err(format!(
+                    "Repository clone exceeded the {}-entry workspace limit.",
+                    budget.max_entries
+                ));
+            }
+
+            let metadata = match fs::symlink_metadata(entry.path()) {
+                Ok(metadata) => metadata,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => {
+                    return Err(format!("Could not inspect a repository entry: {error}"));
+                }
+            };
+
+            if metadata.file_type().is_symlink() {
+                continue;
+            }
+            if metadata.is_dir() {
+                pending.push(entry.path());
+            } else if metadata.is_file() {
+                file_count = file_count.saturating_add(1);
+                total_bytes = total_bytes.saturating_add(metadata.len());
+                if file_count > budget.max_files {
+                    return Err(format!(
+                        "Repository clone exceeded the {}-file workspace limit.",
+                        budget.max_files
+                    ));
+                }
+                if total_bytes > budget.max_bytes {
+                    return Err(format!(
+                        "Repository clone exceeded the {} MiB workspace limit.",
+                        budget.max_bytes / (1024 * 1024)
+                    ));
+                }
+            }
+        }
+    }
+
+    Ok(())
 }
 
 fn git_revision(
@@ -196,7 +337,7 @@ fn git_revision(
     global_config: &std::path::Path,
     disabled_hooks: &std::path::Path,
 ) -> Result<String, String> {
-    let output = isolated_git_command(global_config, disabled_hooks)
+    let output = isolated_git_command(OsStr::new("git"), global_config, disabled_hooks)
         .current_dir(checkout)
         .args(["rev-parse", "--verify", "HEAD^{commit}"])
         .stdin(Stdio::null())
