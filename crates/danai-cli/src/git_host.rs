@@ -27,13 +27,14 @@ impl ProviderAdapter {
         }
     }
 
-    fn list_repositories(
-        &self,
-        request: &PageRequest,
-    ) -> Result<Page<RepositorySummary>, String> {
+    fn list_repositories(&self, request: &PageRequest) -> Result<Page<RepositorySummary>, String> {
         match self {
-            Self::GitHub(provider) => danai_core::git::GitProvider::list_repositories(provider, request),
-            Self::GitLab(provider) => danai_core::git::GitProvider::list_repositories(provider, request),
+            Self::GitHub(provider) => {
+                danai_core::git::GitProvider::list_repositories(provider, request)
+            }
+            Self::GitLab(provider) => {
+                danai_core::git::GitProvider::list_repositories(provider, request)
+            }
         }
         .map_err(|error| error.to_string())
     }
@@ -55,21 +56,14 @@ impl GitProviderHost {
         if !bind.ip().is_loopback() || !bind.ip().is_ipv4() {
             bail!("Git OAuth callback requires an IPv4 loopback host bind");
         }
-        let redirect_uri = format!(
-            "http://127.0.0.1:{}/v1/git/oauth/callback",
-            bind.port()
-        );
+        let redirect_uri = format!("http://127.0.0.1:{}/v1/git/oauth/callback", bind.port());
 
         let mut configs = HashMap::new();
         if let Some((client_id, client_secret)) =
             read_client_pair("DANAI_GITHUB_CLIENT_ID", "DANAI_GITHUB_CLIENT_SECRET")?
         {
-            let config = OAuthProviderConfig::github(
-                client_id,
-                client_secret,
-                &redirect_uri,
-            )
-            .context("invalid GitHub OAuth configuration")?;
+            let config = OAuthProviderConfig::github(client_id, client_secret, &redirect_uri)
+                .context("invalid GitHub OAuth configuration")?;
             configs.insert("github".to_owned(), config);
         }
 
@@ -101,10 +95,7 @@ impl GitProviderHost {
         })
     }
 
-    pub fn begin_authorization(
-        &self,
-        provider: &str,
-    ) -> Result<OAuthAuthorizationRequest, String> {
+    pub fn begin_authorization(&self, provider: &str) -> Result<OAuthAuthorizationRequest, String> {
         let config = self
             .configs
             .get(provider)
@@ -114,11 +105,7 @@ impl GitProviderHost {
             .map_err(|error| error.to_string())
     }
 
-    pub fn complete_callback(
-        &mut self,
-        state: &str,
-        code: &str,
-    ) -> Result<String, String> {
+    pub fn complete_callback(&mut self, state: &str, code: &str) -> Result<String, String> {
         let now = current_unix_seconds()?;
         let grant = self
             .transactions
@@ -235,7 +222,9 @@ impl GitProviderHost {
             Ok(Some(token)) => token,
             Ok(None) => {
                 self.invalidate_account(provider, &account);
-                return Err("Provider did not issue a refresh token; reconnect this account".to_owned());
+                return Err(
+                    "Provider did not issue a refresh token; reconnect this account".to_owned(),
+                );
             }
             Err(_) => return Err("Host credential store is unavailable".to_owned()),
         };
@@ -251,7 +240,9 @@ impl GitProviderHost {
             Err(error) => {
                 if error.kind == danai_provider_git::OAuthErrorKind::ProviderRejected {
                     self.invalidate_account(provider, &account);
-                    return Err("Provider rejected the refresh token; reconnect this account".to_owned());
+                    return Err(
+                        "Provider rejected the refresh token; reconnect this account".to_owned(),
+                    );
                 }
                 return Err(error.to_string());
             }
@@ -299,14 +290,8 @@ impl GitProviderHost {
     }
 }
 
-fn read_client_pair(
-    id_name: &str,
-    secret_name: &str,
-) -> Result<Option<(String, SecretString)>> {
-    match (
-        std::env::var(id_name).ok(),
-        std::env::var(secret_name).ok(),
-    ) {
+fn read_client_pair(id_name: &str, secret_name: &str) -> Result<Option<(String, SecretString)>> {
+    match (std::env::var(id_name).ok(), std::env::var(secret_name).ok()) {
         (None, None) => Ok(None),
         (Some(client_id), Some(client_secret)) => Ok(Some((
             client_id,
