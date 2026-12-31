@@ -7,7 +7,7 @@ use danai_core::git::{AccountIdentity, Page, PageRequest, RepositorySummary};
 use danai_provider_git::{
     CredentialKey, CredentialPurpose, CredentialStore, GitHubProvider, GitLabProvider,
     InMemoryCredentialStore, OAuthAuthorizationRequest, OAuthCodeGrant, OAuthProviderConfig,
-    OAuthTokenClient, OAuthTokenMetadata, OAuthTransactionStore, SecretString,
+    OAuthTokenClient, OAuthTransactionStore, SecretString,
     disconnect_account,
 };
 use std::collections::HashMap;
