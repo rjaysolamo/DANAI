@@ -2,9 +2,7 @@
 
 #![forbid(unsafe_code)]
 
-use crate::credentials::{
-    CredentialKey, CredentialPurpose, CredentialStore,
-};
+use crate::credentials::{CredentialKey, CredentialPurpose, CredentialStore};
 use crate::http::{
     http_client, parse_json, provider_error, validate_https_resource_url, validate_safe_text,
 };
@@ -99,15 +97,10 @@ impl GitLabProvider {
             provider: provider.clone(),
             remote_id: remote_id.clone(),
             username: user.username,
-            display_name: user
-                .name
-                .filter(|name| validate_safe_text(name, 512)),
+            display_name: user.name.filter(|name| validate_safe_text(name, 512)),
         };
-        let access_key = CredentialKey::new(
-            provider,
-            remote_id.clone(),
-            CredentialPurpose::AccessToken,
-        );
+        let access_key =
+            CredentialKey::new(provider, remote_id.clone(), CredentialPurpose::AccessToken);
         let metadata = bundle
             .store(store.as_ref(), remote_id)
             .map_err(|_| provider_error(GitProviderErrorKind::Unavailable))?;
@@ -259,7 +252,6 @@ impl GitProvider for GitLabProvider {
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Page { items, next_cursor })
     }
-
 }
 
 fn validate_instance_base_url(value: &str) -> Result<Url, GitProviderError> {
@@ -313,7 +305,6 @@ mod tests {
         assert!(parse_page(Some("next")).is_err());
     }
 }
-
 
 #[derive(Deserialize)]
 struct GitLabBranch {
@@ -372,7 +363,11 @@ impl GitLabProvider {
         )?;
         if response.name != branch
             || !(response.commit.id.len() == 40 || response.commit.id.len() == 64)
-            || !response.commit.id.bytes().all(|byte| byte.is_ascii_hexdigit())
+            || !response
+                .commit
+                .id
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit())
         {
             return Err(provider_error(GitProviderErrorKind::Validation));
         }
@@ -407,11 +402,8 @@ impl GitRemoteWriter for GitLabProvider {
         validate_write_authorization(authorization, scope)?;
         let token = self.access_token()?;
         let project_id = self.numeric_project_id(&request.repository)?;
-        let source_revision = self.branch_revision(
-            token.expose_secret(),
-            project_id,
-            &request.source_branch,
-        )?;
+        let source_revision =
+            self.branch_revision(token.expose_secret(), project_id, &request.source_branch)?;
         if !source_revision.eq_ignore_ascii_case(&request.base_revision) {
             return Err(provider_error(GitProviderErrorKind::Conflict));
         }
@@ -431,7 +423,10 @@ impl GitRemoteWriter for GitLabProvider {
                 .map_err(|_| provider_error(GitProviderErrorKind::Transport))?,
         )?;
         if created.name != request.name
-            || !created.commit.id.eq_ignore_ascii_case(&request.base_revision)
+            || !created
+                .commit
+                .id
+                .eq_ignore_ascii_case(&request.base_revision)
         {
             return Err(provider_error(GitProviderErrorKind::Conflict));
         }
@@ -450,11 +445,8 @@ impl GitRemoteWriter for GitLabProvider {
         validate_write_authorization(authorization, scope)?;
         let token = self.access_token()?;
         let project_id = self.numeric_project_id(&request.repository)?;
-        let branch_revision = self.branch_revision(
-            token.expose_secret(),
-            project_id,
-            &request.branch,
-        )?;
+        let branch_revision =
+            self.branch_revision(token.expose_secret(), project_id, &request.branch)?;
         if !branch_revision.eq_ignore_ascii_case(&request.base_revision) {
             return Err(provider_error(GitProviderErrorKind::Conflict));
         }
@@ -509,19 +501,13 @@ impl GitRemoteWriter for GitLabProvider {
         validate_write_authorization(authorization, scope)?;
         let token = self.access_token()?;
         let project_id = self.numeric_project_id(&request.repository)?;
-        let target_revision = self.branch_revision(
-            token.expose_secret(),
-            project_id,
-            &request.target_branch,
-        )?;
+        let target_revision =
+            self.branch_revision(token.expose_secret(), project_id, &request.target_branch)?;
         if !target_revision.eq_ignore_ascii_case(&request.base_revision) {
             return Err(provider_error(GitProviderErrorKind::Conflict));
         }
-        let source_revision = self.branch_revision(
-            token.expose_secret(),
-            project_id,
-            &request.source_branch,
-        )?;
+        let source_revision =
+            self.branch_revision(token.expose_secret(), project_id, &request.source_branch)?;
         if source_revision.eq_ignore_ascii_case(&target_revision) {
             return Err(provider_error(GitProviderErrorKind::Validation));
         }
