@@ -601,6 +601,154 @@ fn execute(command: EvaluationCommand) -> Result<Value> {
     }
 }
 
+#[derive(Debug, Serialize)]
+struct PatchOutputFileRecord {
+    task_id: String,
+    path: String,
+    sha256: String,
+}
+
+struct PatchOutputArtifacts {
+    root: PathBuf,
+    directory: PathBuf,
+    files: Vec<PatchOutputFileRecord>,
+    retained: bool,
+}
+
+impl PatchOutputArtifacts {
+    fn retain(&mut self) {
+        self.retained = true;
+    }
+
+    fn file_records(&self) -> Vec<Value> {
+        self.files
+            .iter()
+            .map(|file| {
+                json!({
+                    "task_id": file.task_id,
+                    "path": file.path,
+                    "sha256": file.sha256,
+                })
+            })
+            .collect()
+    }
+}
+
+impl Drop for PatchOutputArtifacts {
+    fn drop(&mut self) {
+        if !self.retained
+            && let Ok(canonical) = fs::canonicalize(&self.directory)
+            && canonical == self.directory
+            && canonical.parent() == Some(self.root.as_path())
+        {
+            let _ = fs::remove_dir_all(canonical);
+        }
+    }
+}
+
+/// Persist exact patch-correctness model responses in a private directory,
+/// separate from the append-only evidence ledger.
+fn write_patch_output_artifacts(
+    requested_root: &Path,
+    run: &EvaluationRun,
+    outputs: &std::collections::BTreeMap<String, Vec<u8>>,
+) -> Result<PatchOutputArtifacts> {
+    if outputs.is_empty() {
+        bail!("no patch-correctness model outputs were captured");
+    }
+    let metadata = fs::symlink_metadata(requested_root).with_context(|| {
+        format!(
+            "could not inspect patch output directory {}",
+            requested_root.display()
+        )
+    })?;
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        bail!("patch output directory must be an existing regular non-symlink directory");
+    }
+    let root = fs::canonicalize(requested_root)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(&root)?.permissions().mode();
+        if mode & 0o077 != 0 || mode & 0o700 != 0o700 {
+            bail!("patch output directory must be private and owner-accessible (mode 0700 on Unix)");
+        }
+    }
+
+    // Verify every artifact against the immutable response hash before creating
+    // any files. This keeps the local patch bytes bound to the ledger evidence.
+    for (task_id, bytes) in outputs {
+        if bytes.is_empty() || bytes.len() > danai_patch::MAX_PATCH_BYTES {
+            bail!("captured patch output for task {task_id} is empty or exceeds the 256 KiB patch limit");
+        }
+        let expected = run
+            .results
+            .iter()
+            .find(|result| result.task_id == *task_id)
+            .and_then(|result| result.response_sha256.as_deref())
+            .ok_or_else(|| anyhow::anyhow!("stored run has no response digest for patch task {task_id}"))?;
+        let actual = format!("{:x}", Sha256::digest(bytes));
+        if actual != expected {
+            bail!("captured patch output for task {task_id} does not match its model response digest");
+        }
+    }
+
+    let directory_name = format!(
+        "run-{}-{}-{}",
+        run.started_at_unix_ms,
+        std::process::id(),
+        &run.manifest_sha256[..12]
+    );
+    let directory = root.join(directory_name);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        let mut builder = fs::DirBuilder::new();
+        builder.mode(0o700);
+        builder.create(&directory).with_context(|| {
+            format!("could not create private patch output directory {}", directory.display())
+        })?;
+    }
+    #[cfg(not(unix))]
+    fs::create_dir(&directory).with_context(|| {
+        format!("could not create patch output directory {}", directory.display())
+    })?;
+
+    let mut artifacts = PatchOutputArtifacts {
+        root,
+        directory,
+        files: Vec::with_capacity(outputs.len()),
+        retained: false,
+    };
+
+    for (task_id, bytes) in outputs {
+        let task_digest = format!("{:x}", Sha256::digest(task_id.as_bytes()));
+        let file_path = artifacts
+            .directory
+            .join(format!("patch-{task_digest}.diff"));
+        let mut open_options = OpenOptions::new();
+        open_options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            open_options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+        }
+        let mut file = open_options.open(&file_path).with_context(|| {
+            format!("could not create private patch artifact {}", file_path.display())
+        })?;
+        use std::io::Write;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        artifacts.files.push(PatchOutputFileRecord {
+            task_id: task_id.clone(),
+            path: file_path.display().to_string(),
+            sha256: format!("{:x}", Sha256::digest(bytes)),
+        });
+    }
+
+    Ok(artifacts)
+}
+
 fn rustc_version(toolchain_root: &Path) -> Result<String> {
     let output = Command::new(toolchain_root.join("bin/rustc"))
         .arg("--version")
