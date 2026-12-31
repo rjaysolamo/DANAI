@@ -70,7 +70,7 @@ impl GitHubProvider {
         bundle: OAuthTokenBundle,
         store: Arc<dyn CredentialStore>,
     ) -> Result<(Self, OAuthTokenMetadata), GitProviderError> {
-        if bundle.provider_id().as_str() != "github" {
+        if bundle.provider_id().as_str() != "github" || bundle.issuer_host() != WEB_HOST {
             return Err(provider_error(GitProviderErrorKind::Validation));
         }
         let client = http_client()?;
