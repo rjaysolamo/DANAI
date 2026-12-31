@@ -185,3 +185,25 @@ jobs:
         run: cargo run --locked -p danai -- eval verify-patch --help
       - name: Smoke test bounded repository context CLI
         run: cargo run --locked -p danai -- context build . --max-files 4 --max-file-bytes 1024 --max-total-bytes 4096 --max-depth 4 > /dev/null
+
+
+  # Temporary recovery job: produce the lockfile from the actual Cargo resolver
+  # so it can be committed to the PR and all locked CI checks can run.
+  lockfile-recovery:
+    name: Generate Cargo.lock recovery artifact
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.85.0
+      - name: Generate workspace lockfile
+        run: cargo generate-lockfile
+      - name: Verify generated lockfile
+        run: cargo metadata --locked --format-version 1 > /dev/null
+      - name: Upload generated Cargo.lock
+        uses: actions/upload-artifact@v4
+        with:
+          name: danai-cargo-lockfile
+          path: Cargo.lock
+          if-no-files-found: error
+          retention-days: 1
