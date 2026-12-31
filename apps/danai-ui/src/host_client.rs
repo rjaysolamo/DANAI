@@ -63,6 +63,7 @@ async fn check_host(endpoint: &str, token: &str) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(target_arch = "wasm32")]
 fn validate_endpoint(endpoint: &str) -> Result<String, String> {
     let endpoint = endpoint.trim().trim_end_matches('/');
     let authority = endpoint.strip_prefix("http://").ok_or_else(|| {
@@ -92,7 +93,7 @@ fn js_error(error: wasm_bindgen::JsValue) -> String {
         .unwrap_or_else(|| "Browser request setup failed.".to_owned())
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_arch = "wasm32"))]
 mod tests {
     use super::*;
 
