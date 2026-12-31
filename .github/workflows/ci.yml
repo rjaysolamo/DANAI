@@ -84,6 +84,10 @@ jobs:
         run: cargo audit
       - name: Check formatting
         run: cargo fmt --all -- --check
+      - name: Install WebAssembly target
+        run: rustup target add wasm32-unknown-unknown
+      - name: Check Leptos WebAssembly target
+        run: cargo check --locked -p danai-ui --target wasm32-unknown-unknown
       - name: Check all workspace features
         run: cargo check --locked --workspace --all-targets --all-features
       - name: Run Clippy with all features
