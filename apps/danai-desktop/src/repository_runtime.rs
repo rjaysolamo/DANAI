@@ -51,7 +51,9 @@ impl RepositoryContextBundle {
                 file.path, file.language, file.redacted, file.content
             );
             if output.len().saturating_add(section.len()) > MODEL_CONTEXT_MAX_BYTES {
-                output.push_str("\n[Repository context shortened to the configured model-input budget.]\n");
+                output.push_str(
+                    "\n[Repository context shortened to the configured model-input budget.]\n",
+                );
                 break;
             }
             output.push_str(&section);
@@ -160,9 +162,9 @@ fn clone_repository(
         .stdout(Stdio::null())
         .stderr(Stdio::null());
 
-    let mut child = command
-        .spawn()
-        .map_err(|_| "Git is required to fetch a public repository. Install Git and try again.".to_owned())?;
+    let mut child = command.spawn().map_err(|_| {
+        "Git is required to fetch a public repository. Install Git and try again.".to_owned()
+    })?;
     let started = Instant::now();
 
     loop {
@@ -229,8 +231,7 @@ mod tests {
     fn model_context_identifies_snapshot_and_marks_source_as_untrusted() {
         let root = tempfile::tempdir().expect("temporary repository");
         fs::create_dir(root.path().join("src")).expect("source directory");
-        fs::write(root.path().join("src/lib.rs"), "pub fn safe() {}")
-            .expect("source file");
+        fs::write(root.path().join("src/lib.rs"), "pub fn safe() {}").expect("source file");
         let context = build_repository_context(
             root.path(),
             ContextOptions {
