@@ -281,6 +281,7 @@ async fn fetch_response(
         .map_err(js_error)
 }
 
+#[cfg(target_arch = "wasm32")]
 fn validate_token(token: &str) -> Result<(), String> {
     if token.len() < 32 || token.len() > 256 || token.chars().any(char::is_control) {
         return Err(
