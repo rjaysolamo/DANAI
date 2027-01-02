@@ -235,7 +235,7 @@ impl GitProvider for GitLabProvider {
     fn capabilities(&self) -> GitCapabilities {
         GitCapabilities {
             list_repositories: true,
-            read_repository: true,
+            read_repository: false,
             create_branch: true,
             create_commit: true,
             create_change_request: true,
@@ -292,7 +292,7 @@ impl GitProvider for GitLabProvider {
 
 fn valid_read_request(path: &str, revision: &str, max_bytes: usize) -> bool {
     !path.is_empty() && path.len() <= 1024 && !path.starts_with('/')
-        && !path.contains(['\\', ':'])
+        && !path.contains(['\\\\', ':'])
         && !path.split('/').any(|part| part.is_empty() || matches!(part, "." | ".."))
         && !path.chars().any(char::is_control)
         && (revision.len() == 40 || revision.len() == 64)
