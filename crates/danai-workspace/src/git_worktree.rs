@@ -803,6 +803,7 @@ mod tests {
         (temp, repository, parent, binding)
     }
 
+    #[cfg(target_os = "linux")]
     fn approved_result(
         binding: &WorkspaceBinding,
     ) -> (
