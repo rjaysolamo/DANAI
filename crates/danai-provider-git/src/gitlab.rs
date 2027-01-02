@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 use crate::credentials::{CredentialKey, CredentialPurpose, CredentialStore};
+use base64::Engine;
 use crate::http::{
     http_client, parse_json, provider_error, validate_https_resource_url, validate_safe_text,
 };
@@ -11,7 +12,6 @@ use crate::write::{
     GitRemoteWriter, branch_write_scope, change_request_write_scope, commit_write_scope,
     encode_commit_file, validate_write_authorization,
 };
-use base64::Engine;
 use danai_core::git::{
     AccountIdentity, CreateBranchRequest, CreateChangeRequest, CreateCommitRequest,
     GitCapabilities, GitProvider, GitProviderError, GitProviderErrorKind, Page, PageRequest,
