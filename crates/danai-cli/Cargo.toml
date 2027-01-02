@@ -12,6 +12,7 @@ path = "src/main.rs"
 danai-context = { path = "../danai-context" }
 danai-audit = { path = "../danai-audit" }
 anyhow.workspace = true
+base64.workspace = true
 clap.workspace = true
 danai-application = { path = "../danai-application" }
 danai-config = { path = "../danai-config" }

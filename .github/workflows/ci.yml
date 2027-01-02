@@ -6,7 +6,7 @@ concurrency:
 
 on:
   push:
-    branches: [main]
+    branches: ["**"]
   pull_request:
     branches: ["**"]
   workflow_dispatch:
@@ -15,6 +15,20 @@ permissions:
   contents: read
 
 jobs:
+  macos-portability:
+    name: macOS portability
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Test repository path handling on macOS
+        run: cargo test --locked -p danai-repository --lib
+
   msrv:
     name: MSRV (Rust 1.88)
     runs-on: ubuntu-latest
@@ -43,6 +57,8 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Check workspace
         run: cargo check --locked --workspace --all-targets
+      - name: Reject Rust compiler and Clippy warnings (MSRV)
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Run Clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Run tests
@@ -90,7 +106,7 @@ jobs:
         run: cargo check --locked -p danai-ui --target wasm32-unknown-unknown
       - name: Check all workspace features
         run: cargo check --locked --workspace --all-targets --all-features
-      - name: Run Clippy with all features
+      - name: Reject Rust compiler and Clippy warnings (all features)
         run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       - name: Run workspace tests with all features
         run: cargo test --locked --workspace --all-targets --all-features

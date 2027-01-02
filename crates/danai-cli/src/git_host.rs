@@ -3,7 +3,9 @@
 #![forbid(unsafe_code)]
 
 use anyhow::{Context, Result, bail};
-use danai_core::git::{AccountIdentity, Page, PageRequest, RepositorySummary};
+use danai_core::git::{
+    AccountIdentity, GitProvider, Page, PageRequest, RemoteId, RepositoryFile, RepositorySummary,
+};
 use danai_provider_git::{
     CredentialKey, CredentialPurpose, CredentialStore, GitHubProvider, GitLabProvider,
     OAuthAuthorizationRequest, OAuthCodeGrant, OAuthProviderConfig, OAuthTokenClient,
@@ -34,6 +36,24 @@ impl ProviderAdapter {
             }
             Self::GitLab(provider) => {
                 danai_core::git::GitProvider::list_repositories(provider, request)
+            }
+        }
+        .map_err(|error| error.to_string())
+    }
+
+    fn read_file(
+        &self,
+        repository: &RemoteId,
+        path: &str,
+        revision: &str,
+        max_bytes: usize,
+    ) -> Result<RepositoryFile, String> {
+        match self {
+            Self::GitHub(provider) => {
+                GitProvider::read_file(provider, repository, path, revision, max_bytes)
+            }
+            Self::GitLab(provider) => {
+                GitProvider::read_file(provider, repository, path, revision, max_bytes)
             }
         }
         .map_err(|error| error.to_string())
@@ -176,6 +196,23 @@ impl GitProviderHost {
             .ok_or_else(|| "Git provider account is not connected".to_owned())?;
         let request = PageRequest { page_size, cursor };
         adapter.list_repositories(&request)
+    }
+
+    pub fn read_file(
+        &self,
+        provider: &str,
+        repository_id: &str,
+        path: &str,
+        revision: &str,
+        max_bytes: usize,
+    ) -> Result<RepositoryFile, String> {
+        let adapter = self
+            .connected
+            .get(provider)
+            .ok_or_else(|| "Git provider account is not connected".to_owned())?;
+        let repository = RemoteId::new(repository_id.to_owned())
+            .map_err(|_| "Invalid repository identifier".to_owned())?;
+        adapter.read_file(&repository, path, revision, max_bytes)
     }
 
     pub fn disconnect(&mut self, provider: &str) -> Result<(), String> {
