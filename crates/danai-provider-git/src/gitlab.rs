@@ -617,4 +617,16 @@ mod tests {
         assert!(parse_page(Some("0")).is_err());
         assert!(parse_page(Some("next")).is_err());
     }
+
+    #[test]
+    fn repository_file_requests_are_path_and_size_bounded() {
+        let revision = "b".repeat(64);
+        assert!(valid_read_request("src/lib.rs", &revision, 4096));
+        assert!(!valid_read_request("../secrets", &revision, 4096));
+        assert!(!valid_read_request("/etc/passwd", &revision, 4096));
+        assert!(!valid_read_request("src\\\\lib.rs", &revision, 4096));
+        assert!(!valid_read_request("src/lib.rs", "main", 4096));
+        assert!(!valid_read_request("src/lib.rs", &revision, 0));
+        assert!(!valid_read_request("src/lib.rs", &revision, 1_048_577));
+    }
 }

@@ -673,4 +673,16 @@ mod tests {
         assert!(!link_has_next("</user/repos?page=1>; rel=\"last\""));
         assert!(!link_has_next("not a link header"));
     }
+
+    #[test]
+    fn repository_file_requests_are_path_and_size_bounded() {
+        let revision = "a".repeat(40);
+        assert!(valid_read_request("src/lib.rs", &revision, 1024));
+        assert!(!valid_read_request("../secrets", &revision, 1024));
+        assert!(!valid_read_request("/etc/passwd", &revision, 1024));
+        assert!(!valid_read_request("src\\\\lib.rs", &revision, 1024));
+        assert!(!valid_read_request("src/lib.rs", "main", 1024));
+        assert!(!valid_read_request("src/lib.rs", &revision, 0));
+        assert!(!valid_read_request("src/lib.rs", &revision, 1_048_577));
+    }
 }
