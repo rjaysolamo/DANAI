@@ -8,7 +8,9 @@
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+#[cfg(target_os = "linux")]
+use std::path::Path;
 
 const MAX_HISTORY_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_MESSAGES: usize = 500;

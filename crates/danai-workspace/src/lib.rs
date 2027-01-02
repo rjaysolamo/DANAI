@@ -6,11 +6,10 @@
 
 #![forbid(unsafe_code)]
 
-use danai_audit::{AuditEvent, AuditEventKind, AuditLog, AuditOutcome};
+use danai_audit::AuditLog;
 use danai_patch::{MAX_PATCH_FILES, PatchApplicationBinding, PatchApplicationResult};
-use danai_scope::{Capability, TaskScope};
+use danai_scope::TaskScope;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::fmt::{Display, Formatter};
@@ -87,26 +86,6 @@ impl Display for WorkspaceError {
 
 impl Error for WorkspaceError {}
 
-fn audit_step_id(task_id: &str) -> Option<String> {
-    if task_id.len() <= danai_audit::MAX_AUDIT_STEP_ID_BYTES
-        && task_id
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-        && !task_id.starts_with('-')
-        && !task_id.ends_with('-')
-        && !task_id.contains("--")
-    {
-        Some(task_id.to_owned())
-    } else {
-        None
-    }
-}
-
-fn total_bytes<'a>(values: impl Iterator<Item = &'a [u8]>) -> u64 {
-    values.fold(0_u64, |total, bytes| {
-        total.saturating_add(u64::try_from(bytes.len()).unwrap_or(u64::MAX))
-    })
-}
 /// Verifies that an M024 patch result is being considered for the exact
 /// task, base revision, and workspace that received its approval.
 pub fn validate_patch_application_binding(
@@ -250,6 +229,30 @@ pub fn validate_relative_path(path: &str) -> Result<(), WorkspaceError> {
 #[cfg(target_os = "linux")]
 mod linux {
     use super::*;
+    use danai_audit::{AuditEvent, AuditEventKind, AuditOutcome};
+    use danai_scope::Capability;
+    use sha2::{Digest, Sha256};
+
+    fn audit_step_id(task_id: &str) -> Option<String> {
+        if task_id.len() <= danai_audit::MAX_AUDIT_STEP_ID_BYTES
+            && task_id
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+            && !task_id.starts_with('-')
+            && !task_id.ends_with('-')
+            && !task_id.contains("--")
+        {
+            Some(task_id.to_owned())
+        } else {
+            None
+        }
+    }
+
+    fn total_bytes<'a>(values: impl Iterator<Item = &'a [u8]>) -> u64 {
+        values.fold(0_u64, |total, bytes| {
+            total.saturating_add(u64::try_from(bytes.len()).unwrap_or(u64::MAX))
+        })
+    }
     use rustix::fd::OwnedFd;
     use rustix::fs::{
         AtFlags, FileType, Mode, OFlags, ResolveFlags, fchmod, fstat, fsync, open, openat2,
