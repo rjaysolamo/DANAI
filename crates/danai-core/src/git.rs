@@ -306,7 +306,10 @@ pub trait GitProvider: Send + Sync {
         _revision: &str,
         _max_bytes: usize,
     ) -> Result<RepositoryFile, GitProviderError> {
-        Err(GitProviderError { kind: GitProviderErrorKind::Unavailable, retry_after_seconds: None })
+        Err(GitProviderError {
+            kind: GitProviderErrorKind::Unavailable,
+            retry_after_seconds: None,
+        })
     }
 }
 

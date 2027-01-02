@@ -3,7 +3,6 @@
 #![forbid(unsafe_code)]
 
 use crate::credentials::{CredentialKey, CredentialPurpose, CredentialStore};
-use base64::Engine;
 use crate::http::{
     http_client, parse_json, provider_error, validate_https_resource_url, validate_safe_text,
 };
@@ -12,6 +11,7 @@ use crate::write::{
     GitRemoteWriter, branch_write_scope, change_request_write_scope, commit_write_scope,
     encode_commit_file, validate_write_authorization,
 };
+use base64::Engine;
 use danai_core::git::{
     AccountIdentity, CreateBranchRequest, CreateChangeRequest, CreateCommitRequest,
     GitCapabilities, GitProvider, GitProviderError, GitProviderErrorKind, Page, PageRequest,
@@ -255,17 +255,29 @@ impl GitProvider for GitLabProvider {
         let token = self.access_token()?;
         let project_id = self.numeric_project_id(repository)?;
         let encoded_path = url::form_urlencoded::byte_serialize(path.as_bytes())
-            .collect::<String>().replace('+', "%20");
+            .collect::<String>()
+            .replace('+', "%20");
         #[derive(Deserialize)]
-        struct FileResponse { file_path: String, encoding: String, content: String, size: usize }
+        struct FileResponse {
+            file_path: String,
+            encoding: String,
+            content: String,
+            size: usize,
+        }
         let response: FileResponse = parse_json(
-            self.client.get(format!("{}/projects/{project_id}/repository/files/{encoded_path}", self.api_base_url))
+            self.client
+                .get(format!(
+                    "{}/projects/{project_id}/repository/files/{encoded_path}",
+                    self.api_base_url
+                ))
                 .bearer_auth(token.expose_secret())
                 .header(reqwest::header::USER_AGENT, USER_AGENT)
                 .query(&[("ref", revision)])
-                .send().map_err(|_| provider_error(GitProviderErrorKind::Transport))?,
+                .send()
+                .map_err(|_| provider_error(GitProviderErrorKind::Transport))?,
         )?;
-        if response.file_path != path || response.encoding != "base64" || response.size > max_bytes {
+        if response.file_path != path || response.encoding != "base64" || response.size > max_bytes
+        {
             return Err(provider_error(GitProviderErrorKind::Validation));
         }
         let contents = base64::engine::general_purpose::STANDARD
@@ -274,7 +286,11 @@ impl GitProvider for GitLabProvider {
         if contents.len() != response.size || contents.len() > max_bytes {
             return Err(provider_error(GitProviderErrorKind::Validation));
         }
-        Ok(RepositoryFile { path: response.file_path, revision: revision.to_owned(), contents })
+        Ok(RepositoryFile {
+            path: response.file_path,
+            revision: revision.to_owned(),
+            contents,
+        })
     }
 
     fn list_repositories(
@@ -291,13 +307,18 @@ impl GitProvider for GitLabProvider {
 }
 
 fn valid_read_request(path: &str, revision: &str, max_bytes: usize) -> bool {
-    !path.is_empty() && path.len() <= 1024 && !path.starts_with('/')
+    !path.is_empty()
+        && path.len() <= 1024
+        && !path.starts_with('/')
         && !path.contains(['\\', ':'])
-        && !path.split('/').any(|part| part.is_empty() || matches!(part, "." | ".."))
+        && !path
+            .split('/')
+            .any(|part| part.is_empty() || matches!(part, "." | ".."))
         && !path.chars().any(char::is_control)
         && (revision.len() == 40 || revision.len() == 64)
         && revision.bytes().all(|byte| byte.is_ascii_hexdigit())
-        && max_bytes > 0 && max_bytes <= 1_048_576
+        && max_bytes > 0
+        && max_bytes <= 1_048_576
 }
 
 fn validate_instance_base_url(value: &str) -> Result<Url, GitProviderError> {

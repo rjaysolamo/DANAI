@@ -3,7 +3,6 @@
 #![forbid(unsafe_code)]
 
 use crate::credentials::{CredentialKey, CredentialPurpose, CredentialStore};
-use base64::Engine;
 use crate::http::{
     http_client, parse_json, provider_error, validate_https_resource_url, validate_safe_text,
 };
@@ -12,6 +11,7 @@ use crate::write::{
     GitRemoteWriter, branch_write_scope, change_request_write_scope, commit_write_scope,
     encode_commit_file, validate_write_authorization,
 };
+use base64::Engine;
 use danai_core::git::{
     AccountIdentity, CreateBranchRequest, CreateChangeRequest, CreateCommitRequest,
     GitCapabilities, GitProvider, GitProviderError, GitProviderErrorKind, Page, PageRequest,
@@ -243,18 +243,34 @@ impl GitProvider for GitHubProvider {
         let token = self.access_token()?;
         let location = self.repository_location(token.expose_secret(), repository)?;
         Self::validate_repository_location(&location)?;
-        let encoded_path = path.split('/').map(|part| {
-            url::form_urlencoded::byte_serialize(part.as_bytes()).collect::<String>().replace('+', "%20")
-        }).collect::<Vec<_>>().join("/");
+        let encoded_path = path
+            .split('/')
+            .map(|part| {
+                url::form_urlencoded::byte_serialize(part.as_bytes())
+                    .collect::<String>()
+                    .replace('+', "%20")
+            })
+            .collect::<Vec<_>>()
+            .join("/");
         #[derive(Deserialize)]
-        struct ContentResponse { path: String, encoding: String, content: String, size: usize }
+        struct ContentResponse {
+            path: String,
+            encoding: String,
+            content: String,
+            size: usize,
+        }
         let response: ContentResponse = parse_json(
-            self.client.get(format!("{API_BASE}/repos/{}/{}/contents/{encoded_path}", location.owner.login, location.name))
+            self.client
+                .get(format!(
+                    "{API_BASE}/repos/{}/{}/contents/{encoded_path}",
+                    location.owner.login, location.name
+                ))
                 .bearer_auth(token.expose_secret())
                 .header(reqwest::header::USER_AGENT, USER_AGENT)
                 .header("X-GitHub-Api-Version", "2022-11-28")
                 .query(&[("ref", revision)])
-                .send().map_err(|_| provider_error(GitProviderErrorKind::Transport))?,
+                .send()
+                .map_err(|_| provider_error(GitProviderErrorKind::Transport))?,
         )?;
         if response.path != path || response.encoding != "base64" || response.size > max_bytes {
             return Err(provider_error(GitProviderErrorKind::Validation));
@@ -265,7 +281,11 @@ impl GitProvider for GitHubProvider {
         if contents.len() != response.size || contents.len() > max_bytes {
             return Err(provider_error(GitProviderErrorKind::Validation));
         }
-        Ok(RepositoryFile { path: response.path, revision: revision.to_owned(), contents })
+        Ok(RepositoryFile {
+            path: response.path,
+            revision: revision.to_owned(),
+            contents,
+        })
     }
 
     fn list_repositories(
@@ -282,13 +302,18 @@ impl GitProvider for GitHubProvider {
 }
 
 fn valid_read_request(path: &str, revision: &str, max_bytes: usize) -> bool {
-    !path.is_empty() && path.len() <= 1024 && !path.starts_with('/')
+    !path.is_empty()
+        && path.len() <= 1024
+        && !path.starts_with('/')
         && !path.contains(['\\', ':'])
-        && !path.split('/').any(|part| part.is_empty() || matches!(part, "." | ".."))
+        && !path
+            .split('/')
+            .any(|part| part.is_empty() || matches!(part, "." | ".."))
         && !path.chars().any(char::is_control)
         && (revision.len() == 40 || revision.len() == 64)
         && revision.bytes().all(|byte| byte.is_ascii_hexdigit())
-        && max_bytes > 0 && max_bytes <= 1_048_576
+        && max_bytes > 0
+        && max_bytes <= 1_048_576
 }
 
 fn parse_page(cursor: Option<&str>) -> Result<u64, GitProviderError> {

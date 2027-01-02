@@ -331,29 +331,78 @@ fn handle_connection(
         }
         ("GET", "/v1/git/repository/file") => {
             let Some(provider) = query.get("provider") else {
-                return write_json(&mut stream, 400, "Bad Request", &json!({ "error": "provider_required" }), allowed_origin);
+                return write_json(
+                    &mut stream,
+                    400,
+                    "Bad Request",
+                    &json!({ "error": "provider_required" }),
+                    allowed_origin,
+                );
             };
             let Some(repository_id) = query.get("repository_id") else {
-                return write_json(&mut stream, 400, "Bad Request", &json!({ "error": "repository_required" }), allowed_origin);
+                return write_json(
+                    &mut stream,
+                    400,
+                    "Bad Request",
+                    &json!({ "error": "repository_required" }),
+                    allowed_origin,
+                );
             };
             let Some(path) = query.get("path") else {
-                return write_json(&mut stream, 400, "Bad Request", &json!({ "error": "path_required" }), allowed_origin);
+                return write_json(
+                    &mut stream,
+                    400,
+                    "Bad Request",
+                    &json!({ "error": "path_required" }),
+                    allowed_origin,
+                );
             };
             let Some(revision) = query.get("revision") else {
-                return write_json(&mut stream, 400, "Bad Request", &json!({ "error": "revision_required" }), allowed_origin);
+                return write_json(
+                    &mut stream,
+                    400,
+                    "Bad Request",
+                    &json!({ "error": "revision_required" }),
+                    allowed_origin,
+                );
             };
-            let max_bytes = match query.get("max_bytes").map(String::as_str).unwrap_or("1048576").parse::<usize>() {
+            let max_bytes = match query
+                .get("max_bytes")
+                .map(String::as_str)
+                .unwrap_or("1048576")
+                .parse::<usize>()
+            {
                 Ok(value) if (1..=1_048_576).contains(&value) => value,
-                _ => return write_json(&mut stream, 400, "Bad Request", &json!({ "error": "invalid_max_bytes" }), allowed_origin),
+                _ => {
+                    return write_json(
+                        &mut stream,
+                        400,
+                        "Bad Request",
+                        &json!({ "error": "invalid_max_bytes" }),
+                        allowed_origin,
+                    );
+                }
             };
             match git_host.read_file(provider, repository_id, path, revision, max_bytes) {
-                Ok(file) => write_json(&mut stream, 200, "OK", &json!({
-                    "path": file.path,
-                    "revision": file.revision,
-                    "encoding": "base64",
-                    "contents": base64::engine::general_purpose::STANDARD.encode(file.contents),
-                }), allowed_origin),
-                Err(_) => write_json(&mut stream, 502, "Bad Gateway", &json!({ "error": "repository_read_failed" }), allowed_origin),
+                Ok(file) => write_json(
+                    &mut stream,
+                    200,
+                    "OK",
+                    &json!({
+                        "path": file.path,
+                        "revision": file.revision,
+                        "encoding": "base64",
+                        "contents": base64::engine::general_purpose::STANDARD.encode(file.contents),
+                    }),
+                    allowed_origin,
+                ),
+                Err(_) => write_json(
+                    &mut stream,
+                    502,
+                    "Bad Gateway",
+                    &json!({ "error": "repository_read_failed" }),
+                    allowed_origin,
+                ),
             }
         }
         ("POST", "/v1/git/accounts/disconnect") => {
