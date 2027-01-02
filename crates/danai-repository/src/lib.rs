@@ -668,16 +668,26 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn skips_non_utf8_paths_in_inventory() {
+    fn rejects_non_utf8_path_components() {
         use std::os::unix::ffi::OsStrExt;
 
-        let root = tempfile::tempdir().expect("temporary directory");
         let invalid_name = std::ffi::OsStr::from_bytes(b"invalid-\xFF.rs");
         assert_eq!(path_to_slash_string(Path::new(invalid_name)), None);
         assert_eq!(
             path_to_slash_string(Path::new("valid.rs")),
             Some("valid.rs".to_owned())
         );
+    }
+
+    // APFS requires valid UTF-8 filenames, so exercise filesystem inventory
+    // behavior only on Linux, where arbitrary Unix filename bytes are valid.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn skips_non_utf8_paths_in_inventory() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let root = tempfile::tempdir().expect("temporary directory");
+        let invalid_name = std::ffi::OsStr::from_bytes(b"invalid-\xFF.rs");
         fs::write(root.path().join(invalid_name), "invalid path").expect("non-UTF-8 file");
         fs::write(root.path().join("valid.rs"), "valid path").expect("valid file");
 
