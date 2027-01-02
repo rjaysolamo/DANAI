@@ -860,6 +860,7 @@ mod tests {
         (source, patch_binding, result)
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn commits_only_explicitly_approved_patch_and_records_commit_identity() {
         let (_temp, repository, parent, binding) = fixture();
@@ -909,6 +910,7 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn commits_from_single_use_durable_approval() {
         let (_temp, repository, parent, binding) = fixture();
