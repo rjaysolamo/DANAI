@@ -260,6 +260,14 @@ impl CreateChangeRequest {
     }
 }
 
+/// A bounded repository file returned by an authenticated provider.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepositoryFile {
+    pub path: String,
+    pub revision: String,
+    pub contents: Vec<u8>,
+}
+
 /// Explicit capabilities advertised by an authenticated provider adapter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -288,6 +296,18 @@ pub trait GitProvider: Send + Sync {
         &self,
         request: &PageRequest,
     ) -> Result<Page<RepositorySummary>, GitProviderError>;
+
+    /// Reads one repository-relative file at an immutable commit revision.
+    /// Implementations must enforce the supplied byte limit before returning data.
+    fn read_file(
+        &self,
+        _repository: &RemoteId,
+        _path: &str,
+        _revision: &str,
+        _max_bytes: usize,
+    ) -> Result<RepositoryFile, GitProviderError> {
+        Err(GitProviderError { kind: GitProviderErrorKind::Unavailable, retry_after_seconds: None })
+    }
 }
 
 /// Stable provider failure categories. Raw provider responses must not be
